@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { buildStoragePaths, ENV, STORAGE_PATHS, validateSecurityConfig, isProductionEnvironment, isProductionDatabaseTarget, assertSafeDatabaseTarget } from './config.js';
-import { getDb } from './db/database.js';
+import { getDb, logDbEvent } from './db/database.js';
 import { DEMO_USERS, seedDatabase } from './db/seed.js';
 import { randomToken } from './lib/crypto.js';
 import { handleAdminApi } from './routes/api-admin.js';
@@ -116,7 +116,7 @@ export function createRequestHandler({ db, storagePaths = STORAGE_PATHS }) {
       res.end('Not found');
     } catch (err) {
       // Never expose raw stack traces or credentials to visitors (PRD 12.04)
-      console.error('[server] request error:', err?.message || err);
+      logDbEvent('error', 'request_error', err, { method: req.method, path: String(req.url || '').split('?')[0] });
       if (!res.headersSent) {
         res.writeHead(500, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: false, message: 'Internal server error.' }));

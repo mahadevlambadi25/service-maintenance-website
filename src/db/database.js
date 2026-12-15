@@ -155,6 +155,84 @@ function createSqliteQueryInterface(sqliteDb) {
   };
 }
 
+// ---------------------------------------------------------------------------------------------
+// PostgreSQL connection resilience
+// node-postgres emits 'error' on the POOL when an idle pooled connection is dropped by the server
+// (Neon compute suspend/restart, network reset, pgbouncer/idle timeouts), and on a CLIENT that is
+// checked out but not running a query (e.g. idle inside a transaction). Without a listener Node
+// treats it as an unhandled 'error' event and the whole process crashes. The pool already discards
+// the broken connection; the next query opens a fresh one, so logging is all that is needed.
+// ---------------------------------------------------------------------------------------------
+
+/** Remove connection strings, passwords, user:password@ pairs and database host names. */
+export function redactDbErrorMessage(message) {
+  return String(message ?? '')
+    .replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, '[redacted-connection-string]')
+    .replace(/(password|pwd)\s*[=:]\s*[^\s,;'"]+/gi, '$1=[redacted]')
+    .replace(/\b[\w.-]+:[^@\s/]+@/g, '[redacted-credentials]@')
+    .replace(/\b(?:ep|br)-[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:neon\.tech|neon\.build|aws\.neon\.tech)\b/gi, '[redacted-host]')
+    .slice(0, 500);
+}
+
+/** One-line JSON log entry for database events (no credentials, no SQL parameters). */
+export function logDbEvent(level, event, err, extra = {}) {
+  const entry = {
+    ts: new Date().toISOString(),
+    level,
+    component: 'db',
+    event,
+    code: err?.code || null,
+    errno: err?.errno ?? null,
+    message: redactDbErrorMessage(err?.message || err),
+    ...extra,
+  };
+  const line = JSON.stringify(entry);
+  if (level === 'error') console.error(line);
+  else console.warn(line);
+  return entry;
+}
+
+/** Make a pg Pool survive dropped idle connections (logged, never thrown). */
+export function attachPoolErrorHandler(pool, poolName) {
+  if (!pool || pool.__smErrorHandlerAttached) return pool;
+  pool.on('error', (err) => {
+    logDbEvent('warn', 'pg_idle_client_error', err, {
+      pool: poolName,
+      totalCount: pool.totalCount ?? null,
+      idleCount: pool.idleCount ?? null,
+      waitingCount: pool.waitingCount ?? null,
+      action: 'connection discarded; next query reconnects',
+    });
+  });
+  pool.__smErrorHandlerAttached = true;
+  return pool;
+}
+
+/**
+ * Guard a checked-out client: a connection drop while it is idle between queries is logged instead
+ * of crashing the process, and the client is marked broken so it is destroyed (not reused) on release.
+ * Returns { release(err?) } which detaches the guard and releases the client correctly.
+ */
+export function guardCheckedOutClient(client, poolName) {
+  let brokenError = null;
+  const onError = (err) => {
+    brokenError = err;
+    logDbEvent('warn', 'pg_checked_out_client_error', err, { pool: poolName, action: 'client will be discarded' });
+  };
+  client.on('error', onError);
+  return {
+    get broken() {
+      return brokenError;
+    },
+    release(err) {
+      client.removeListener('error', onError);
+      const fatal = err || brokenError;
+      // Passing an error to release() makes pg-pool destroy the connection instead of reusing it.
+      client.release(fatal ? (fatal instanceof Error ? fatal : new Error(String(fatal))) : undefined);
+    },
+  };
+}
+
 export async function detectPgNeedsMigration(runtimePool) {
   try {
     const check = await runtimePool.query('SELECT id FROM business_settings WHERE id = 1 LIMIT 1');
@@ -225,6 +303,7 @@ export async function getDb(customPath = null, storagePaths = STORAGE_PATHS, { f
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 15_000,
     });
+  attachPoolErrorHandler(runtimePool, 'runtime');
 
   if (!dbInstance?.pool) {
     try {
@@ -235,17 +314,25 @@ export async function getDb(customPath = null, storagePaths = STORAGE_PATHS, { f
   const needsMigration = Boolean(forceMigrate) || (await detectPgNeedsMigration(runtimePool));
 
   if (needsMigration) {
-    const migrationPool = new pg.Pool({
-      connectionString: directUrl,
-      max: 2,
-      connectionTimeoutMillis: 15_000,
-    });
+    const migrationPool = attachPoolErrorHandler(
+      new pg.Pool({
+        connectionString: directUrl,
+        max: 2,
+        connectionTimeoutMillis: 15_000,
+      }),
+      'migration'
+    );
     const migClient = await migrationPool.connect();
+    const migGuard = guardCheckedOutClient(migClient, 'migration');
+    let migError = null;
     try {
       const migAdapter = { ...createPgQueryInterface(migClient), dialect: 'postgres' };
       await migrateSchema(migAdapter);
+    } catch (err) {
+      migError = err;
+      throw err;
     } finally {
-      migClient.release();
+      migGuard.release(migError);
       await migrationPool.end();
     }
   }
@@ -259,19 +346,27 @@ export async function getDb(customPath = null, storagePaths = STORAGE_PATHS, { f
     unpooledUrl: directUrl,
     async transaction(fn) {
       const client = await runtimePool.connect();
+      const guard = guardCheckedOutClient(client, 'runtime');
       const txBase = createPgQueryInterface(client);
-      await client.query('BEGIN');
+      let failure = null;
       try {
+        await client.query('BEGIN');
         const result = await fn(txBase);
         await client.query('COMMIT');
         return result;
       } catch (err) {
-        try {
-          await client.query('ROLLBACK');
-        } catch {}
+        failure = err;
+        if (!guard.broken) {
+          try {
+            await client.query('ROLLBACK');
+          } catch (rollbackErr) {
+            failure = rollbackErr;
+          }
+        }
         throw err;
       } finally {
-        client.release();
+        // A broken connection (or a failed rollback) is destroyed rather than returned to the pool.
+        guard.release(guard.broken || (failure && isConnectionLevelError(failure) ? failure : null));
       }
     },
     async close() {
@@ -282,6 +377,15 @@ export async function getDb(customPath = null, storagePaths = STORAGE_PATHS, { f
 
   dbInstance = adapter;
   return adapter;
+}
+
+function isConnectionLevelError(err) {
+  const code = String(err?.code || '');
+  const msg = String(err?.message || '');
+  return (
+    ['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ECONNREFUSED', '57P01', '57P02', '57P03', '08000', '08003', '08006'].includes(code) ||
+    /Connection terminated|connection timeout|Client has encountered a connection error/i.test(msg)
+  );
 }
 
 export async function closeDb() {

@@ -1,6 +1,7 @@
 import { waitUntil } from '@vercel/functions';
 import { ENV, STORAGE_PATHS } from '../config.js';
 import { generateUuid } from '../lib/crypto.js';
+import { logDbEvent } from '../db/database.js';
 import { deliverInquiryToFreshsales } from './crm-adapter.js';
 import { runScheduleEvaluation } from './campaign-engine.js';
 import { recordAudit } from './auth.js';
@@ -267,7 +268,7 @@ export async function waitForBackgroundWork() {
 
 export function scheduleBackgroundWork(promise) {
   const safePromise = Promise.resolve(promise).catch((err) => {
-    console.error('[worker] background task error:', err?.message || err);
+    logDbEvent('error', 'worker_background_task_error', err);
   });
   inFlightBackgroundWork.add(safePromise);
   safePromise.finally(() => inFlightBackgroundWork.delete(safePromise));
@@ -285,7 +286,7 @@ export function startBackgroundWorker(db, intervalMs = 10_000, storagePaths = ST
     try {
       await runScheduledWorkerTick(db, storagePaths, { runMaintenance: true });
     } catch (err) {
-      console.error('[worker] tick error:', err.message);
+      logDbEvent('error', 'worker_tick_error', err);
     }
   };
   tick();

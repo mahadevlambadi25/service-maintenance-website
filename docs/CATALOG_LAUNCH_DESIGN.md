@@ -63,6 +63,17 @@ If a catalog page is unpublished while the catalog is launched:
 - **Two-person rule:** launch requires a second Approver & Publisher to confirm within 24 hours.
 - **Scheduled launch:** set a Phoenix date/time; the existing scheduler flips the state.
 
+## Findings from the deployed staging preview (2026-12-15)
+
+- **No unpublish action exists in the CMS today.** With the current automatic mechanism, rolling the
+  catalog back requires a database change. The explicit **Rollback** action above removes that need.
+- **Up to 60 seconds of propagation on Vercel.** Public pages are served with
+  `Cache-Control: public, max-age=60`; after a launch, rollback or publish, visitors can see the previous
+  version for up to a minute (verified: `X-Vercel-Cache: HIT`, then fresh content after expiry). The launch
+  panel should state this; an optional improvement is to purge the Vercel edge cache on launch/rollback.
+- Verified on staging: draft preview, editor → approver → publisher workflow, single-page publish (site
+  stays pre-catalog), full launch, rollback by unpublishing one page, relaunch.
+
 ## Implementation estimate
 
 | Area | Change |

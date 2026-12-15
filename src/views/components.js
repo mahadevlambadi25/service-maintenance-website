@@ -90,6 +90,52 @@ export function renderResponsivePicture({ src, variantsJson, alt, width, height,
   </picture>`;
 }
 
+/** Marker stored in media_assets.credit for licensed stock / representative photos (not the actual client site). */
+export const REPRESENTATIVE_IMAGE_CREDIT = 'Representative image';
+
+export function isRepresentativeCredit(credit) {
+  return /^representative image/i.test(String(credit || '').trim());
+}
+
+/**
+ * Project cover in a fixed 4:3 frame (object-fit: cover). Falls back to a neutral placeholder when the
+ * project has no approved, published cover. Representative (non-project) photos carry a visible label.
+ * Expects the row fields cover_derivative_key, cover_variants_json, cover_alt, cover_focal_x/y, cover_credit.
+ */
+export function renderProjectCoverMedia(project, { loading = 'lazy', variant = 'card', previewAssetId = null } = {}) {
+  const cls = `project-cover project-cover--${variant === 'hero' ? 'hero' : 'card'}`;
+  const alt = project.cover_alt || project.title || '';
+  const label = isRepresentativeCredit(project.cover_credit)
+    ? `<span class="project-cover__label">${escapeHtml(REPRESENTATIVE_IMAGE_CREDIT)}</span>`
+    : '';
+  if (previewAssetId) {
+    return `<figure class="${cls}">${renderResponsivePicture({
+      src: `/admin/api/media/preview/${previewAssetId}`,
+      alt,
+      width: 800,
+      height: 600,
+      focalX: project.cover_focal_x ?? 50,
+      focalY: project.cover_focal_y ?? 50,
+      loading,
+    })}${label}</figure>`;
+  }
+  if (!project.cover_derivative_key) {
+    return `<div class="${cls} project-cover--placeholder" role="img" aria-label="Project photo not yet available">
+      <img src="/assets/brand-mark.svg" alt="" width="56" height="56" aria-hidden="true">
+    </div>`;
+  }
+  return `<figure class="${cls}">${renderResponsivePicture({
+    src: `/media/${project.cover_derivative_key}`,
+    variantsJson: project.cover_variants_json,
+    alt,
+    width: 800,
+    height: 600,
+    focalX: project.cover_focal_x ?? 50,
+    focalY: project.cover_focal_y ?? 50,
+    loading,
+  })}${label}</figure>`;
+}
+
 /**
  * Renders Before/After comparison:
  * PRD Section 19.03:

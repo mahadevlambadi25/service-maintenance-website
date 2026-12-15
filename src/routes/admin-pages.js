@@ -428,7 +428,14 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     const vpUrls = buildViewportUrls();
 
     if (projectSlug && hasPermission(session, PERMISSIONS.EDIT_PROJECTS)) {
-      const project = await db.prepare('SELECT * FROM projects WHERE slug = ?').get(projectSlug);
+      const project = await db
+        .prepare(
+          `SELECT p.*, m.alt_text as cover_alt, m.credit as cover_credit, m.focal_x as cover_focal_x, m.focal_y as cover_focal_y
+           FROM projects p LEFT JOIN media_assets m ON m.asset_id = p.cover_asset_id AND m.rights_status <> 'withdrawn'
+           WHERE p.slug = ?`
+        )
+        .get(projectSlug);
+      if (project && project.cover_alt == null) project.cover_asset_id = null; // withdrawn/missing cover: show nothing
       if (project) {
         const pairs = await db
           .prepare(
@@ -441,7 +448,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
           )
           .all(project.project_id);
         const gallery = await db
-          .prepare(`SELECT g.*, m.width, m.height, m.focal_x, m.focal_y FROM project_gallery_items g JOIN media_assets m ON m.asset_id = g.asset_id WHERE g.project_id = ? ORDER BY g.sort_order ASC`)
+          .prepare(`SELECT g.*, m.width, m.height, m.focal_x, m.focal_y, m.credit FROM project_gallery_items g JOIN media_assets m ON m.asset_id = g.asset_id WHERE g.project_id = ? ORDER BY g.sort_order ASC`)
           .all(project.project_id);
 
         sendHtml(
@@ -484,7 +491,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     let bodyHtml = '';
     if (page.template === 'home') {
       const approvedProjects = await db
-        .prepare(`SELECT p.*, m.public_derivative_key as cover_derivative_key, m.alt_text as cover_alt, m.focal_x as cover_focal_x, m.focal_y as cover_focal_y FROM projects p LEFT JOIN media_assets m ON m.asset_id = p.cover_asset_id WHERE p.editorial_state = 'Approved' AND p.activation_state = 'Live' AND p.is_private_test = 0`)
+        .prepare(`SELECT p.*, m.public_derivative_key as cover_derivative_key, m.variants_json as cover_variants_json, m.credit as cover_credit, m.alt_text as cover_alt, m.focal_x as cover_focal_x, m.focal_y as cover_focal_y FROM projects p LEFT JOIN media_assets m ON m.asset_id = p.cover_asset_id AND m.rights_status = 'approved' AND m.is_public_published = 1 WHERE p.editorial_state = 'Approved' AND p.activation_state = 'Live' AND p.is_private_test = 0`)
         .all();
       bodyHtml = PublicPages.renderHomePage({
         rev,

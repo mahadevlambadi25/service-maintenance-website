@@ -978,6 +978,68 @@ a:hover {
   border: 1px solid var(--border-subtle);
 }
 
+/* Project cover: fixed 4:3 frame, image cropped with object-fit (focal point via object-position) */
+.project-cover {
+  position: relative;
+  margin: 0 0 1rem;
+  aspect-ratio: 4 / 3;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--color-limestone);
+}
+
+.project-cover picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.project-cover img,
+.panel .project-cover img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 0;
+  border-radius: 0;
+}
+
+.project-cover--hero {
+  max-width: 44rem;
+  margin: 1.25rem 0 0;
+  border-radius: var(--radius-lg);
+}
+
+.project-cover--placeholder {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, var(--color-limestone), var(--color-bone));
+}
+
+.project-cover--placeholder img,
+.panel .project-cover--placeholder img {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  opacity: 0.35;
+}
+
+.project-cover__label {
+  position: absolute;
+  left: 0.5rem;
+  bottom: 0.5rem;
+  padding: 0.2rem 0.5rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--color-limestone);
+  background: rgba(36, 37, 31, 0.78);
+  border-radius: var(--radius);
+}
+
 /* Seasonal Focus Slot */
 .seasonal-feature {
   background-color: var(--color-bone);
@@ -3552,4 +3614,8 @@ body[data-consent="undecided"] .site-footer {
 /* Tablet: recurring panels sit side by side, so keep each list to one column to avoid cramped wrapping */
 @media (min-width: 760px) and (max-width: 1079.98px) {
   .recurring-list { grid-template-columns: 1fr; }
+}
+
+.gallery-media {
+  position: relative;
 }

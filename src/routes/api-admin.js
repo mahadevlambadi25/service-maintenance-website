@@ -66,6 +66,29 @@ import { processDeliveryQueues } from '../services/delivery-worker.js';
 import { createObjectStore } from '../services/object-store.js';
 import { approveRetentionPolicy, runRetentionSweep } from '../services/retention-service.js';
 
+/** Only the representative-image marker may be stored as credit from the upload forms. */
+function sanitizeUploadCredit(fields) {
+  const v = fields?.representative_image;
+  return v === true || v === '1' || v === 'on' || v === 'true' ? 'Representative image' : '';
+}
+
+/**
+ * Validate and assign (or clear, when assetId is empty) a project's cover image.
+ * Withdrawn or unknown assets are rejected. On a Live project an approved cover is exposed publicly at
+ * once (rights were already approved by a Publisher); a pending cover stays private until approval.
+ */
+async function assignProjectCover(db, proj, assetId) {
+  const id = String(assetId || '').trim();
+  if (!id) return { ok: true, asset: null, coverAssetId: null };
+  const asset = await db.prepare('SELECT asset_id, original_filename, rights_status, is_public_published FROM media_assets WHERE asset_id = ?').get(id);
+  if (!asset) return { ok: false, status: 422, message: 'Selected cover photo was not found.' };
+  if (asset.rights_status === 'withdrawn') return { ok: false, status: 422, message: 'This photo has withdrawn rights and cannot be used as a cover.' };
+  if (proj.activation_state === 'Live' && asset.rights_status === 'approved' && !Number(asset.is_public_published)) {
+    await db.prepare('UPDATE media_assets SET is_public_published = 1 WHERE asset_id = ?').run(asset.asset_id);
+  }
+  return { ok: true, asset, coverAssetId: asset.asset_id };
+}
+
 function sendJson(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -1155,9 +1178,9 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         await db.prepare(
           `INSERT INTO media_assets (
             asset_id, original_filename, mime_type, derivative_mime, byte_size, width, height, orientation,
-            alt_text, rights_owner, rights_status, private_original_key, public_derivative_key, variants_json,
+            alt_text, credit, rights_owner, rights_status, private_original_key, public_derivative_key, variants_json,
             sha256, scan_state, is_public_published, uploaded_by, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 0, ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 0, ?, ?)`
         ).run(
           a.asset_id,
           a.original_filename,
@@ -1168,6 +1191,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
           a.height,
           a.orientation,
           String(fields.alt_text || a.original_filename).slice(0, 200),
+          sanitizeUploadCredit(fields),
           String(fields.rights_owner || 'Internal').slice(0, 120),
           a.private_original_key,
           a.public_derivative_key,
@@ -1220,9 +1244,9 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       await db.prepare(
         `INSERT INTO media_assets (
           asset_id, original_filename, mime_type, derivative_mime, byte_size, width, height, orientation,
-          alt_text, rights_owner, rights_status, private_original_key, public_derivative_key, variants_json,
+          alt_text, credit, rights_owner, rights_status, private_original_key, public_derivative_key, variants_json,
           sha256, scan_state, is_public_published, uploaded_by, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 0, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, 0, ?, ?)`
       ).run(
         a.asset_id,
         a.original_filename,
@@ -1233,6 +1257,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         a.height,
         a.orientation,
         String(fields.alt_text || a.original_filename).slice(0, 200),
+        sanitizeUploadCredit(fields),
         String(fields.rights_owner || 'Internal').slice(0, 120),
         a.private_original_key,
         a.public_derivative_key,
@@ -1295,6 +1320,17 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     }
     if (mediaActionMatch[2] === 'approve-rights') {
       (await db.prepare(`UPDATE media_assets SET rights_status = 'approved', client_approved = 1 WHERE asset_id = ?`).run(asset.asset_id));
+      // An approved photo that is already the cover / gallery photo of a Live project goes public now.
+      const liveUse = await db
+        .prepare(
+          `SELECT COUNT(*) AS n FROM projects p
+           WHERE p.activation_state = 'Live' AND (p.cover_asset_id = ? OR EXISTS (SELECT 1 FROM project_gallery_items g WHERE g.project_id = p.project_id AND g.asset_id = ?))`
+        )
+        .get(asset.asset_id, asset.asset_id);
+      if (Number(liveUse?.n || 0) > 0) {
+        await db.prepare('UPDATE media_assets SET is_public_published = 1 WHERE asset_id = ?').run(asset.asset_id);
+        await bumpPublicCache(db);
+      }
       await recordAudit(db, session, 'media', 'approve_rights', 'media_asset', asset.asset_id);
       sendJson(res, 200, { ok: true });
       return true;
@@ -1385,6 +1421,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       fields.related_services !== undefined
         ? JSON.stringify(sanitizeServiceIdList(fields.related_services, safeJsonList(proj.related_services_json)))
         : proj.related_services_json;
+    let nextCoverId = proj.cover_asset_id;
+    if (fields.cover_asset_id !== undefined && String(fields.cover_asset_id || '') !== String(proj.cover_asset_id || '')) {
+      const cover = await assignProjectCover(db, proj, fields.cover_asset_id);
+      if (!cover.ok) {
+        sendJson(res, cover.status, { ok: false, message: cover.message });
+        return true;
+      }
+      nextCoverId = cover.coverAssetId;
+    }
 
     await db.prepare(
       `UPDATE projects SET
@@ -1413,7 +1458,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       String(fields.meta_description ?? proj.meta_description).trim(),
       Number.isFinite(Number(fields.featured_order)) ? Number(fields.featured_order) : proj.featured_order,
       fields.naming_decision !== undefined ? (fields.naming_decision === 'named' ? 'named' : 'anonymized') : proj.naming_decision,
-      fields.cover_asset_id !== undefined ? (fields.cover_asset_id || null) : proj.cover_asset_id,
+      nextCoverId || null,
       fields.completion_documented !== undefined ? (fields.completion_documented ? 1 : 0) : proj.completion_documented,
       fields.client_permission_verified !== undefined ? (fields.client_permission_verified ? 1 : 0) : proj.client_permission_verified,
       fields.featured_on_home !== undefined ? (fields.featured_on_home ? 1 : 0) : proj.featured_on_home,
@@ -1422,8 +1467,45 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       proj.project_id
     );
     await bumpPublicCache(db);
-    await recordAudit(db, session, 'projects', 'update_project', 'project', proj.project_id);
+    await recordAudit(db, session, 'projects', 'update_project', 'project', proj.project_id,
+      nextCoverId !== proj.cover_asset_id ? { cover_from: proj.cover_asset_id || null, cover_to: nextCoverId || null } : undefined);
     sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  // Dedicated cover endpoint: set (asset_id) or remove (empty asset_id) without touching other fields.
+  const projCoverMatch = pathname.match(/^\/admin\/api\/projects\/([a-zA-Z0-9-]+)\/cover$/);
+  if (projCoverMatch) {
+    if (!hasPermission(session, PERMISSIONS.EDIT_PROJECTS)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden' });
+      return true;
+    }
+    const proj = await db.prepare('SELECT * FROM projects WHERE project_id = ?').get(projCoverMatch[1]);
+    if (!proj) {
+      sendJson(res, 404, { ok: false, message: 'Project not found.' });
+      return true;
+    }
+    const cover = await assignProjectCover(db, proj, fields.asset_id ?? urlObj.searchParams.get("asset_id") ?? "");
+    if (!cover.ok) {
+      sendJson(res, cover.status, { ok: false, message: cover.message });
+      return true;
+    }
+    await db.prepare('UPDATE projects SET cover_asset_id = ?, updated_at = ? WHERE project_id = ?').run(cover.coverAssetId, nowIso, proj.project_id);
+    await bumpPublicCache(db);
+    await recordAudit(db, session, 'projects', cover.coverAssetId ? 'set_cover_image' : 'remove_cover_image', 'project', proj.project_id, {
+      cover_from: proj.cover_asset_id || null,
+      cover_to: cover.coverAssetId,
+    });
+    const pendingNote =
+      cover.asset && cover.asset.rights_status !== 'approved'
+        ? ' It will appear on the public website after a Publisher approves its rights.'
+        : '';
+    sendJson(res, 200, {
+      ok: true,
+      cover_asset_id: cover.coverAssetId,
+      rights_status: cover.asset?.rights_status || null,
+      message: cover.coverAssetId ? `Cover photo updated.${pendingNote}` : 'Cover photo removed. The public site shows a neutral placeholder.',
+    });
     return true;
   }
 

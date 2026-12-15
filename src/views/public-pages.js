@@ -35,7 +35,7 @@ export function serviceHref(id, catalogLaunched) {
   return legacyFamily ? legacyFamily.route : '/services/';
 }
 import { escapeHtml, sanitizeRichHtml, formatPublicAddress } from '../lib/sanitize.js';
-import { renderBeforeAfterPair, renderBreadcrumbs, renderFaqAccordion, renderResponsivePicture, renderSeasonalFeatureSlot } from './components.js';
+import { renderBeforeAfterPair, renderBreadcrumbs, renderFaqAccordion, isRepresentativeCredit, renderProjectCoverMedia, renderResponsivePicture, renderSeasonalFeatureSlot } from './components.js';
 
 // Home "Our Services" block after Master Service Catalog launch.
 function renderCatalogHomeServices() {
@@ -299,21 +299,8 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
               ${approvedProjects
                 .slice(0, 2)
                 .map(
-                  (proj) => `<article class="panel panel--light">
-                    ${
-                      proj.cover_derivative_key
-                        ? renderResponsivePicture({
-                            src: `/media/${proj.cover_derivative_key}`,
-                            variantsJson: proj.cover_variants_json,
-                            alt: proj.cover_alt || proj.title,
-                            width: 400,
-                            height: 300,
-                            focalX: proj.cover_focal_x ?? 50,
-                            focalY: proj.cover_focal_y ?? 50,
-                            style: 'margin-bottom:1rem;aspect-ratio:4/3;',
-                          })
-                        : ''
-                    }
+                  (proj) => `<article class="panel panel--light project-card">
+                    ${renderProjectCoverMedia(proj)}
                     <span class="eyebrow">${escapeHtml(proj.property_type)} &middot; ${escapeHtml(proj.city_region)}</span>
                     <h3><a href="/projects/${escapeHtml(proj.slug)}/">${escapeHtml(proj.title)}</a></h3>
                     <p style="font-size:0.92rem;">${escapeHtml(proj.agreed_scope)}</p>
@@ -1168,21 +1155,8 @@ export function renderProjectsArchivePage({ projects, filterService, filterPrope
           : `<div class="grid-3" style="margin-top:1.75rem;">
               ${projects
                 .map(
-                  (p) => `<article class="panel">
-                    ${
-                      p.cover_derivative_key
-                        ? renderResponsivePicture({
-                            src: `/media/${p.cover_derivative_key}`,
-                            variantsJson: p.cover_variants_json,
-                            alt: p.cover_alt || p.title,
-                            width: 400,
-                            height: 300,
-                            focalX: p.cover_focal_x ?? 50,
-                            focalY: p.cover_focal_y ?? 50,
-                            style: 'margin-bottom:1rem;aspect-ratio:4/3;',
-                          })
-                        : ''
-                    }
+                  (p) => `<article class="panel project-card">
+                    ${renderProjectCoverMedia(p)}
                     <span class="eyebrow">${escapeHtml(p.property_type)} &middot; ${escapeHtml(p.city_region)}</span>
                     <h2><a href="/projects/${escapeHtml(p.slug)}/">${escapeHtml(p.title)}</a></h2>
                     <p style="font-size:0.94rem;">${escapeHtml(p.agreed_scope)}</p>
@@ -1214,23 +1188,11 @@ export function renderProjectDetailPage({ project, pairs, gallery, isPreview = f
 
       ${
         project.cover_derivative_key || (isPreview && project.cover_asset_id)
-          ? `<figure style="margin:1.25rem 0 0;max-width:54rem;">
-              ${
-                isPreview && project.cover_asset_id
-                  ? `<img src="/admin/api/media/preview/${escapeHtml(project.cover_asset_id)}" alt="${escapeHtml(project.cover_alt || project.title)}" style="width:100%;max-height:420px;object-fit:cover;border-radius:var(--radius-lg);object-position:${escapeHtml(project.cover_focal_x ?? 50)}% ${escapeHtml(project.cover_focal_y ?? 50)}%;">`
-                  : renderResponsivePicture({
-                      src: `/media/${project.cover_derivative_key}`,
-                      variantsJson: project.cover_variants_json,
-                      alt: project.cover_alt || project.title,
-                      width: 960,
-                      height: 540,
-                      focalX: project.cover_focal_x ?? 50,
-                      focalY: project.cover_focal_y ?? 50,
-                      loading: 'eager',
-                      style: 'width:100%;max-height:420px;object-fit:cover;border-radius:var(--radius-lg);',
-                    })
-              }
-            </figure>`
+          ? renderProjectCoverMedia(project, {
+              variant: 'hero',
+              loading: 'eager',
+              previewAssetId: isPreview && project.cover_asset_id ? project.cover_asset_id : null,
+            })
           : ''
       }
 
@@ -1278,7 +1240,7 @@ export function renderProjectDetailPage({ project, pairs, gallery, isPreview = f
                   .map((g) => {
                     const src = isPreview ? `/admin/api/media/preview/${g.asset_id}` : `/media/${g.public_derivative_key}`;
                     return `<figure class="ba-figure">
-                      ${renderResponsivePicture({
+                      <div class="gallery-media">${renderResponsivePicture({
                         src,
                         variantsJson: isPreview ? null : g.variants_json,
                         alt: g.alt_text || project.title,
@@ -1286,7 +1248,7 @@ export function renderProjectDetailPage({ project, pairs, gallery, isPreview = f
                         height: g.height || 600,
                         focalX: g.focal_x ?? 50,
                         focalY: g.focal_y ?? 50,
-                      })}
+                      })}${isRepresentativeCredit(g.credit) ? '<span class="project-cover__label">Representative image</span>' : ''}</div>
                       ${g.caption ? `<figcaption>${escapeHtml(g.caption)}</figcaption>` : ''}
                     </figure>`;
                   })

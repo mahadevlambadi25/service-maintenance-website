@@ -1837,6 +1837,65 @@ function renderReadinessChecklist(checks = [], isContributor = false) {
   </ul>`;
 }
 
+
+const COVER_RIGHTS_TEXT = {
+  approved: 'Approved — shown on the public website.',
+  pending: 'Awaiting Publisher rights approval — the public website shows a neutral placeholder until approved.',
+  none: 'No cover selected — the public website shows a neutral placeholder.',
+};
+
+/** Dedicated Project Cover Image section (edit form, Overview tab). Cover and gallery are managed independently. */
+export function renderProjectCoverSection({ selectedProject, assets, galleryItems = [], canEdit, canUploadMedia }) {
+  const current = assets.find((a) => a.asset_id === selectedProject.cover_asset_id) || null;
+  const usable = assets.filter((a) => a.rights_status !== 'withdrawn' || a.asset_id === selectedProject.cover_asset_id);
+  const galleryIds = new Set(galleryItems.map((g) => g.asset_id));
+  const isRep = (a) => /^representative image/i.test(String(a?.credit || ''));
+  const state = !current ? 'none' : current.rights_status === 'approved' ? 'approved' : 'pending';
+  const opt = (a) =>
+    `<option value="${escapeHtml(a.asset_id)}" data-rights="${escapeHtml(a.rights_status)}" data-representative="${isRep(a) ? '1' : '0'}"${selectedProject.cover_asset_id === a.asset_id ? ' selected' : ''}>${escapeHtml(a.alt_text && a.alt_text !== a.original_filename ? `${a.alt_text} — ${a.original_filename}` : a.original_filename)} (${escapeHtml(a.rights_status)})</option>`;
+  const fromGallery = usable.filter((a) => galleryIds.has(a.asset_id));
+  const others = usable.filter((a) => !galleryIds.has(a.asset_id));
+  return `<section class="cover-editor" id="project-cover-section" aria-labelledby="cover-editor-title">
+    <div class="cover-editor__head">
+      <h3 id="cover-editor-title">Project Cover Image</h3>
+      <p class="muted">Shown on the public Projects page cards, homepage Selected Work and at the top of the case study. Managed separately from the gallery.</p>
+    </div>
+    <div class="cover-editor__grid">
+      <div>
+        <div class="cover-editor__frame${current ? '' : ' is-empty'}" id="sp-cover-frame">
+          <img id="sp-cover-preview" src="${current ? `/admin/api/media/preview/${escapeHtml(current.asset_id)}` : '/assets/brand-mark.svg'}" alt="${current ? 'Selected cover photo preview' : ''}" data-placeholder="/assets/brand-mark.svg">
+          <span class="cover-editor__rep" id="sp-cover-rep"${isRep(current) ? '' : ' hidden'}>Representative image</span>
+        </div>
+        <p class="cover-editor__status cover-editor__status--${state}" id="sp-cover-status" role="status" data-text-approved="${escapeHtml(COVER_RIGHTS_TEXT.approved)}" data-text-pending="${escapeHtml(COVER_RIGHTS_TEXT.pending)}" data-text-none="${escapeHtml(COVER_RIGHTS_TEXT.none)}">${escapeHtml(COVER_RIGHTS_TEXT[state])}</p>
+        <p class="hint" style="margin:0;">Displayed at 4:3. Use the focal point in the Media Library to adjust cropping.</p>
+      </div>
+      <div class="cover-editor__controls">
+        <div class="field">
+          <label for="sp-cover">Choose an existing photo</label>
+          <span class="hint">Pick from this project's gallery or the media library, then click <strong>Save Changes</strong>.</span>
+          <select id="sp-cover" name="cover_asset_id" ${canEdit ? '' : 'disabled'}>
+            <option value="" data-rights="" data-representative="0">No cover photo (show placeholder)</option>
+            ${fromGallery.length ? `<optgroup label="This project's gallery">${fromGallery.map(opt).join('')}</optgroup>` : ''}
+            ${others.length ? `<optgroup label="Media library">${others.map(opt).join('')}</optgroup>` : ''}
+          </select>
+        </div>
+        ${canEdit && current ? '<button type="button" class="btn btn--secondary btn--compact" id="sp-cover-remove">Remove Cover Photo</button>' : ''}
+        ${canEdit && canUploadMedia
+          ? `<div class="cover-editor__upload" data-project-id="${escapeHtml(selectedProject.project_id)}">
+              <label for="sp-cover-file"><strong>Upload a new cover photo</strong></label>
+              <span class="hint">JPEG, PNG, WebP or HEIC up to 20 MB. EXIF/GPS data is removed. New uploads need Publisher rights approval before they appear publicly.</span>
+              <input type="file" id="sp-cover-file" accept="image/jpeg,image/png,image/webp,image/heic,.jpg,.jpeg,.png,.webp,.heic">
+              <div class="field" style="margin:0.5rem 0 0;"><label for="sp-cover-alt">Alt text (describe the photo)</label><input id="sp-cover-alt" maxlength="200" placeholder="e.g. Warehouse exterior with resurfaced dock apron"></div>
+              <div class="choice-row" style="margin-top:0.4rem;"><input type="checkbox" id="sp-cover-rep-flag"><label for="sp-cover-rep-flag">Representative image (licensed stock, <em>not</em> a photo of this project) — labelled on the website</label></div>
+              <button type="button" class="btn btn--primary btn--compact" id="sp-cover-upload-btn" style="margin-top:0.6rem;">Upload &amp; Set as Cover</button>
+              <p class="hint" id="sp-cover-upload-feedback" role="status" aria-live="polite" style="margin:0.35rem 0 0;"></p>
+            </div>`
+          : ''}
+      </div>
+    </div>
+  </section>`;
+}
+
 export function renderAdminProjectsView({
   view = 'overview',
   tab = 'overview',
@@ -2035,8 +2094,26 @@ export function renderAdminProjectsView({
 
         <!-- Step 3: Photos (Before & After) -->
         <section class="wizard-step" data-wiz-step="3" hidden aria-labelledby="wiz-s3-title">
-          <h3 id="wiz-s3-title" style="margin-top:0;">Step 3: Before &amp; After Photos (Optional for Draft)</h3>
+          <h3 id="wiz-s3-title" style="margin-top:0;">Step 3: Cover, Before &amp; After Photos (Optional for Draft)</h3>
           <p class="muted" style="font-size:0.88rem;margin-bottom:1rem;">Upload clear <strong>Before</strong> and <strong>After</strong> photos to automatically create a visual comparison, or skip and add photos later. JPEG, PNG, WebP, HEIC up to 20 MB each; EXIF/GPS metadata is stripped automatically.</p>
+
+          <div class="panel panel--light" style="margin-bottom:1rem;">
+            <h4 style="margin-top:0;">Cover Photo (Optional)</h4>
+            <p class="muted" style="font-size:0.86rem;margin-top:0;">Main photo for the public Projects card and case study header (shown at 4:3). New uploads need Publisher rights approval before they appear publicly.</p>
+            <div class="dropzone-box dropzone-box--compact" data-dropzone-for="wiz-cover-file" tabindex="0" role="button" aria-label="Select cover photo">
+              <input type="file" id="wiz-cover-file" accept="image/jpeg,image/png,image/webp,image/heic,.jpg,.jpeg,.png,.webp,.heic" class="dropzone-input">
+              <div class="dropzone-box__content">
+                <strong>Drop cover photo or click to browse</strong>
+                <span>Best: a clear exterior of the completed property work</span>
+              </div>
+            </div>
+            <div id="wiz-cover-preview" class="dropzone-previews" hidden></div>
+            <div class="field" style="margin-top:0.75rem;margin-bottom:0.4rem;">
+              <label for="wiz-cover-alt">Cover Alt Text</label>
+              <input id="wiz-cover-alt" maxlength="200" placeholder="e.g. Retail plaza storefronts after signage upgrade">
+            </div>
+            <div class="choice-row"><input type="checkbox" id="wiz-cover-rep"><label for="wiz-cover-rep">Representative image (licensed stock, <em>not</em> a photo of this project) — labelled on the website</label></div>
+          </div>
 
           <div class="grid-2" style="margin-bottom:1rem;">
             <div class="panel panel--light">
@@ -2249,23 +2326,7 @@ export function renderAdminProjectsView({
           <div class="field"><label for="sp-city">Location (City / Region)</label><input id="sp-city" name="city_region" value="${escapeHtml(selectedProject.city_region)}" required ${canEdit ? '' : 'disabled'}></div>
           <div class="field"><label for="sp-comp">Completion Date</label><input type="date" id="sp-comp" name="completion_date" value="${escapeHtml(selectedProject.completion_date || '')}" ${canEdit ? '' : 'disabled'}></div>
         </div>
-        <div class="grid-2" style="align-items:start;">
-          <div class="field">
-            <label for="sp-cover">Cover Photo</label>
-            <span class="hint">Main photo shown on the Projects archive and homepage showcase.</span>
-            <select id="sp-cover" name="cover_asset_id" ${canEdit ? '' : 'disabled'}>
-              <option value="">No cover photo selected</option>
-              ${assets.map((a) => `<option value="${escapeHtml(a.asset_id)}"${selectedProject.cover_asset_id === a.asset_id ? ' selected' : ''}>${escapeHtml(a.original_filename)} (${escapeHtml(a.rights_status)})</option>`).join('')}
-            </select>
-          </div>
-          <div class="panel panel--light" style="display:flex;align-items:center;gap:0.85rem;">
-            <img id="sp-cover-preview" src="${selectedProject.cover_asset_id ? `/admin/api/media/preview/${escapeHtml(selectedProject.cover_asset_id)}` : '/assets/brand-mark.svg'}" alt="Cover preview" class="project-thumb" style="width:88px;height:66px;">
-            <div style="font-size:0.84rem;">
-              <strong>Cover Thumbnail</strong><br>
-              <span class="muted">Updates live when you choose a photo.</span>
-            </div>
-          </div>
-        </div>
+        ${renderProjectCoverSection({ selectedProject, assets, galleryItems, canEdit, canUploadMedia })}
         <div class="choice-row"><input type="checkbox" id="sp-feat" name="featured_on_home"${selectedProject.featured_on_home ? ' checked' : ''} ${canEdit ? '' : 'disabled'}><label for="sp-feat">Feature on Homepage Selected Work</label></div>
       </section>
 
@@ -2336,6 +2397,11 @@ export function renderAdminProjectsView({
                       </div>
                       ${canEdit
                 ? `<div class="admin-action-group">
+                              ${selectedProject.cover_asset_id === g.asset_id
+                                ? '<span class="badge badge--live">Current Cover</span>'
+                                : g.rights_status === 'withdrawn'
+                                  ? ''
+                                  : `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/projects/${escapeHtml(selectedProject.project_id)}/cover?asset_id=${encodeURIComponent(g.asset_id)}" data-confirm="Use this gallery photo as the project cover? The gallery photo stays in the gallery." data-confirm-title="Set Cover Photo" data-confirm-label="Set as Cover">Set as Cover</button>`}
                               <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/projects/${escapeHtml(selectedProject.project_id)}/gallery/${escapeHtml(g.item_id)}/move?dir=up">Move Up</button>
                               <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/projects/${escapeHtml(selectedProject.project_id)}/gallery/${escapeHtml(g.item_id)}/move?dir=down">Move Down</button>
                               <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/projects/${escapeHtml(selectedProject.project_id)}/gallery/${escapeHtml(g.item_id)}/delete">Remove</button>

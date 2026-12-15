@@ -932,6 +932,51 @@
     }
   };
 
+  // Upload one project image; resolves to the new asset_id (pending rights) or throws with a readable message.
+  async function uploadSingleImage(file, { altText = '', representative = false, rightsOwner = 'Service Maintenance' } = {}) {
+    const presignRes = await fetch('/admin/api/media/presign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+      body: JSON.stringify({ csrf_token: csrfToken, files: [{ name: file.name, size: file.size, type: file.type || 'application/octet-stream' }] }),
+    });
+    const presign = await presignRes.json().catch(() => ({}));
+    if (!presignRes.ok) throw new Error(presign.message || 'Upload pre-check failed.');
+    let res;
+    if (presign.mode === 's3_presigned_put' && presign.uploads?.[0]) {
+      const u = presign.uploads[0];
+      const put = await fetch(u.url, { method: 'PUT', headers: u.headers || { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+      if (!put.ok) throw new Error(`Upload to storage failed (${put.status}).`);
+      res = await fetch('/admin/api/media/finalize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+        body: JSON.stringify({
+          csrf_token: csrfToken,
+          alt_text: altText,
+          rights_owner: rightsOwner,
+          representative_image: representative ? '1' : '',
+          staged_files: [{ stagingKey: u.stagingKey, originalName: u.originalName }],
+        }),
+      });
+    } else {
+      const fd = new FormData();
+      fd.append('csrf_token', csrfToken);
+      fd.append('alt_text', altText);
+      fd.append('rights_owner', rightsOwner);
+      if (representative) fd.append('representative_image', '1');
+      fd.append('photos', file);
+      res = await fetch('/admin/api/media/upload', {
+        method: 'POST',
+        body: fd,
+        headers: { 'x-csrf-token': csrfToken, Accept: 'application/json' },
+        credentials: 'same-origin',
+      });
+    }
+    const data = await res.json().catch(() => ({}));
+    const id = data.accepted?.[0]?.asset_id;
+    if (!res.ok || !id) throw new Error(data.rejected?.[0]?.message || data.message || 'The photo could not be processed.');
+    return id;
+  }
+
   // Wire reusable dropzone upload forms (#media-upload-form, #proj-media-upload-form)
   document.querySelectorAll('.js-media-dropzone-form').forEach((form) => {
     const fileInput = form.querySelector('input[type="file"]');
@@ -1053,6 +1098,7 @@
       }
     });
 
+    wireDropzone(document.getElementById('wiz-cover-file'), document.getElementById('wiz-cover-preview'));
     wireDropzone(document.getElementById('wiz-before-file'), document.getElementById('wiz-before-preview'));
     wireDropzone(document.getElementById('wiz-after-file'), document.getElementById('wiz-after-preview'));
 
@@ -1072,6 +1118,7 @@
         ['Completion Date', g('wiz-comp')],
         ['Challenge', g('wiz-chal')],
         ['Agreed Scope', g('wiz-scope')],
+        ['Cover Photo', document.getElementById('wiz-cover-file')?.files?.[0]?.name || 'None selected'],
         ['Before Photo', bFile || 'None selected'],
         ['After Photo', aFile || 'None selected'],
       ].forEach(([k, v]) => {
@@ -1207,6 +1254,24 @@
           return ud.accepted?.[0]?.asset_id || ud.assets?.[0]?.asset_id || null;
         };
 
+        const coverFile = document.getElementById('wiz-cover-file')?.files?.[0];
+        if (coverFile) {
+          try {
+            const coverId = await uploadSingleImage(coverFile, {
+              altText: document.getElementById('wiz-cover-alt')?.value.trim() || `${body.title} — cover photo`,
+              representative: Boolean(document.getElementById('wiz-cover-rep')?.checked),
+            });
+            await fetch(`/admin/api/projects/${encodeURIComponent(projectId)}/cover`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'x-csrf-token': csrfToken, Accept: 'application/json' },
+              body: JSON.stringify({ csrf_token: csrfToken, asset_id: coverId }),
+              credentials: 'same-origin',
+            });
+          } catch (coverErr) {
+            showNotification(`Draft saved, but the cover photo was not added: ${coverErr?.message || 'upload failed'}. Add it from the Overview tab.`, 'error', true);
+          }
+        }
+
         let beforeId = null;
         let afterId = null;
         if (bFile) beforeId = await uploadSingle(bFile, `${body.title} — Before`);
@@ -1288,12 +1353,77 @@
       }
     });
 
-    // Live Cover Photo thumbnail preview
+    // Project Cover Image section: live preview + status, remove (saved with Save Changes), upload & set
     const coverSel = document.getElementById('sp-cover');
     const coverPrev = document.getElementById('sp-cover-preview');
-    coverSel?.addEventListener('change', () => {
-      if (!coverPrev) return;
-      coverPrev.src = coverSel.value ? `/admin/api/media/preview/${encodeURIComponent(coverSel.value)}` : '/assets/brand-mark.svg';
+    const coverFrame = document.getElementById('sp-cover-frame');
+    const coverStatus = document.getElementById('sp-cover-status');
+    const coverRep = document.getElementById('sp-cover-rep');
+    const renderCoverState = () => {
+      if (!coverSel) return;
+      const optEl = coverSel.selectedOptions?.[0];
+      const id = coverSel.value;
+      const rights = optEl?.dataset.rights || '';
+      const state = !id ? 'none' : rights === 'approved' ? 'approved' : 'pending';
+      if (coverPrev) {
+        coverPrev.src = id ? `/admin/api/media/preview/${encodeURIComponent(id)}` : coverPrev.dataset.placeholder || '/assets/brand-mark.svg';
+        coverPrev.alt = id ? 'Selected cover photo preview' : '';
+      }
+      coverFrame?.classList.toggle('is-empty', !id);
+      if (coverRep) coverRep.hidden = !(id && optEl?.dataset.representative === '1');
+      if (coverStatus) {
+        coverStatus.textContent = coverStatus.dataset[`text${state.charAt(0).toUpperCase()}${state.slice(1)}`] || '';
+        coverStatus.className = `cover-editor__status cover-editor__status--${state}`;
+      }
+    };
+    coverSel?.addEventListener('change', renderCoverState);
+    document.getElementById('sp-cover-remove')?.addEventListener('click', () => {
+      if (!coverSel) return;
+      coverSel.value = '';
+      coverSel.dispatchEvent(new Event('change', { bubbles: true }));
+      showNotification('Cover photo will be removed when you click Save Changes.', 'success');
+    });
+
+    // Upload controls live inside the edit form but are not form fields: keep them out of the dirty guard.
+    const coverUpload = document.querySelector('.cover-editor__upload');
+    ['input', 'change'].forEach((evt) => coverUpload?.addEventListener(evt, (e) => e.stopPropagation()));
+    document.getElementById('sp-cover-upload-btn')?.addEventListener('click', async () => {
+      const btn = document.getElementById('sp-cover-upload-btn');
+      const fileInput = document.getElementById('sp-cover-file');
+      const feedback = document.getElementById('sp-cover-upload-feedback');
+      const file = fileInput?.files?.[0];
+      const projectId = coverUpload?.dataset.projectId;
+      if (!file || !projectId) {
+        if (feedback) feedback.textContent = 'Choose an image file first.';
+        showNotification('Choose an image file to upload as the cover.', 'error', true);
+        return;
+      }
+      const altText = (document.getElementById('sp-cover-alt')?.value || '').trim();
+      const representative = Boolean(document.getElementById('sp-cover-rep-flag')?.checked);
+      btn.disabled = true;
+      btn.setAttribute('aria-busy', 'true');
+      try {
+        if (feedback) feedback.textContent = 'Uploading and processing photo...';
+        const assetId = await uploadSingleImage(file, { altText, representative });
+        if (feedback) feedback.textContent = 'Setting as project cover...';
+        const res = await fetch(`/admin/api/projects/${encodeURIComponent(projectId)}/cover`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken, Accept: 'application/json' },
+          body: JSON.stringify({ csrf_token: csrfToken, asset_id: assetId }),
+          credentials: 'same-origin',
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.message || 'Could not set the cover photo.');
+        projectDirty = false;
+        queueReloadWithFlash(data.message || 'Cover photo updated.');
+      } catch (err) {
+        const msg = err?.message || 'Upload failed. Safe to retry.';
+        if (feedback) feedback.textContent = msg;
+        showNotification(msg, 'error', true);
+      } finally {
+        btn.disabled = false;
+        btn.removeAttribute('aria-busy');
+      }
     });
 
     // Live Before/After pair thumbnail previews

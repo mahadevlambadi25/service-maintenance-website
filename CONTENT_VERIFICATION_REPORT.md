@@ -16,8 +16,9 @@
 | **Telephone** | `(480) 423-9196` (`+14804239196`) | `business_settings.phone_display` |
 | **Office Hours** | `Monday – Friday, 7:00 AM – 5:00 PM (America/Phoenix)` | `business_settings.hours_display` |
 | **Office Address Reference** | `2105 S Hardy Dr., Suite 17, Tempe, AZ` | `business_settings.address_display` |
-| **Service Categories** | Recurring Property Care (Day Porter, Recurring Care, conditional Building Engineer), Commercial Maintenance & Repairs (Commercial Maintenance, Warehouse Repairs, Exterior & Site Maintenance), Tenant Improvements & Make-Ready (Tenant Improvements, Tenant Move-Outs) | `src/config.js` (`SERVICE_FAMILIES`) |
-| **Properties Served** | Industrial & Warehouses, Retail Centers, Commercial Offices, Property Management Portfolios | `seed.js` / `public-pages.js` |
+| **Service Categories (live)** | Recurring Property Care (Day Porter, Recurring Care, conditional Building Engineer), Commercial Maintenance & Repairs (Commercial Maintenance, Warehouse Repairs, Exterior & Site Maintenance), Tenant Improvements & Make-Ready (Tenant Improvements, Tenant Move-Outs) | `src/content/service-catalog.js` (`LEGACY_SERVICE_FAMILIES`) |
+| **Master Service Catalog (draft, pending approval)** | 15 categories with full subcategory/service lists, recurring programs, closing statement; 15 CMS drafts `pg-svc-*`, live only when all 15 are published | `src/content/service-catalog.js`, `docs/MASTER_SERVICE_CATALOG.md` |
+| **Properties Served** | Industrial & Warehouses, Retail Centers, Commercial Offices, Property Management Portfolios; plus catalog-confirmed list incl. **HOAs and community common areas** (also a quote-form property type) | `seed.js` / `public-pages.js` / `PROPERTIES_SERVED` |
 | **Downloadable Document** | Capabilities Statement PDF (`/credentials/capabilities.pdf`) | `src/lib/pdf-generator.js` |
 
 ---
@@ -40,3 +41,14 @@ To comply strictly with the **Real Content Only** policy, the following referenc
 2. **Full Office Street ZIP Code:** Address reference currently displays `2105 S Hardy Dr., Suite 17, Tempe, AZ` pending client confirmation of full ZIP.
 3. **Final Mission & Vision Statement Wording (`/about/`):** Marked pending client approval.
 4. **Approved Case Studies (`/projects/`):** Ready to publish via Admin Dashboard once client naming and photography rights are recorded.
+
+---
+
+## 5. Master Service Catalog — Pending Management Confirmation (2026-12-15)
+
+1. Founding year: catalog "since 1992" vs. site "roots date to 1989" (catalog copy appears only after launch).
+2. Service area wording ("Greater Phoenix" + city list) — unchanged, no new areas added.
+3. Approved photography for each of the 15 categories.
+4. Provisional mappings: warehouse repairs → 04, exterior & site maintenance → 02.
+5. Site-wide CTA wording outside service pages ("Request a proposal") — unchanged.
+6. Catalog "additional property types to consider" — not published.

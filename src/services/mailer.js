@@ -1,3 +1,4 @@
+import { isExternalDeliveryDisabled } from '../config.js';
 /**
  * Microsoft 365 Email Delivery via Microsoft Graph API v1.0 (OAuth 2.0 Client Credentials Flow).
  * Official endpoint pattern:
@@ -22,6 +23,9 @@ export function clearMailerTokenCache() {
 }
 
 function getGraphConfig() {
+  if (isExternalDeliveryDisabled()) {
+    return { tenantId: '', clientId: '', clientSecret: '', sender: '', disabled: true };
+  }
   return {
     tenantId: process.env.MS_GRAPH_TENANT_ID || '',
     clientId: process.env.MS_GRAPH_CLIENT_ID || '',

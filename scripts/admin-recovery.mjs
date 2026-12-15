@@ -1,6 +1,6 @@
-import { loadLocalEnvFiles } from '../src/config.js';
+import { ROLES, loadLocalEnvFiles } from '../src/config.js';
 import { closeDb, getDb } from '../src/db/database.js';
-import { generateTotpSecret, hashPassword, randomToken } from '../src/lib/crypto.js';
+import { generateTotpSecret, generateUuid, hashPassword, randomToken } from '../src/lib/crypto.js';
 import { isValidEmail } from '../src/lib/validation.js';
 import { encryptMfaSecret, issueMfaSetupToken, recordAudit, revokeUserSessions } from '../src/services/auth.js';
 
@@ -26,9 +26,68 @@ function generateStrongPassword() {
   return `Sm-${randomToken(12)}!9`;
 }
 
+// Creates the first (or an additional) Platform Administrator without any demo credentials.
+// Password comes only from an environment variable; MFA is enrolled through a single-use link.
+async function createAdmin(args) {
+  const email = String(args.email || '').trim().toLowerCase();
+  const fullName = String(args.name || '').trim();
+  const passEnvName = String(args['password-env'] || '');
+  if (!email || !isValidEmail(email) || !fullName || !passEnvName || !args['confirm-create']) {
+    console.log(
+      [
+        'Create Platform Administrator',
+        '',
+        'Usage:',
+        '  npm run admin:create -- --email admin@company.com --name "Full Name" --password-env NEW_ADMIN_PASSWORD --confirm-create',
+        '',
+        'The password is read from the named environment variable (min 12 characters) and never printed.',
+        'A single-use /admin/mfa-setup link is printed for Google Authenticator enrollment.',
+        '',
+        'No database records were modified.',
+      ].join('\n')
+    );
+    process.exit(1);
+  }
+  const password = String(process.env[passEnvName] || '');
+  if (password.length < 12) throw new Error(`Environment variable ${passEnvName} must contain a password of at least 12 characters.`);
+  if (password === 'SM-Staff-2026!') throw new Error('The published demo password cannot be used.');
+
+  const db = await getDb();
+  try {
+    const existing = await db.prepare('SELECT user_id FROM users WHERE email = ?').get(email);
+    if (existing) throw new Error(`A staff account already exists for ${email}; use --confirm-reset to recover it instead.`);
+    const nowIso = new Date().toISOString();
+    const userId = `usr-${generateUuid()}`;
+    await db
+      .prepare(
+        `INSERT INTO users (user_id, email, full_name, password_hash, role, extra_roles_json, totp_secret, mfa_enabled, mfa_enrolled, active, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, '[]', ?, 1, 0, 1, ?, ?)`
+      )
+      .run(userId, email, fullName, hashPassword(password), ROLES.PLATFORM_ADMIN, encryptMfaSecret(generateTotpSecret()), nowIso, nowIso);
+    await recordAudit(
+      db,
+      { user_id: 'operator-cli', full_name: 'Operator Recovery CLI', role: 'Operator' },
+      'auth',
+      'operator_create_platform_admin',
+      'user',
+      userId,
+      { email }
+    );
+    const tokenRes = await issueMfaSetupToken(db, { userId, purpose: 'first_time_enroll', issuedBy: 'operator-cli', ttlMinutes: 15 });
+    console.log(`Created Platform Administrator ${email}. Password set from ${passEnvName} (not printed).`);
+    console.log(`Open /admin/mfa-setup?token=${tokenRes.rawToken} to pair Google Authenticator (expires ${tokenRes.expiresAt}).`);
+  } finally {
+    await closeDb();
+  }
+}
+
 async function main() {
   loadLocalEnvFiles();
   const args = parseArgs(process.argv.slice(2));
+  if (args['create-admin']) {
+    await createAdmin(args);
+    return;
+  }
   const email = String(args.email || process.env.ADMIN_EMAIL || '').trim().toLowerCase();
   const newEmailRaw = String(args['new-email'] || process.env.ADMIN_NEW_EMAIL || '').trim().toLowerCase();
 

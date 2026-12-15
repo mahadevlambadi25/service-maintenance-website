@@ -1,4 +1,5 @@
 import { SERVICE_FAMILIES } from '../config.js';
+import { PROPERTY_TYPE_OPTIONS } from '../content/service-catalog.js';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 // Permits international E.164 or standard formatted phone numbers (7 to 20 digits)
@@ -34,7 +35,7 @@ export function normalizePhone(val) {
 }
 
 const VALID_SERVICES = new Set(SERVICE_FAMILIES.map((s) => s.id));
-const VALID_PROPERTY_TYPES = new Set(['warehouse-industrial', 'retail', 'office', 'other-commercial', 'not-sure', '']);
+const VALID_PROPERTY_TYPES = new Set([...PROPERTY_TYPE_OPTIONS.map((o) => o.value), 'not-sure', '']);
 const VALID_TIMING = new Set(['planning', 'upcoming', 'time-sensitive', 'flexible', 'date-range', '']);
 const VALID_URGENCY = new Set(['routine', 'priority', 'time-sensitive']);
 

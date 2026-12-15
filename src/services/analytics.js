@@ -1,4 +1,39 @@
 import { generateUuid } from '../lib/crypto.js';
+import { resolveServiceId, serviceLabel } from '../content/service-catalog.js';
+
+const LEAD_METRICS = [
+  'total_inquiries',
+  'accepted_new_business',
+  'qualified_opportunities',
+  'proposals_sent',
+  'closed_won',
+  'existing_service_requests',
+  'excluded_non_sales',
+];
+
+/**
+ * Read-time roll-up of inquiry funnel rows into Master Service Catalog categories, so leads stored
+ * under pre-catalog ids (e.g. "day-porter") and catalog ids ("cleaning-day-porter") report together.
+ * Stored inquiries are never rewritten.
+ */
+export function rollUpLeadsByCatalogCategory(rows = []) {
+  const byCategory = new Map();
+  for (const row of rows) {
+    const categoryId = resolveServiceId(row.service_family);
+    if (!byCategory.has(categoryId)) {
+      byCategory.set(categoryId, {
+        category_id: categoryId,
+        category_label: serviceLabel(categoryId),
+        source_service_families: [],
+        ...Object.fromEntries(LEAD_METRICS.map((m) => [m, 0])),
+      });
+    }
+    const agg = byCategory.get(categoryId);
+    agg.source_service_families.push(row.service_family);
+    for (const m of LEAD_METRICS) agg[m] += Number(row[m] || 0);
+  }
+  return [...byCategory.values()].sort((a, b) => b.total_inquiries - a.total_inquiries);
+}
 import { canAccessApplicationRecord, canAccessJobRecord, hasPermission, PERMISSIONS } from './auth.js';
 
 const ALLOWED_EVENTS = new Set([
@@ -212,5 +247,6 @@ export async function getAnalyticsSummary(db, { range = 'all', user = null } = {
     }));
   }
 
-  return { range, eventCounts, leadsByService, channelBreakdown, campaignPerformance, projectReadiness, hiringActivity };
+  const leadsByCatalogCategory = rollUpLeadsByCatalogCategory(leadsByService);
+  return { range, eventCounts, leadsByService, leadsByCatalogCategory, channelBreakdown, campaignPerformance, projectReadiness, hiringActivity };
 }

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CATALOG_SERVICE_FAMILIES, GENERAL_SERVICE_FAMILIES, LEGACY_SERVICE_FAMILIES } from './content/service-catalog.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const ROOT_DIR = path.resolve(__dirname, '..');
@@ -57,6 +58,71 @@ function resolveDefaultBaseUrl() {
 }
 
 export const DEV_FALLBACK_SESSION_SECRET = 'dev-session-secret-change-in-production-32chars';
+
+/**
+ * True for ANY production-like runtime: NODE_ENV=production (includes every Vercel deployment,
+ * preview and production), VERCEL_ENV=production, or APP_ENV=production. Used to hard-block
+ * demo/QA accounts with published credentials.
+ */
+export function isProductionEnvironment(env = process.env) {
+  return (
+    String(env.NODE_ENV || '').toLowerCase() === 'production' ||
+    String(env.VERCEL_ENV || '').toLowerCase() === 'production' ||
+    String(env.APP_ENV || '').toLowerCase() === 'production'
+  );
+}
+
+function endpointIdFromUrl(url) {
+  try {
+    return new URL(url).hostname.split('.')[0].replace(/-pooler$/, '').toLowerCase();
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * True when the configured DATABASE_URL points at a production database: the Neon branch name is
+ * "production"/"main", or the endpoint id is listed in PRODUCTION_DATABASE_HOSTS (comma-separated
+ * Neon endpoint ids, e.g. "ep-xxxx-yyyy"). A local SQLite database is never a production target.
+ */
+export function isProductionDatabaseTarget(env = process.env) {
+  const url = String(env.DATABASE_URL || '').trim();
+  if (!url) return false;
+  const branch = String(env.NEON_BRANCH || '').trim().toLowerCase();
+  if (branch === 'production' || branch === 'main') return true;
+  const listed = String(env.PRODUCTION_DATABASE_HOSTS || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase().replace(/-pooler$/, ''))
+    .filter(Boolean);
+  const urls = [url, String(env.DATABASE_URL_UNPOOLED || '').trim()].filter(Boolean);
+  return urls.some((u) => listed.includes(endpointIdFromUrl(u)));
+}
+
+/**
+ * Blocks a non-production runtime (local npm start / npm run dev / scripts) from connecting to a
+ * production database unless ALLOW_PRODUCTION_DATABASE=true is set explicitly for that one command.
+ */
+export function assertSafeDatabaseTarget(purpose, env = process.env) {
+  // Vercel preview deployments run with NODE_ENV=production but must NEVER use a production database
+  // (no override). Preview DATABASE_URL must point at a staging/preview Neon branch.
+  if (String(env.VERCEL_ENV || '').toLowerCase() === 'preview' && isProductionDatabaseTarget(env)) {
+    throw new Error(`REFUSED (${purpose}): Vercel PREVIEW deployment is configured with a PRODUCTION database (NEON_BRANCH=${env.NEON_BRANCH || 'unset'}).`);
+  }
+  if (isProductionEnvironment(env)) return;
+  if (!isProductionDatabaseTarget(env)) return;
+  if (String(env.ALLOW_PRODUCTION_DATABASE || '').toLowerCase() === 'true') return;
+  throw new Error(
+    `REFUSED (${purpose}): this non-production runtime is configured with a PRODUCTION database (NEON_BRANCH=${env.NEON_BRANCH || 'unset'}). Point DATABASE_URL at a development branch (neon checkout dev-local), or set ALLOW_PRODUCTION_DATABASE=true for a deliberate one-off operation.`
+  );
+}
+
+/**
+ * Kill switch for staging/preview: when DISABLE_EXTERNAL_DELIVERY=true, Freshsales and Microsoft Graph
+ * credentials are treated as absent, so no real CRM request, email or notification can be sent.
+ */
+export function isExternalDeliveryDisabled(env = process.env) {
+  return String(env.DISABLE_EXTERNAL_DELIVERY || '').trim().toLowerCase() === 'true';
+}
 
 export function isAdminMfaRequired(env = process.env) {
   const raw = String(env.ADMIN_MFA_REQUIRED ?? '').trim().toLowerCase();
@@ -177,18 +243,10 @@ export const UPLOAD_LIMITS = {
   },
 };
 
-export const SERVICE_FAMILIES = [
-  { id: 'day-porter', label: 'Day porter services', pillar: 'Recurring property care', route: '/services/day-porter/', queue: 'day_porter_sales' },
-  { id: 'recurring-property-care', label: 'Recurring property care', pillar: 'Recurring property care', route: '/services/recurring-property-care/', queue: 'day_porter_sales' },
-  { id: 'building-engineer', label: 'Building engineer services', pillar: 'Recurring property care', route: '/services/building-engineer/', queue: 'sales_estimating', conditional: true },
-  { id: 'commercial-maintenance', label: 'Commercial maintenance & repairs', pillar: 'Commercial maintenance and repairs', route: '/services/commercial-maintenance/', queue: 'sales_estimating' },
-  { id: 'warehouse-repairs', label: 'Warehouse & industrial repairs', pillar: 'Commercial maintenance and repairs', route: '/services/warehouse-repairs/', queue: 'sales_estimating' },
-  { id: 'exterior-site-maintenance', label: 'Exterior & site maintenance', pillar: 'Commercial maintenance and repairs', route: '/services/exterior-site-maintenance/', queue: 'sales_estimating' },
-  { id: 'tenant-improvements', label: 'Tenant improvements & renovations', pillar: 'Tenant improvements and renovations', route: '/services/tenant-improvements/', queue: 'sales_estimating' },
-  { id: 'tenant-move-outs', label: 'Tenant move-outs & make-ready', pillar: 'Tenant improvements and renovations', route: '/services/tenant-move-outs/', queue: 'sales_estimating' },
-  { id: 'procurement', label: 'Procurement / vendor documentation', pillar: 'Credentials & procurement', route: '/credentials/', queue: 'operations_admin' },
-  { id: 'not-sure', label: 'Not sure / general commercial inquiry', pillar: 'General', route: '/request-proposal/', queue: 'general_monitored' },
-];
+// Every service id the platform accepts: the 15 Master Service Catalog categories, the
+// pre-catalog (legacy) services that remain the public structure until the catalog launches and
+// remain valid afterwards for existing records, plus general routing options.
+export const SERVICE_FAMILIES = [...CATALOG_SERVICE_FAMILIES, ...LEGACY_SERVICE_FAMILIES, ...GENERAL_SERVICE_FAMILIES];
 
 export const CONSENT_VERSION = '2026-11-24-v1';
 export const PRIVACY_NOTICE_VERSION = '2026-11-24-v1';

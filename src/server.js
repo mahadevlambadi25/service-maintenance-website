@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { buildStoragePaths, ENV, STORAGE_PATHS, validateSecurityConfig } from './config.js';
+import { buildStoragePaths, ENV, STORAGE_PATHS, validateSecurityConfig, isProductionEnvironment, isProductionDatabaseTarget, assertSafeDatabaseTarget } from './config.js';
 import { getDb } from './db/database.js';
-import { seedDatabase } from './db/seed.js';
+import { DEMO_USERS, seedDatabase } from './db/seed.js';
 import { randomToken } from './lib/crypto.js';
 import { handleAdminApi } from './routes/api-admin.js';
 import { handlePublicApi } from './routes/api-public.js';
@@ -128,10 +128,40 @@ export function createRequestHandler({ db, storagePaths = STORAGE_PATHS }) {
 export async function initializeAppRuntime({ dbPath = null, storageRoot = null } = {}) {
   validateSecurityConfig(process.env);
   const storagePaths = storageRoot ? buildStoragePaths(storageRoot) : STORAGE_PATHS;
+  // A custom dbPath is always a local SQLite file (tests / tooling); otherwise guard the target.
+  if (!dbPath) assertSafeDatabaseTarget('application startup');
   const db = await getDb(dbPath, storagePaths);
+  // Startup never runs content migrations. Content changes happen only through the explicit
+  // `npm run db:migrate` command. The only startup write is the first-time seed of an EMPTY
+  // non-production database (local development convenience).
   const existingSettings = await db.prepare('SELECT id FROM business_settings WHERE id = 1').get();
   if (!existingSettings) {
-    await seedDatabase(db);
+    if (isProductionEnvironment() || isProductionDatabaseTarget()) {
+      console.error('Database is not initialized. Run `npm run db:migrate -- --confirm-production` deliberately; startup will not seed a production database.');
+    } else {
+      await seedDatabase(db);
+    }
+  }
+  if (isProductionEnvironment()) {
+    const demoIds = DEMO_USERS.map((u) => u.user_id);
+    const activeDemo = await db
+      // Only accounts still on the demo email domain: a demo user id whose email/password were
+      // replaced by the real owner (e.g. the original administrator account) is not a demo login.
+      .prepare(
+        `SELECT COUNT(*) AS c FROM users WHERE active = 1 AND email LIKE '%@smiaz.local' AND user_id IN (${demoIds.map(() => '?').join(', ')})`
+      )
+      .get(...demoIds);
+    if (Number(activeDemo?.c || 0) > 0) {
+      console.warn(
+        `SECURITY WARNING: ${activeDemo.c} active demo/QA staff account(s) with published credentials exist in this production database. Deactivate or delete them in Admin -> Users after creating real staff accounts.`
+      );
+    }
+    const staffCount = await db.prepare('SELECT COUNT(*) AS c FROM users').get();
+    if (Number(staffCount?.c || 0) === 0) {
+      console.warn(
+        'No staff accounts exist. Demo accounts are never created in production. Create the first Platform Administrator with: npm run admin:create -- --email <email> --name "<Full Name>" --password-env NEW_ADMIN_PASSWORD --confirm-create'
+      );
+    }
   }
   await syncAuthPolicyState(db);
   const handler = createRequestHandler({ db, storagePaths });

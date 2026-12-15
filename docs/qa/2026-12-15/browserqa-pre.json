@@ -1,0 +1,821 @@
+{
+  "results": [
+    {
+      "route": "/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Property Maintenance in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-375-home.png"
+    },
+    {
+      "route": "/services/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Property Services in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-375-services.png"
+    },
+    {
+      "route": "/properties/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Properties Served in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-375-properties.png"
+    },
+    {
+      "route": "/properties/industrial-warehouses/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Industrial & Warehouse Property Maintenance | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/property-managers/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Partnering With Commercial Property Managers | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/projects/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Completed Projects | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/about/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "About Service Maintenance (Promptitude Inc.) | Greater Phoenix",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/credentials/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Licenses, Legal Identity & Capabilities | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/service-area/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Greater Phoenix Commercial Service Area | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/contact/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Contact Service Maintenance | Greater Phoenix Commercial Services",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/careers/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Careers & Current Openings | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/request-proposal/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Request a Proposal | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-375-request_proposal.png"
+    },
+    {
+      "route": "/request-service/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Existing Customer Service Request | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/privacy/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Privacy Policy & Data Handling | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/accessibility/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Website Accessibility Statement | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/day-porter/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Day Porter Services in Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-375-services_day_porter.png"
+    },
+    {
+      "route": "/services/recurring-property-care/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Recurring Commercial Property Care | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/commercial-maintenance/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Maintenance & Repairs in Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/warehouse-repairs/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Warehouse Scrim, Insulation & Industrial Facility Repairs | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/exterior-site-maintenance/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Exterior & Site Maintenance in Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/tenant-improvements/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Tenant Improvements in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/tenant-move-outs/",
+      "width": 375,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Tenant Move-Outs & Make-Ready | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Property Maintenance in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-768-home.png"
+    },
+    {
+      "route": "/services/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Property Services in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/properties/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Properties Served in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/properties/industrial-warehouses/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Industrial & Warehouse Property Maintenance | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/property-managers/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Partnering With Commercial Property Managers | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/projects/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Completed Projects | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/about/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "About Service Maintenance (Promptitude Inc.) | Greater Phoenix",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/credentials/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Licenses, Legal Identity & Capabilities | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/service-area/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Greater Phoenix Commercial Service Area | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/contact/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Contact Service Maintenance | Greater Phoenix Commercial Services",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/careers/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Careers & Current Openings | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/request-proposal/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Request a Proposal | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/request-service/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Existing Customer Service Request | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/privacy/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Privacy Policy & Data Handling | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/accessibility/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Website Accessibility Statement | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/day-porter/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Day Porter Services in Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/recurring-property-care/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Recurring Commercial Property Care | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/commercial-maintenance/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Maintenance & Repairs in Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/warehouse-repairs/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Warehouse Scrim, Insulation & Industrial Facility Repairs | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/exterior-site-maintenance/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Exterior & Site Maintenance in Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/tenant-improvements/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Tenant Improvements in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/tenant-move-outs/",
+      "width": 768,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Tenant Move-Outs & Make-Ready | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Property Maintenance in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-1366-home.png"
+    },
+    {
+      "route": "/services/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Property Services in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-1366-services.png"
+    },
+    {
+      "route": "/properties/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Properties Served in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-1366-properties.png"
+    },
+    {
+      "route": "/properties/industrial-warehouses/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Industrial & Warehouse Property Maintenance | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/property-managers/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Partnering With Commercial Property Managers | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/projects/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Completed Projects | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/about/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "About Service Maintenance (Promptitude Inc.) | Greater Phoenix",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/credentials/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Licenses, Legal Identity & Capabilities | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/service-area/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Greater Phoenix Commercial Service Area | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/contact/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Contact Service Maintenance | Greater Phoenix Commercial Services",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/careers/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Careers & Current Openings | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/request-proposal/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Request a Proposal | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-1366-request_proposal.png"
+    },
+    {
+      "route": "/request-service/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Existing Customer Service Request | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/privacy/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Privacy Policy & Data Handling | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/accessibility/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Website Accessibility Statement | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/day-porter/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Day Porter Services in Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": "screenshots/pre-1366-services_day_porter.png"
+    },
+    {
+      "route": "/services/recurring-property-care/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Recurring Commercial Property Care | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/commercial-maintenance/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Maintenance & Repairs in Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/warehouse-repairs/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Warehouse Scrim, Insulation & Industrial Facility Repairs | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/exterior-site-maintenance/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Exterior & Site Maintenance in Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/tenant-improvements/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Tenant Improvements in Greater Phoenix | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    },
+    {
+      "route": "/services/tenant-move-outs/",
+      "width": 1366,
+      "overflow": false,
+      "overflowEls": [],
+      "errors": [],
+      "title": "Commercial Tenant Move-Outs & Make-Ready | Service Maintenance",
+      "h1": 1,
+      "shot": null
+    }
+  ],
+  "nav": {
+    "menuOpen": true,
+    "hasSubToggle": false
+  },
+  "wizard": {
+    "start": "1",
+    "blockedWithoutTitle": true,
+    "errorText": "Project Title: Please fill out this field.",
+    "autoSlug": "browser-qa-dock-door-repair",
+    "afterNext": "2",
+    "afterBack": "1",
+    "step2BlockedEmpty": true,
+    "reachedStep3": "3",
+    "reachedStep4": "4",
+    "reviewHasTitle": true,
+    "redirectedTo": "/admin/projects?view=edit&id=c5e0de59-2474-42e2-85d7-addd1b4e7090",
+    "consoleErrors": [],
+    "tabSwitch": true,
+    "editServicesChecked": [
+      "doors-windows-security-it",
+      "welding-fencing-structures"
+    ],
+    "adminPages": [
+      {
+        "route": "/admin/",
+        "width": 1366,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [],
+        "title": "Dashboard Overview | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/pages",
+        "width": 1366,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [],
+        "title": "Pages & Content | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/projects",
+        "width": 1366,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [],
+        "title": "Projects & Media | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/campaigns",
+        "width": 1366,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [],
+        "title": "Seasonal Campaigns & Highlights | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/analytics",
+        "width": 1366,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [
+          "http 403: http://127.0.0.1:3919/admin/analytics",
+          "log: Failed to load resource: the server responded with a status of 403 (Forbidden) http://127.0.0.1:3919/admin/analytics"
+        ],
+        "title": "Access Denied (403) | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/leads",
+        "width": 1366,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [
+          "http 403: http://127.0.0.1:3919/admin/leads",
+          "log: Failed to load resource: the server responded with a status of 403 (Forbidden) http://127.0.0.1:3919/admin/leads"
+        ],
+        "title": "Access Denied (403) | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/",
+        "width": 375,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [],
+        "title": "Dashboard Overview | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/pages",
+        "width": 375,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [],
+        "title": "Pages & Content | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/projects",
+        "width": 375,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [],
+        "title": "Projects & Media | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/campaigns",
+        "width": 375,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [],
+        "title": "Seasonal Campaigns & Highlights | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/analytics",
+        "width": 375,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [
+          "http 403: http://127.0.0.1:3919/admin/analytics",
+          "log: Failed to load resource: the server responded with a status of 403 (Forbidden) http://127.0.0.1:3919/admin/analytics"
+        ],
+        "title": "Access Denied (403) | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      },
+      {
+        "route": "/admin/leads",
+        "width": 375,
+        "overflow": false,
+        "overflowEls": [],
+        "errors": [
+          "http 403: http://127.0.0.1:3919/admin/leads",
+          "log: Failed to load resource: the server responded with a status of 403 (Forbidden) http://127.0.0.1:3919/admin/leads"
+        ],
+        "title": "Access Denied (403) | Staff Dashboard | Service Maintenance",
+        "h1": 2,
+        "shot": null
+      }
+    ]
+  }
+}

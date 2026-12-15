@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { RECURRING_PROGRAMS_ANCHOR, SERVICE_CATEGORIES } from '../content/service-catalog.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ENV, ROOT_DIR } from '../config.js';
@@ -67,6 +68,7 @@ export function renderPublicLayout({
   consentState = 'undecided',
   hideStickyCta = false,
   currentPath = '/',
+  catalogLaunched = false,
   bodyHtml,
 }) {
   const canonicalUrl = `${ENV.BASE_URL}${canonicalPath}`;
@@ -74,8 +76,23 @@ export function renderPublicLayout({
   const currentYear = new Date().getFullYear();
   const robotsContent = noindex || ENV.IS_STAGING ? 'noindex, nofollow' : 'index, follow';
 
+  const servicesNavItem = catalogLaunched
+    ? {
+        href: '/services/',
+        label: 'Services',
+        wide: true,
+        collapsible: true,
+        submenuId: 'submenu-services',
+        children: [
+          { href: '/services/', label: 'All Services' },
+          { href: RECURRING_PROGRAMS_ANCHOR, label: 'Recurring Service Programs' },
+          ...SERVICE_CATEGORIES.map((c) => ({ href: c.slug, label: `${c.num} ${c.shortTitle}` })),
+        ],
+      }
+    : { href: '/services/', label: 'Services' };
+
   const navItems = [
-    { href: '/services/', label: 'Services' },
+    servicesNavItem,
     { href: '/properties/', label: 'Properties' },
     { href: '/projects/', label: 'Projects' },
     { href: '/about/', label: 'About' },
@@ -171,9 +188,15 @@ export function renderPublicLayout({
         <ul class="primary-nav__list">
           ${navItems
             .map((item) => {
-              const isCurrent = currentPath === item.href || (item.children && item.children.some((c) => currentPath === c.href));
+              const isCurrent =
+                currentPath === item.href ||
+                (item.children && item.children.some((c) => currentPath === c.href)) ||
+                (item.href === '/services/' && currentPath.startsWith('/services/'));
               if (item.children && item.children.length > 0) {
-                return `<li class="nav-item-dropdown">
+                // Collapsible submenus: on mobile a toggle button shows/hides the links (JS adds
+                // .is-collapsible; without JS the links simply stay visible). Desktop uses hover/focus.
+                const startExpanded = item.collapsible && currentPath.startsWith(item.href);
+                return `<li class="nav-item-dropdown${item.collapsible ? ' nav-item-dropdown--collapsible' : ''}${startExpanded ? ' is-expanded' : ''}">
                   <a href="${escapeHtml(item.href)}" class="primary-nav__link primary-nav__link--has-dropdown"${
                     isCurrent ? ' aria-current="page"' : ''
                   }>
@@ -182,7 +205,15 @@ export function renderPublicLayout({
                       <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd"/>
                     </svg>
                   </a>
-                  <ul class="nav-dropdown-menu" aria-label="${escapeHtml(item.label)} Submenu">
+                  ${
+                    item.collapsible
+                      ? `<button type="button" class="nav-sub-toggle" aria-expanded="${startExpanded ? 'true' : 'false'}" aria-controls="${escapeHtml(item.submenuId)}" hidden>
+                          <span class="visually-hidden">Show ${escapeHtml(item.label)} links</span>
+                          <svg width="14" height="14" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd"/></svg>
+                        </button>`
+                      : ''
+                  }
+                  <ul class="nav-dropdown-menu${item.wide ? ' nav-dropdown-menu--wide' : ''}"${item.submenuId ? ` id="${escapeHtml(item.submenuId)}"` : ''} aria-label="${escapeHtml(item.label)} Submenu">
                     ${item.children
                       .map(
                         (sub) => `<li><a href="${escapeHtml(sub.href)}" class="nav-dropdown-item"${
@@ -269,18 +300,31 @@ export function renderPublicLayout({
               <span class="footer-sub">Commercial Property Care</span>
             </div>
           </div>
-          <p>${escapeHtml(settings.trading_name)} is the trading name of <strong>${escapeHtml(settings.legal_entity)}</strong>. Commercial recurring care, repairs, and tenant improvements across Greater Phoenix.</p>
+          <p>${escapeHtml(settings.trading_name)} is the trading name of <strong>${escapeHtml(settings.legal_entity)}</strong>. ${
+            catalogLaunched
+              ? 'Commercial property maintenance, repair and improvement services: recurring maintenance, one-time repairs, preventative maintenance and commercial improvement projects.'
+              : 'Commercial recurring care, repairs, and tenant improvements across Greater Phoenix.'
+          }</p>
         </div>
 
         <div>
           <h2 class="footer-heading">Services</h2>
           <ul class="footer-links">
+            ${
+              catalogLaunched
+                ? `${SERVICE_CATEGORIES.slice(0, 6)
+                    .map((c) => `<li><a href="${escapeHtml(c.slug)}">${escapeHtml(c.shortTitle)}</a></li>`)
+                    .join('')}
+            <li><a href="${escapeHtml(RECURRING_PROGRAMS_ANCHOR)}">Recurring Service Programs</a></li>
+            <li><a href="/services/">All 15 Service Categories</a></li>`
+                : `
             <li><a href="/services/day-porter/">Day Porter Services</a></li>
             <li><a href="/services/recurring-property-care/">Recurring Property Care</a></li>
             <li><a href="/services/commercial-maintenance/">Commercial Maintenance</a></li>
             <li><a href="/services/warehouse-repairs/">Warehouse Repairs</a></li>
             <li><a href="/services/tenant-improvements/">Tenant Improvements</a></li>
-            <li><a href="/services/">All Services</a></li>
+            <li><a href="/services/">All Services</a></li>`
+            }
           </ul>
         </div>
 

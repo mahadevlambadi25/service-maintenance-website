@@ -3303,3 +3303,253 @@ body[data-consent="undecided"] .site-footer {
   margin: 0;
   color: var(--color-muted-stone);
 }
+
+/* ===== Master Service Catalog (15 categories) ===== */
+.catalog-link-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .catalog-link-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1080px) {
+  .catalog-link-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.catalog-link {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-height: 56px;
+  height: 100%;
+  padding: 0.75rem 1rem;
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  color: var(--color-carbon);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.95rem;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.catalog-link:hover,
+.catalog-link:focus-visible {
+  border-color: var(--color-oxide);
+  box-shadow: var(--shadow-sm);
+  color: var(--color-oxide);
+}
+
+.catalog-link__num,
+.catalog-card__num {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--radius);
+  background: rgba(107, 48, 38, 0.08);
+  color: var(--color-oxide);
+  font-weight: 700;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.catalog-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 1.25rem;
+}
+
+@media (min-width: 720px) {
+  .catalog-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (min-width: 1080px) {
+  .catalog-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.catalog-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: 1.35rem;
+  box-shadow: var(--shadow-sm);
+  scroll-margin-top: 6rem;
+}
+
+.catalog-card__num { align-self: flex-start; margin-bottom: 0.85rem; }
+
+.catalog-card__title {
+  font-size: 1.15rem;
+  margin-bottom: 0.5rem;
+}
+
+.catalog-card__title a {
+  color: var(--color-carbon);
+  text-decoration: none;
+}
+
+.catalog-card__title a:hover { color: var(--color-oxide); text-decoration: underline; }
+
+.catalog-card p {
+  font-size: 0.91rem;
+  color: var(--color-muted-stone);
+}
+
+.catalog-card__subs {
+  list-style: none;
+  margin: 0 0 1.1rem;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.catalog-card__subs li {
+  font-size: 0.78rem;
+  font-weight: 600;
+  padding: 0.25rem 0.6rem;
+  border-radius: 999px;
+  background: var(--color-bone);
+  color: var(--color-carbon);
+}
+
+.catalog-card__actions {
+  margin-top: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding-top: 0.85rem;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.recurring-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 0.35rem 1.25rem;
+}
+
+@media (min-width: 520px) {
+  .recurring-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.recurring-list li {
+  position: relative;
+  padding-left: 1.1rem;
+  font-size: 0.93rem;
+}
+
+.recurring-list li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.6em;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-oxide);
+}
+
+.recurring-list a { font-weight: 600; }
+
+#recurring-programs { scroll-margin-top: 5rem; }
+
+.service-detail-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 2rem;
+  align-items: start;
+}
+
+@media (min-width: 960px) {
+  .service-detail-grid { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
+  .service-detail-grid > aside { position: sticky; top: 6rem; }
+}
+
+.service-sections { margin-bottom: 2rem; }
+
+.service-items {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+}
+
+.service-items li { margin-bottom: 0.45rem; }
+
+/* Services mega-menu: two columns on desktop so 17 links stay scannable */
+@media (min-width: 960px) {
+  .nav-dropdown-menu--wide {
+    min-width: 520px;
+    column-count: 2;
+    column-gap: 0;
+  }
+
+  .nav-dropdown-menu--wide li { break-inside: avoid; }
+}
+
+/* Collapsible mobile submenus (Services). JS adds .is-collapsible; desktop keeps hover/focus menus. */
+.nav-sub-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-left: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-carbon);
+  cursor: pointer;
+}
+
+.nav-sub-toggle svg { transition: transform var(--transition-fast); }
+.nav-sub-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+
+@media (max-width: 959.98px) {
+  .nav-item-dropdown.is-collapsible {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+
+  .nav-item-dropdown.is-collapsible {
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .nav-item-dropdown.is-collapsible > .primary-nav__link {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    border-bottom: 0;
+  }
+
+  /* The toggle button carries the chevron; hide the link's decorative one */
+  .nav-item-dropdown.is-collapsible > .primary-nav__link .dropdown-icon { display: none; }
+  .nav-item-dropdown.is-collapsible > .nav-sub-toggle { margin-left: 0.5rem; }
+  .nav-item-dropdown.is-collapsible > .nav-dropdown-menu { flex: 1 0 100%; }
+  .nav-item-dropdown.is-collapsible:not(.is-expanded) > .nav-dropdown-menu { display: none; }
+}
+
+@media (min-width: 960px) {
+  .nav-sub-toggle { display: none !important; }
+}
+
+/* Tablet: recurring panels sit side by side, so keep each list to one column to avoid cramped wrapping */
+@media (min-width: 760px) and (max-width: 1079.98px) {
+  .recurring-list { grid-template-columns: 1fr; }
+}

@@ -16,6 +16,38 @@ Run the full unit and PRD P0 acceptance test suite:
 npm test
 ```
 
+Run only the Master Service Catalog suite: `npm run test:catalog`; pre-staging QA suite: `npm run test:qa`.
+
+PostgreSQL mode (optional): set `TEST_USE_PG=1` and point `DATABASE_URL` at a **freshly created, empty,
+non-production** database (e.g. a new database on a Neon staging branch) — one database per suite run.
+The production-database guard refuses production targets. All suites use isolated temporary databases.
+
+## Master Service Catalog (15 service categories)
+
+The catalog is implemented as 15 CMS **draft** pages that go live through the normal Approver &
+Publisher workflow; the public site keeps the current service structure until all 15 are published.
+See [docs/MASTER_SERVICE_CATALOG.md](docs/MASTER_SERVICE_CATALOG.md) for the mapping, launch and
+rollback mechanics, Freshsales notes and pending management decisions.
+
+## Database Migrations & Demo Accounts
+
+- **Application startup never runs content migrations.** Content changes run only through
+  `npm run db:migrate` (schema + catalog drafts + content corrections on an existing database; full seed only on
+  an empty one). It prints its target; production targets require `npm run db:migrate -- --confirm-production`
+  (take a Neon recovery-point branch first).
+- **Production database guard:** a non-production runtime (local `npm start`, `npm run dev`, `npm run seed`)
+  refuses to use a production database — branch `production`/`main` or an endpoint listed in
+  `PRODUCTION_DATABASE_HOSTS` — unless `ALLOW_PRODUCTION_DATABASE=true` is set for a deliberate one-off.
+  Local development uses the Neon branch `dev-local` (`neon checkout dev-local`).
+- Demo/QA staff accounts (`*@smiaz.local`, password `SM-Staff-2026!`) and their QA fixture records are
+  created **only** when the `users` table is empty **and** the runtime is not production
+  (`NODE_ENV`, `VERCEL_ENV` or `APP_ENV` = `production`; every Vercel deployment counts as production).
+  They can never be re-created after deletion. Production startup logs a warning if active demo accounts exist.
+- First Platform Administrator on a new production database:
+  `NEW_ADMIN_PASSWORD=... npm run admin:create -- --email you@company.com --name "Full Name" --password-env NEW_ADMIN_PASSWORD --confirm-create`
+  (password never printed; prints a single-use MFA enrollment link).
+- `db:migrate` also applies idempotent content corrections (removal of landscaping service claims), logged in `audit_log`.
+
 ## Architecture & Module Map
 
 - **Database (`src/db/database.js`, `src/db/seed.js`)**: Native `node:sqlite` (WAL mode) with isolated schemas for:
@@ -25,6 +57,7 @@ npm test
   4. Seasonal Campaigns (`campaigns`, `scheduler_health`)
   5. Projects & Media (`media_assets`, `projects`, `project_before_after_pairs`, `project_gallery_items`)
   6. PII-Scrubbed Analytics (`analytics_events`)
+- **Master Service Catalog (`src/content/service-catalog.js`, `src/services/catalog-state.js`)**: single source for the 15 categories, recurring programs, legacy-id mapping and launch state.
 - **Security & RBAC (`src/services/auth.js`, `src/lib/crypto.js`, `src/server.js`)**:
   - Per-request CSP nonces, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, COOP/CORP, Fetch Metadata filtering, CSRF tokens, scrypt password hashing, and RFC 6238 TOTP MFA.
   - 7 server-enforced RBAC roles (`Platform Administrator`, `Content Editor`, `Approver and Publisher`, `Hiring Owner`, `Hiring Reviewer`, `Project Contributor`, `Analyst`).

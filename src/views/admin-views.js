@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { ALL_SERVICE_ID_OPTIONS, ALL_SERVICE_PAGE_OPTIONS, serviceLabel } from '../content/service-catalog.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ENV, isAdminMfaRequired, ROLES, ROOT_DIR } from '../config.js';
@@ -164,6 +165,65 @@ const PERMISSION_META = [
 
 function getRoleDisplayLabel(role) {
   return ROLE_DISPLAY_NAMES[role] || role;
+}
+
+
+// ---- Catalog-driven service pickers (replace free-text service slug inputs) ----
+// Values already stored on a record that are not in the catalog are kept (shown as "unrecognized")
+// so saving a record never silently drops existing associations.
+function withUnknownValues(options, selectedValues) {
+  const known = new Set(options.map((o) => o.value));
+  const extras = selectedValues
+    .filter((v) => v && !known.has(v))
+    .map((v) => ({ value: v, label: `${v} (unrecognized — keep or untick)`, group: 'Existing values' }));
+  return [...options, ...extras];
+}
+
+function groupOptions(options) {
+  const groups = new Map();
+  for (const o of options) {
+    if (!groups.has(o.group)) groups.set(o.group, []);
+    groups.get(o.group).push(o);
+  }
+  return groups;
+}
+
+function renderServiceCheckboxGroup({ name, idPrefix, legend, options, selectedValues = [], disabled = false }) {
+  const selected = new Set(selectedValues);
+  const groups = groupOptions(withUnknownValues(options, selectedValues));
+  return `<fieldset class="service-picker"${disabled ? ' disabled' : ''}>
+    <legend>${escapeHtml(legend)}</legend>
+    <div class="service-picker__scroll">
+      ${[...groups.entries()]
+        .map(
+          ([group, items]) => `<div class="service-picker__group">
+            <p class="service-picker__group-title">${escapeHtml(group)}</p>
+            ${items
+              .map((o, i) => {
+                const id = `${idPrefix}-${group.length}-${i}-${o.value.replace(/[^a-z0-9]+/gi, '-')}`;
+                return `<div class="choice-row"><input type="checkbox" id="${escapeHtml(id)}" name="${escapeHtml(name)}" value="${escapeHtml(o.value)}" data-checkbox-array${selected.has(o.value) ? ' checked' : ''}><label for="${escapeHtml(id)}">${escapeHtml(o.label)}</label></div>`;
+              })
+              .join('')}
+          </div>`
+        )
+        .join('')}
+    </div>
+  </fieldset>`;
+}
+
+function renderServiceSelect({ id, name, label, options, selectedValue = '', disabled = false }) {
+  const groups = groupOptions(withUnknownValues(options, selectedValue ? [selectedValue] : []));
+  return `<div class="field"><label for="${escapeHtml(id)}">${escapeHtml(label)}</label>
+    <select id="${escapeHtml(id)}" name="${escapeHtml(name)}"${disabled ? ' disabled' : ''}>
+      <option value="">None</option>
+      ${[...groups.entries()]
+        .map(
+          ([group, items]) => `<optgroup label="${escapeHtml(group)}">${items
+            .map((o) => `<option value="${escapeHtml(o.value)}"${o.value === selectedValue ? ' selected' : ''}>${escapeHtml(o.label)}</option>`)
+            .join('')}</optgroup>`
+        )
+        .join('')}
+    </select></div>`;
 }
 
 export function renderPaginationNav(basePath, meta, extraParams = {}) {
@@ -1184,7 +1244,7 @@ export function renderAdminPagesView({
                     </div>
                     <div class="grid-2">
                       <div class="field"><label for="art-buyer">Buyer Target</label><input id="art-buyer" name="buyer_target" value="${escapeHtml(selectedArticle?.buyer_target || 'Commercial property managers')}" required></div>
-                      <div class="field"><label for="art-rel">Related Service Slug</label><input id="art-rel" name="related_service" value="${escapeHtml(selectedArticle?.related_service || '')}" placeholder="day-porter"></div>
+                      ${renderServiceSelect({ id: 'art-rel', name: 'related_service', label: 'Related Service', options: ALL_SERVICE_ID_OPTIONS, selectedValue: selectedArticle?.related_service || '' })}
                     </div>
                     <div class="field"><label for="art-sum">Summary</label><textarea id="art-sum" name="summary" style="min-height:3.5rem;" required>${escapeHtml(selectedArticle?.summary || '')}</textarea></div>
                     <div class="field"><label for="art-body">Body HTML (Sanitized)</label><textarea id="art-body" name="body_html" style="min-height:5rem;" required>${escapeHtml(selectedArticle?.body_html || '<p></p>')}</textarea></div>
@@ -1400,12 +1460,12 @@ export function renderAdminCampaignsView({
   const canPublish = hasPermission(user, PERMISSIONS.PUBLISH_CAMPAIGNS);
   const canEdit = hasPermission(user, PERMISSIONS.MANAGE_CAMPAIGNS);
 
-  let selectedTargets = '';
+  let selectedTargets = [];
   if (selectedCampaign) {
     try {
-      selectedTargets = JSON.parse(selectedCampaign.target_service_slugs_json || '[]').join(', ');
+      selectedTargets = JSON.parse(selectedCampaign.target_service_slugs_json || '[]');
     } catch {
-      selectedTargets = '';
+      selectedTargets = [];
     }
   }
 
@@ -1592,7 +1652,7 @@ export function renderAdminCampaignsView({
               <div class="field"><label for="cp-cta-label">CTA Label</label><input id="cp-cta-label" name="cta_label" value="${escapeHtml(selectedCampaign?.cta_label || 'Request a property assessment')}" required></div>
               <div class="field"><label for="cp-cta-dest">CTA Destination (internal route)</label><input id="cp-cta-dest" name="cta_destination" value="${escapeHtml(selectedCampaign?.cta_destination || '/request-proposal/')}" required></div>
             </div>
-            <div class="field"><label for="cp-targets">Target Service Slugs (comma-separated for service_contextual)</label><input id="cp-targets" name="target_service_slugs" value="${escapeHtml(selectedTargets)}" placeholder="/services/exterior-site-maintenance/"></div>
+            ${renderServiceCheckboxGroup({ name: 'target_service_slugs', idPrefix: 'cp-target', legend: 'Target service pages (used by the service_contextual placement)', options: ALL_SERVICE_PAGE_OPTIONS, selectedValues: selectedTargets })}
             <div class="field"><label for="cp-asset">Approved Media Asset (optional)</label>
               <select id="cp-asset" name="asset_id">
                 <option value="">No image (text-only fallback)</option>
@@ -1901,6 +1961,7 @@ export function renderAdminProjectsView({
                 <option value="Retail Center">Retail Center</option>
                 <option value="Commercial Office">Commercial Office</option>
                 <option value="Multi-Tenant Portfolio">Multi-Tenant Portfolio</option>
+                <option value="HOA / Community Common Areas">HOA / Community Common Areas</option>
               </select>
             </div>
           </div>
@@ -1960,7 +2021,7 @@ export function renderAdminProjectsView({
             <div class="grid-3">
               <div class="field"><label for="wiz-self">Self-Performed Elements</label><input id="wiz-self" name="self_performed_notes" value="In-house work"></div>
               <div class="field"><label for="wiz-coord">Coordinated Trades</label><input id="wiz-coord" name="coordinated_notes" value="Coordinated trades where applicable"></div>
-              <div class="field"><label for="wiz-rel">Related Service Slugs</label><input id="wiz-rel" name="related_services" placeholder="warehouse-repairs, day-porter"></div>
+              ${renderServiceCheckboxGroup({ name: 'related_services', idPrefix: 'wiz-rel', legend: 'Related services', options: ALL_SERVICE_ID_OPTIONS })}
             </div>
           </details>
           <div class="wizard-actions">
@@ -2131,11 +2192,11 @@ export function renderAdminProjectsView({
   // VIEW 4: 5-TAB EDIT PROJECT (?view=edit&id=...)
   // ==========================================================
   if (view === 'edit' && selectedProject) {
-    let selectedServices = '';
+    let selectedServices = [];
     try {
-      selectedServices = JSON.parse(selectedProject.related_services_json || '[]').join(', ');
+      selectedServices = JSON.parse(selectedProject.related_services_json || '[]');
     } catch {
-      selectedServices = '';
+      selectedServices = [];
     }
     const activeTab = ['overview', 'details', 'photos', 'permissions', 'publish'].includes(tab) ? tab : 'overview';
     const allChecksPass = publishChecks.length > 0 && publishChecks.every((c) => c.passed);
@@ -2222,7 +2283,7 @@ export function renderAdminProjectsView({
         <div class="grid-3">
           <div class="field"><label for="sp-self">Self-Performed Elements</label><input id="sp-self" name="self_performed_notes" value="${escapeHtml(selectedProject.self_performed_notes)}" ${canEdit ? '' : 'disabled'}></div>
           <div class="field"><label for="sp-coord">Coordinated Trades</label><input id="sp-coord" name="coordinated_notes" value="${escapeHtml(selectedProject.coordinated_notes)}" ${canEdit ? '' : 'disabled'}></div>
-          <div class="field"><label for="sp-rel">Related Service Slugs</label><input id="sp-rel" name="related_services" value="${escapeHtml(selectedServices)}" placeholder="warehouse-repairs, day-porter" ${canEdit ? '' : 'disabled'}></div>
+          ${renderServiceCheckboxGroup({ name: 'related_services', idPrefix: 'sp-rel', legend: 'Related services', options: ALL_SERVICE_ID_OPTIONS, selectedValues: selectedServices, disabled: !canEdit })}
         </div>
       </section>
 
@@ -3145,6 +3206,7 @@ export function renderAdminLeadsView({
 
 export function renderAdminAnalyticsView({ summary, user = null, range = summary.range || 'all' }) {
   const leads = summary.leadsByService || [];
+  const leadsByCategory = summary.leadsByCatalogCategory || [];
   const events = summary.eventCounts || [];
   const camps = summary.campaignPerformance || [];
   const projReady = summary.projectReadiness || [];
@@ -3170,10 +3232,29 @@ export function renderAdminAnalyticsView({ summary, user = null, range = summary
       : leads
         .map(
           (r) =>
-            `<tr><td>${escapeHtml(r.service_family)}</td><td>${escapeHtml(r.total_inquiries)}</td><td>${escapeHtml(r.accepted_new_business)}</td><td>${escapeHtml(r.qualified_opportunities)}</td><td>${escapeHtml(r.proposals_sent)}</td><td>${escapeHtml(r.closed_won)}</td><td>${escapeHtml(r.existing_service_requests)} / ${escapeHtml(r.excluded_non_sales)}</td></tr>`
+            `<tr><td>${escapeHtml(serviceLabel(r.service_family))}<br><small class="muted">${escapeHtml(r.service_family)}</small></td><td>${escapeHtml(r.total_inquiries)}</td><td>${escapeHtml(r.accepted_new_business)}</td><td>${escapeHtml(r.qualified_opportunities)}</td><td>${escapeHtml(r.proposals_sent)}</td><td>${escapeHtml(r.closed_won)}</td><td>${escapeHtml(r.existing_service_requests)} / ${escapeHtml(r.excluded_non_sales)}</td></tr>`
         )
         .join('')
     }
+        </tbody>
+      </table>
+    </div>
+  </section>
+  <section class="admin-card">
+    <h2>Inquiry Funnel by Master Service Catalog Category</h2>
+    <p class="muted" style="font-size:0.86rem;">Pre-catalog and catalog service ids rolled up by category at report time (stored inquiries are unchanged). Mappings for warehouse repairs and exterior &amp; site maintenance are provisional pending management confirmation.</p>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="Inquiries by catalog category">
+      <table class="data-table" style="font-size:0.86rem;">
+        <thead><tr><th>Catalog Category</th><th>Includes</th><th>Total</th><th>New Biz</th><th>Qualified</th><th>Proposals</th><th>Won</th></tr></thead>
+        <tbody>
+          ${leadsByCategory.length === 0
+      ? '<tr><td colspan="7" class="muted">No commercial inquiries recorded yet.</td></tr>'
+      : leadsByCategory
+        .map(
+          (r) =>
+            `<tr><td>${escapeHtml(r.category_label)}</td><td><small class="muted">${escapeHtml(r.source_service_families.join(', '))}</small></td><td>${escapeHtml(r.total_inquiries)}</td><td>${escapeHtml(r.accepted_new_business)}</td><td>${escapeHtml(r.qualified_opportunities)}</td><td>${escapeHtml(r.proposals_sent)}</td><td>${escapeHtml(r.closed_won)}</td></tr>`
+        )
+        .join('')}
         </tbody>
       </table>
     </div>

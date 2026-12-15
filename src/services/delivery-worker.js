@@ -25,6 +25,24 @@ export function getNotificationFaultMode() {
   return notificationFaultMode;
 }
 
+// Concurrency-safe job claiming: a worker pass only processes a queue row after atomically moving
+// its next_attempt_at into the future (a lease). Overlapping passes (submission-triggered pass +
+// scheduled cron/background pass, or multiple serverless instances) therefore never deliver the same
+// CRM record or email twice. If a worker dies mid-delivery, the lease expires and the job is retried.
+const CLAIM_LEASE_MS = 5 * 60 * 1000;
+
+async function claimQueueRow(db, table, idColumn, id, nowDate) {
+  const nowIso = nowDate.toISOString();
+  const leaseUntil = new Date(nowDate.getTime() + CLAIM_LEASE_MS).toISOString();
+  const res = await db
+    .prepare(
+      `UPDATE ${table} SET next_attempt_at = ?, updated_at = ?
+       WHERE ${idColumn} = ? AND status = 'pending' AND next_attempt_at <= ?`
+    )
+    .run(leaseUntil, nowIso, id, nowIso);
+  return Number(res?.changes || 0) === 1;
+}
+
 export async function processDeliveryQueues(db, nowDate = new Date()) {
   const nowIso = nowDate.toISOString();
   const isProd = ENV.NODE_ENV === 'production' || process.env.NODE_ENV === 'production';
@@ -41,6 +59,7 @@ export async function processDeliveryQueues(db, nowDate = new Date()) {
     .all(nowIso);
 
   for (const job of crmJobs) {
+    if (!(await claimQueueRow(db, 'crm_delivery_queue', 'delivery_id', job.delivery_id, nowDate))) continue;
     const inquiry = await db.prepare('SELECT * FROM inquiries WHERE inquiry_id = ?').get(job.inquiry_id);
     if (!inquiry) continue;
     const account = await db.prepare('SELECT * FROM accounts WHERE account_id = ?').get(inquiry.account_id);
@@ -51,6 +70,20 @@ export async function processDeliveryQueues(db, nowDate = new Date()) {
 
     const result = await deliverInquiryToFreshsales({ inquiry, account, contact, property });
     const nextAttempts = job.attempts + 1;
+
+    // Retry idempotency: when a delivery fails part-way, keep the Freshsales ids already created
+    // (account, contact, property note) so the retry updates them instead of creating duplicates.
+    if (!result.ok && result.partial) {
+      if (account && result.partial.crmAccountId && !account.crm_account_id) {
+        await db.prepare('UPDATE accounts SET crm_account_id = ? WHERE account_id = ?').run(result.partial.crmAccountId, account.account_id);
+      }
+      if (contact && result.partial.crmContactId && !contact.crm_contact_id) {
+        await db.prepare('UPDATE contacts SET crm_contact_id = ? WHERE contact_id = ?').run(result.partial.crmContactId, contact.contact_id);
+      }
+      if (property && result.partial.crmPropertyNoteId && !property.crm_property_note_id) {
+        await db.prepare('UPDATE properties SET crm_property_note_id = ? WHERE property_id = ?').run(result.partial.crmPropertyNoteId, property.property_id);
+      }
+    }
 
     if (result.ok) {
       await db.prepare(
@@ -130,6 +163,7 @@ export async function processDeliveryQueues(db, nowDate = new Date()) {
     .all(nowIso);
 
   for (const n of notifJobs) {
+    if (!(await claimQueueRow(db, 'notification_queue', 'notification_id', n.notification_id, nowDate))) continue;
     const nextAttempts = n.attempts + 1;
     let mailResult;
 
@@ -222,10 +256,21 @@ export async function runScheduledWorkerTick(db, storagePaths = STORAGE_PATHS, {
   return { schedule, queues, maintenance };
 }
 
+const inFlightBackgroundWork = new Set();
+
+/** Resolves when every background task scheduled so far has settled (tests / graceful shutdown). */
+export async function waitForBackgroundWork() {
+  while (inFlightBackgroundWork.size > 0) {
+    await Promise.allSettled([...inFlightBackgroundWork]);
+  }
+}
+
 export function scheduleBackgroundWork(promise) {
   const safePromise = Promise.resolve(promise).catch((err) => {
     console.error('[worker] background task error:', err?.message || err);
   });
+  inFlightBackgroundWork.add(safePromise);
+  safePromise.finally(() => inFlightBackgroundWork.delete(safePromise));
   try {
     if (process.env.VERCEL === '1') {
       waitUntil(safePromise);

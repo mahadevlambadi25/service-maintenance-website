@@ -8,6 +8,15 @@ import { resolveActiveCampaigns } from '../services/campaign-engine.js';
 import { parseCookies } from '../services/auth.js';
 import { buildJsonLdBreadcrumbs, renderPublicLayout } from '../views/layout.js';
 import * as Pages from '../views/public-pages.js';
+import {
+  equivalentServiceSlugs,
+  legacyEntryBySlug,
+  legacyRedirectDestination,
+  resolveServiceId,
+  serviceIdsMatch,
+  serviceLabel,
+} from '../content/service-catalog.js';
+import { getCatalogState } from '../services/catalog-state.js';
 import { createObjectStore } from '../services/object-store.js';
 
 export async function getCanonicalSettings(db) {
@@ -30,7 +39,7 @@ function sendHtml(res, statusCode, html, headers = {}) {
   res.end(html);
 }
 
-async function getApprovedProjectsList(db, { service = '', property = '' } = {}) {
+async function getApprovedProjectsList(db, { service = '', property = '', matchEquivalent = false } = {}) {
   let rows = await db
     .prepare(
       `SELECT p.*, m.public_derivative_key as cover_derivative_key, m.variants_json as cover_variants_json, m.alt_text as cover_alt, m.focal_x as cover_focal_x, m.focal_y as cover_focal_y
@@ -44,7 +53,8 @@ async function getApprovedProjectsList(db, { service = '', property = '' } = {})
   if (service) {
     rows = rows.filter((r) => {
       try {
-        return JSON.parse(r.related_services_json || '[]').includes(service);
+        const related = JSON.parse(r.related_services_json || '[]');
+        return matchEquivalent ? related.some((id) => serviceIdsMatch(id, service)) : related.includes(service);
       } catch {
         return false;
       }
@@ -149,14 +159,32 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
     return true;
   }
 
+  const catalogState = await getCatalogState(db);
+  const catalogLaunched = catalogState.launched;
+
   // 3. Legacy Redirects & Trailing Slash Normalization (PRD 14.02 & 23.01)
   const redirectRow = await db
     .prepare('SELECT * FROM redirects WHERE old_path = ? AND active = 1')
     .get(pathname);
   if (redirectRow) {
-    res.writeHead(redirectRow.status_code || 301, { Location: redirectRow.destination_path });
+    // After catalog launch, a stored redirect that still points at a retired pre-catalog service
+    // page goes straight to its catalog page (no redirect chain, stored row left untouched).
+    const legacyDest = catalogLaunched ? legacyEntryBySlug(redirectRow.destination_path) : null;
+    const destination = legacyDest ? legacyRedirectDestination(legacyDest.legacyId) : redirectRow.destination_path;
+    res.writeHead(redirectRow.status_code || 301, { Location: destination });
     res.end();
     return true;
+  }
+
+  // 3b. Master Service Catalog: once launched, pre-catalog service URLs 301 to their category page
+  //     (prevents duplicate service pages; the old CMS records are kept, just no longer served).
+  if (catalogLaunched) {
+    const legacyPage = legacyEntryBySlug(pathname);
+    if (legacyPage) {
+      res.writeHead(301, { Location: legacyRedirectDestination(legacyPage.legacyId) });
+      res.end();
+      return true;
+    }
   }
 
   // 4. Special Technical SEO & Procurement Endpoints
@@ -189,6 +217,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
       )
       .all();
     for (const p of livePages) {
+      if (catalogLaunched && legacyEntryBySlug(p.slug)) continue;
       urls.push({ loc: `${ENV.BASE_URL}${p.slug}`, lastmod: p.updated_at.slice(0, 10) });
     }
     // Permanent launch routes
@@ -242,7 +271,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
   }
 
   if (pathname === '/credentials/capabilities.pdf') {
-    const pdfBuf = generateCapabilitiesPdf(settings);
+    const pdfBuf = generateCapabilitiesPdf(settings, { catalogLaunched });
     res.writeHead(200, {
       'Content-Type': 'application/pdf',
       'Content-Disposition': 'inline; filename="Service-Maintenance-Capabilities.pdf"',
@@ -275,6 +304,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
       nonce,
       consentState,
       currentPath: pathname,
+      catalogLaunched,
       ...opts,
     });
 
@@ -298,6 +328,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
             approvedProjects,
             seasonalFeature: activeCampaigns.homepageFeature,
             buildingEngineerLive,
+            catalogLaunched,
           }),
         });
         sendHtml(res, 200, html);
@@ -310,15 +341,20 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
           metaDescription: rev.meta_description,
           canonicalPath: page.slug,
           extraJsonLd: [buildJsonLdBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'Services', href: '/services/' }])],
-          bodyHtml: Pages.renderServiceOverviewPage({ buildingEngineerLive }),
+          bodyHtml: Pages.renderServiceOverviewPage({ buildingEngineerLive, catalogLaunched }),
         });
         sendHtml(res, 200, html);
         return true;
       }
 
       if (page.template === 'service') {
-        const relatedProjects = await getApprovedProjectsList(db, { service: page.service_family || '' });
-        const contextualCampaign = activeCampaigns.serviceModules.get(page.slug) || null;
+        const relatedProjects = page.service_family
+          ? await getApprovedProjectsList(db, { service: page.service_family, matchEquivalent: true })
+          : [];
+        const contextualCampaign =
+          equivalentServiceSlugs(page.slug)
+            .map((slug) => activeCampaigns.serviceModules.get(slug))
+            .find(Boolean) || null;
         const html = renderPageShell({
           title: rev.meta_title,
           metaDescription: rev.meta_description,
@@ -338,7 +374,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
               description: rev.meta_description,
             },
           ],
-          bodyHtml: Pages.renderServiceDetailPage({ page, rev, contextualCampaign, relatedProjects, settings }),
+          bodyHtml: Pages.renderServiceDetailPage({ page, rev, contextualCampaign, relatedProjects, settings, catalogLaunched }),
         });
         sendHtml(res, 200, html);
         return true;
@@ -439,7 +475,8 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
 
   // 6. Forms & Confirmation Pages
   if (pathname === '/request-proposal/') {
-    const preselectedService = urlObj.searchParams.get('service') || '';
+    const requestedService = urlObj.searchParams.get('service') || '';
+    const preselectedService = catalogLaunched ? resolveServiceId(requestedService) : requestedService;
     sendHtml(
       res,
       200,
@@ -448,7 +485,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
         metaDescription: 'Submit a commercial maintenance, day porter, warehouse repair, or tenant improvement inquiry for Greater Phoenix.',
         canonicalPath: '/request-proposal/',
         hideStickyCta: true,
-        bodyHtml: Pages.renderProposalFormPage({ preselectedService, settings, csrfToken: formCsrf }),
+        bodyHtml: Pages.renderProposalFormPage({ preselectedService, settings, csrfToken: formCsrf, catalogLaunched }),
       })
     );
     return true;
@@ -492,11 +529,18 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
     const filterService = urlObj.searchParams.get('service') || '';
     const filterProperty = urlObj.searchParams.get('property') || '';
     const allLive = await getApprovedProjectsList(db);
-    const availableServices = Array.from(
+    const rawServiceIds = Array.from(
       new Set(allLive.flatMap((p) => { try { return JSON.parse(p.related_services_json || '[]'); } catch { return []; } }))
     );
+    const availableServices = Array.from(
+      new Set(rawServiceIds.map((id) => (catalogLaunched ? resolveServiceId(id) : id)))
+    ).map((id) => ({ value: id, label: serviceLabel(id) }));
     const availableProperties = Array.from(new Set(allLive.map((p) => p.property_type).filter(Boolean)));
-    const filtered = await getApprovedProjectsList(db, { service: filterService, property: filterProperty });
+    const filtered = await getApprovedProjectsList(db, {
+      service: filterService,
+      property: filterProperty,
+      matchEquivalent: catalogLaunched,
+    });
 
     sendHtml(
       res,
@@ -559,7 +603,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
           title: project.meta_title || `${project.title} | Service Maintenance`,
           metaDescription: project.meta_description || project.agreed_scope,
           canonicalPath: `/projects/${project.slug}/`,
-          bodyHtml: Pages.renderProjectDetailPage({ project, pairs, gallery }),
+          bodyHtml: Pages.renderProjectDetailPage({ project, pairs, gallery, catalogLaunched }),
         })
       );
       return true;

@@ -1,4 +1,4 @@
-import { ENV } from '../config.js';
+import { ENV, isExternalDeliveryDisabled } from '../config.js';
 import { generateUuid } from '../lib/crypto.js';
 
 /**
@@ -36,6 +36,9 @@ export function getCrmFaultMode() {
 }
 
 function getFreshsalesConfig() {
+  if (isExternalDeliveryDisabled()) {
+    return { domain: '', apiKey: '', stageQualified: '', stageProposal: '', stageWon: '', disabled: true };
+  }
   return {
     domain: String(process.env.FRESHSALES_DOMAIN ?? ENV.FRESHSALES_DOMAIN ?? '').trim(),
     apiKey: String(process.env.FRESHSALES_API_KEY ?? ENV.FRESHSALES_API_KEY ?? '').trim(),
@@ -188,7 +191,7 @@ async function upsertAccountAndContact({ cfg, inquiry, account, contact, propert
       body: { contact: contactPayload },
     });
   }
-  if (!contactRes.ok) return contactRes;
+  if (!contactRes.ok) return { ...contactRes, partial: { crmAccountId } };
   const crmContactId = String(contactRes.data?.contact?.id || contact?.crm_contact_id || '');
 
   // 3. Attach Property context note once per property
@@ -212,7 +215,7 @@ async function upsertAccountAndContact({ cfg, inquiry, account, contact, propert
         },
       },
     });
-    if (!propNoteRes.ok) return propNoteRes;
+    if (!propNoteRes.ok) return { ...propNoteRes, partial: { crmAccountId, crmContactId } };
     crmPropertyNoteId = String(propNoteRes.data?.note?.id || '');
   }
 
@@ -242,7 +245,7 @@ async function upsertAccountAndContact({ cfg, inquiry, account, contact, propert
         },
       },
     });
-    if (!noteRes.ok) return noteRes;
+    if (!noteRes.ok) return { ...noteRes, partial: { crmAccountId, crmContactId, crmPropertyNoteId } };
     crmNoteId = String(noteRes.data?.note?.id || '');
   }
 

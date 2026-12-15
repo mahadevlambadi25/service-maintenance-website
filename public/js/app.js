@@ -73,6 +73,19 @@
     });
   }
 
+  // Collapsible mobile submenus (e.g. Services mega-menu). Without JS the links stay visible.
+  document.querySelectorAll('.nav-item-dropdown--collapsible').forEach((item) => {
+    const toggle = item.querySelector('.nav-sub-toggle');
+    if (!toggle) return;
+    item.classList.add('is-collapsible');
+    toggle.hidden = false;
+    toggle.addEventListener('click', () => {
+      const expanded = toggle.getAttribute('aria-expanded') === 'true';
+      toggle.setAttribute('aria-expanded', String(!expanded));
+      item.classList.toggle('is-expanded', !expanded);
+    });
+  });
+
   // Consent Banner & Dialog (with closedby fallback per modern-web-guidance)
   const consentBanner = document.getElementById('consent-banner');
   const consentDialog = document.getElementById('consent-dialog');

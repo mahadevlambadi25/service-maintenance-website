@@ -6,6 +6,43 @@ import { parseRequestBody } from '../lib/multipart.js';
 import { buildSafeCsv, isSafeUrl, sanitizeRichHtml } from '../lib/sanitize.js';
 import { isValidEmail } from '../lib/validation.js';
 import { phoenixLocalToUtcIso } from '../lib/time.js';
+import { ALL_SERVICE_ID_OPTIONS, ALL_SERVICE_PAGE_OPTIONS } from '../content/service-catalog.js';
+
+// ---- Catalog-driven service associations ----
+// Accepts an array (checkbox group) or a legacy comma-separated string. Keeps only known catalog /
+// pre-catalog values, plus values already stored on the record (never silently drops old data).
+const KNOWN_SERVICE_IDS = new Set(ALL_SERVICE_ID_OPTIONS.map((o) => o.value));
+const KNOWN_SERVICE_PAGE_SLUGS = new Set(ALL_SERVICE_PAGE_OPTIONS.map((o) => o.value));
+
+function parseListField(value) {
+  const list = Array.isArray(value) ? value : String(value ?? '').split(',');
+  return [...new Set(list.map((v) => String(v).trim()).filter(Boolean))];
+}
+
+function safeJsonList(json) {
+  try {
+    const parsed = JSON.parse(json || '[]');
+    return Array.isArray(parsed) ? parsed.map(String) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function sanitizeServiceIdList(value, existing = []) {
+  const keep = new Set(existing);
+  return parseListField(value).filter((v) => KNOWN_SERVICE_IDS.has(v) || keep.has(v));
+}
+
+export function sanitizeServicePageSlugList(value, existing = []) {
+  const keep = new Set(existing);
+  return parseListField(value).filter((v) => KNOWN_SERVICE_PAGE_SLUGS.has(v) || keep.has(v));
+}
+
+function sanitizeSingleServiceId(value, existing = null) {
+  const v = String(value ?? '').trim();
+  if (!v) return null;
+  return KNOWN_SERVICE_IDS.has(v) || v === existing ? v : null;
+}
 import {
   authenticateSession,
   canAccessApplicationRecord,
@@ -670,7 +707,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         article_id, slug, title, buyer_target, related_service, summary, body_html,
         sources_note, author_name, editorial_state, activation_state, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'Draft', 'Unpublished', ?)`
-    ).run(articleId, slug, title, buyerTarget, String(fields.related_service || '').trim() || null, summary, bodyHtml, sourcesNote, session.full_name, nowIso);
+    ).run(articleId, slug, title, buyerTarget, sanitizeSingleServiceId(fields.related_service), summary, bodyHtml, sourcesNote, session.full_name, nowIso);
     await recordAudit(db, session, 'content', 'create_article_draft', 'article', articleId, { slug });
     sendJson(res, 201, { ok: true, article_id: articleId, slug });
     return true;
@@ -724,7 +761,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     ).run(
       String(fields.title ?? article.title).trim(),
       String(fields.buyer_target ?? article.buyer_target).trim(),
-      fields.related_service !== undefined ? (String(fields.related_service).trim() || null) : article.related_service,
+      fields.related_service !== undefined ? sanitizeSingleServiceId(fields.related_service, article.related_service) : article.related_service,
       String(fields.summary ?? article.summary).trim(),
       fields.body_html !== undefined ? sanitizeRichHtml(fields.body_html) : article.body_html,
       String(fields.sources_note ?? article.sources_note).trim(),
@@ -867,10 +904,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 422, { ok: false, message: 'CTA destination must be a valid internal route starting with /.' });
       return true;
     }
-    const targets = String(fields.target_service_slugs || '')
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
+    const targets = sanitizeServicePageSlugList(fields.target_service_slugs);
 
     const campId = generateUuid();
     await db.prepare(
@@ -1013,12 +1047,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     }
     const targetsJson =
       fields.target_service_slugs !== undefined
-        ? JSON.stringify(
-            String(fields.target_service_slugs)
-              .split(',')
-              .map((s) => s.trim())
-              .filter(Boolean)
-          )
+        ? JSON.stringify(sanitizeServicePageSlugList(fields.target_service_slugs, safeJsonList(camp.target_service_slugs_json)))
         : camp.target_service_slugs_json;
 
     const nextRevision = Number(camp.content_revision || 1) + 1;
@@ -1320,8 +1349,8 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       `INSERT INTO projects (
         project_id, slug, title, is_private_test, naming_decision, property_type, city_region,
         completion_date, challenge, agreed_scope, delivery_role, self_performed_notes, coordinated_notes,
-        operating_constraints, completed_work, verified_result, editorial_state, activation_state, owner_id, updated_at
-      ) VALUES (?, ?, ?, 0, 'anonymized', ?, ?, ?, ?, ?, 'In-house plus coordinated trades', 'In-house work', 'Coordinated trades where applicable', 'Active commercial property access', ?, 'Completed agreed scope', 'Draft', 'Unpublished', ?, ?)`
+        operating_constraints, completed_work, verified_result, related_services_json, editorial_state, activation_state, owner_id, updated_at
+      ) VALUES (?, ?, ?, 0, 'anonymized', ?, ?, ?, ?, ?, 'In-house plus coordinated trades', 'In-house work', 'Coordinated trades where applicable', 'Active commercial property access', ?, 'Completed agreed scope', ?, 'Draft', 'Unpublished', ?, ?)`
     ).run(
       projId,
       String(fields.slug).toLowerCase().trim(),
@@ -1332,6 +1361,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       fields.challenge,
       fields.agreed_scope,
       fields.completed_work,
+      JSON.stringify(sanitizeServiceIdList(fields.related_services)),
       session.user_id,
       nowIso
     );
@@ -1353,14 +1383,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     }
     const relatedServicesJson =
       fields.related_services !== undefined
-        ? JSON.stringify(
-            Array.isArray(fields.related_services)
-              ? fields.related_services
-              : String(fields.related_services)
-                  .split(',')
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-          )
+        ? JSON.stringify(sanitizeServiceIdList(fields.related_services, safeJsonList(proj.related_services_json)))
         : proj.related_services_json;
 
     await db.prepare(

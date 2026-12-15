@@ -13,10 +13,15 @@ import { setHeicConverter } from '../src/lib/media-processor.js';
 import { setCrmFaultMode, setCrmFetch } from '../src/services/crm-adapter.js';
 import { clearMailerTokenCache, setMailerFetch } from '../src/services/mailer.js';
 import { runScheduleEvaluation } from '../src/services/campaign-engine.js';
-import { processDeliveryQueues } from '../src/services/delivery-worker.js';
+import { processDeliveryQueues, waitForBackgroundWork } from '../src/services/delivery-worker.js';
 import { setCustomMalwareScanner } from '../src/services/malware-scanner.js';
 import { setCustomS3Client } from '../src/services/object-store.js';
 import { S3Client } from '@aws-sdk/client-s3';
+import { utcIsoToPhoenixInput } from '../src/lib/time.js';
+
+// Phoenix "YYYY-MM-DDTHH:MM" relative to the real clock, so schedule tests never expire.
+const DAY_MS = 86_400_000;
+const phoenixInputFromNow = (offsetMs) => utcIsoToPhoenixInput(new Date(Date.now() + offsetMs).toISOString());
 
 function makePngBytes(width = 800, height = 600, secretText = 'GPS_HIDDEN_EXIF') {
   const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -80,7 +85,8 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-int-'));
   const dbPath = path.join(tmpDir, 'test.db');
   const storageRoot = path.join(tmpDir, 'storage');
-  const { server, db } = await createAppServer({ dbPath, storageRoot, startWorker: false });
+  // TEST_USE_PG=1 runs this suite against the (non-production, freshly created) DATABASE_URL instead of SQLite.
+  const { server, db } = await createAppServer({ dbPath: process.env.TEST_USE_PG === '1' ? null : dbPath, storageRoot, startWorker: false });
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const addr = server.address();
@@ -89,6 +95,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
   t.after(async () => {
     if (prevDisableS3 === undefined) delete process.env.DISABLE_S3_STORAGE;
     else process.env.DISABLE_S3_STORAGE = prevDisableS3;
+    server.closeAllConnections(); // drop keep-alive sockets left by fetch
     server.close();
     await db.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -172,7 +179,8 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     const j1 = await res1.json();
     assert.ok(j1.inquiry_id);
 
-    // Exhaust retries to verify failed_review queue
+    // Exhaust retries to verify failed_review queue (after the submission-triggered pass settles)
+    await waitForBackgroundWork();
     for (let i = 0; i < 4; i++) {
       await processDeliveryQueues(db, new Date(Date.now() + (i + 1) * 120_000));
     }
@@ -680,6 +688,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
       const { inquiry_id: inquiryId } = await inqRes.json();
 
       // Without Graph credentials, notification MUST NOT falsely be marked 'sent'
+      await waitForBackgroundWork();
       await processDeliveryQueues(db);
       const unconfiguredNotif = await db
         .prepare(`SELECT * FROM notification_queue WHERE reference_id = ? AND domain = 'commercial'`)
@@ -824,6 +833,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
       // Prevent notification queue calls from hitting unconfigured Graph during CRM test
       (await db.prepare(`UPDATE notification_queue SET status = 'sent' WHERE reference_id = ?`).run(inquiryId));
 
+      await waitForBackgroundWork();
       await processDeliveryQueues(db);
 
       const inqRow = await db.prepare(`SELECT * FROM inquiries WHERE inquiry_id = ?`).get(inquiryId);
@@ -1209,8 +1219,8 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
       headers: { Cookie: ho.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': ho.csrf },
       body: JSON.stringify({
         csrf_token: ho.csrf,
-        publish_phoenix: '2026-11-24T08:00',
-        close_phoenix: '2026-12-05T17:00',
+        publish_phoenix: phoenixInputFromNow(-1 * DAY_MS),
+        close_phoenix: phoenixInputFromNow(10 * DAY_MS),
       }),
     });
     assert.equal(schedRes.status, 200);
@@ -1272,7 +1282,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     assert.equal((await db.prepare('SELECT COUNT(*) as c FROM application_attachments WHERE application_id = ? AND deleted_at IS NULL').get(appId)).c, 0);
 
     // Scheduled close transitions role to Closed
-    await runScheduleEvaluation(db, new Date('2026-12-06T01:00:00Z')); // after Dec 5 17:00 Phoenix
+    await runScheduleEvaluation(db, new Date(Date.now() + 11 * DAY_MS)); // after the scheduled close
     assert.equal((await db.prepare('SELECT status FROM jobs WHERE requisition_id = ?').get(reqId)).status, 'Closed');
   });
 
@@ -1291,8 +1301,8 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
         slug: 'spring-roof-prep',
         placement_slot: 'notice_strip',
         priority: 30,
-        start_phoenix: '2026-11-01T08:00',
-        end_phoenix: '2026-12-30T17:00',
+        start_phoenix: phoenixInputFromNow(-30 * DAY_MS),
+        end_phoenix: phoenixInputFromNow(60 * DAY_MS),
         heading: 'Spring Roof Drain Check',
         summary: 'Schedule drainage clearance.',
         cta_label: 'Request Proposal',
@@ -1675,7 +1685,9 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     assert.equal(bakCreateRes.status, 201);
     const bakJson = await bakCreateRes.json();
     assert.equal(bakJson.ok, true);
-    assert.ok(fs.existsSync(path.join(bakJson.backup_dir, 'database.sqlite')));
+    // SQLite backups copy the database file; PostgreSQL backups write a JSON table snapshot.
+    const backupDbFile = db.dialect === 'sqlite' ? 'database.sqlite' : 'database.snapshot.json';
+    assert.ok(fs.existsSync(path.join(bakJson.backup_dir, backupDbFile)));
     assert.ok(fs.existsSync(path.join(bakJson.backup_dir, 'manifest.json')));
 
     // Verify backup SHA-256 passes
@@ -1741,7 +1753,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
 
     // Tamper backup DB file -> verify & restore MUST reject fail-closed!
     const tamperedDir = bakJson.backup_dir;
-    fs.appendFileSync(path.join(tamperedDir, 'database.sqlite'), Buffer.from('TAMPERED'));
+    fs.appendFileSync(path.join(tamperedDir, backupDbFile), Buffer.from('TAMPERED'));
     const verFail = await fetch(`${baseUrl}/admin/api/backups/${bakJson.backup_id}/verify`, {
       method: 'POST',
       headers: { Cookie: admin.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': admin.csrf },
@@ -1984,7 +1996,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     try {
       const health = await (await fetch(`${baseUrl}/api/health`)).json();
       assert.equal(health.ok, true);
-      assert.equal(health.dialect, 'sqlite');
+      assert.equal(health.dialect, db.dialect);
 
       const unauth = await fetch(`${baseUrl}/api/cron/worker`);
       assert.equal(unauth.status, 401);

@@ -1,12 +1,121 @@
-import { SERVICE_FAMILIES, PRIVACY_NOTICE_VERSION } from '../config.js';
+import { PRIVACY_NOTICE_VERSION } from '../config.js';
+import {
+  CLOSING_STATEMENT,
+  COMPANY_INTRO,
+  PROPERTIES_SERVED,
+  RECURRING_PROGRAMS,
+  RECURRING_PROGRAMS_ANCHOR,
+  SERVICE_CATEGORIES,
+  CATALOG_SERVICE_FAMILIES,
+  GENERAL_SERVICE_FAMILIES,
+  LEGACY_SERVICE_FAMILIES,
+  LEGACY_SERVICE_MAP,
+  PROPERTY_TYPE_OPTIONS,
+  getCategoryById,
+  resolveServiceId,
+  serviceLabel,
+} from '../content/service-catalog.js';
+
+/** Service options shown in public quote selectors: catalog after launch, pre-catalog before. */
+export function publicServiceOptions(catalogLaunched) {
+  return catalogLaunched
+    ? [...CATALOG_SERVICE_FAMILIES, ...GENERAL_SERVICE_FAMILIES]
+    : [...LEGACY_SERVICE_FAMILIES.filter((f) => !f.conditional), ...GENERAL_SERVICE_FAMILIES];
+}
+
+/** Public URL for a stored service id, valid in both launch states. */
+export function serviceHref(id, catalogLaunched) {
+  if (catalogLaunched) {
+    const legacy = LEGACY_SERVICE_MAP[id];
+    if (legacy && legacy.redirect) return legacy.redirect;
+    const category = getCategoryById(resolveServiceId(id));
+    return category ? category.slug : '/services/';
+  }
+  const legacyFamily = LEGACY_SERVICE_FAMILIES.find((f) => f.id === id);
+  return legacyFamily ? legacyFamily.route : '/services/';
+}
 import { escapeHtml, sanitizeRichHtml, formatPublicAddress } from '../lib/sanitize.js';
 import { renderBeforeAfterPair, renderBreadcrumbs, renderFaqAccordion, renderResponsivePicture, renderSeasonalFeatureSlot } from './components.js';
 
-export function renderHomePage({ rev, settings, approvedProjects, seasonalFeature, buildingEngineerLive }) {
+// Home "Our Services" block after Master Service Catalog launch.
+function renderCatalogHomeServices() {
+  return `
+  <!-- 3. Our Services (15 Master Service Catalog categories) -->
+  <section class="section" aria-labelledby="pillars-title">
+    <div class="container">
+      <div class="section-head-row">
+        <div>
+          <span class="eyebrow">Our Services</span>
+          <h2 id="pillars-title">Commercial property services, one point of contact</h2>
+          <p class="section-header__lead">Recurring maintenance, one-time repairs, preventative maintenance and commercial improvement projects across 15 service categories.</p>
+        </div>
+        <a href="/services/" style="font-weight:600;white-space:nowrap;">View All Services &rarr;</a>
+      </div>
+      ${renderCategoryLinkGrid()}
+    </div>
+  </section>
+
+  ${renderRecurringProgramsSection({ compact: true })}
+
+`;
+}
+
+// Home "Our Services" block before launch (pre-catalog pillars, unchanged).
+function renderLegacyHomeServices({ buildingEngineerLive }) {
+  return `
+  <!-- 3. Our Services (4-Column Architectural Card Grid) -->
+  <section class="section" aria-labelledby="pillars-title">
+    <div class="container">
+      <div class="section-head-row">
+        <div>
+          <span class="eyebrow">Our Services</span>
+          <h2 id="pillars-title">Three core pillars &mdash; plus specialist paths</h2>
+          <p class="section-header__lead">Comprehensive commercial property care, from day-to-day operations to suite improvements.</p>
+        </div>
+        <a href="/services/" style="font-weight:600;white-space:nowrap;">View All Services &rarr;</a>
+      </div>
+
+      <div class="grid-4">
+        <article class="service-card">
+          <span class="service-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span>
+          <h3>Recurring Property Care</h3>
+          <p>Day porter services, pressure washing, parking lot sweeping, and roof debris observations${buildingEngineerLive ? ' plus building engineer support' : ''}.</p>
+          <a href="/services/day-porter/" class="service-card__link">Explore Services &rarr;</a>
+        </article>
+
+        <article class="service-card">
+          <span class="service-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></span>
+          <h3>Commercial Maintenance &amp; Repairs</h3>
+          <p>Responsive scoping for interior drywall, doors, hardware, lighting, plumbing coordination, and punch lists.</p>
+          <a href="/services/commercial-maintenance/" class="service-card__link">Explore Services &rarr;</a>
+        </article>
+
+        <article class="service-card">
+          <span class="service-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg></span>
+          <h3>Tenant Improvements &amp; Make-Ready</h3>
+          <p>Suite build-outs, selective demolition, white-shell lease-return turnovers, and in-house final cleaning.</p>
+          <a href="/services/tenant-improvements/" class="service-card__link">Explore Services &rarr;</a>
+        </article>
+
+        <article class="service-card">
+          <span class="service-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20h20"/><path d="M5 20V8l7-5 7 5v12"/><path d="M9 20v-6h6v6"/></svg></span>
+          <h3>Warehouse &amp; Exterior Scopes</h3>
+          <p>Warehouse scrim &amp; insulation repair, dock concrete, bollards, stucco, gates, and site drainage upkeep.</p>
+          <a href="/services/warehouse-repairs/" class="service-card__link">Explore Services &rarr;</a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+`;
+}
+
+export function renderHomePage({ rev, settings, approvedProjects, seasonalFeature, buildingEngineerLive = false, catalogLaunched = false }) {
+  const serviceOptions = publicServiceOptions(catalogLaunched);
   const homeFaqs = [
     {
       q: 'What types of commercial properties do you service?',
-      a: 'We support industrial and warehouse facilities, retail centers, commercial offices, and multi-tenant commercial portfolios across Greater Phoenix.',
+      a: `We serve ${PROPERTIES_SERVED.map((t) => t.charAt(0).toLowerCase() + t.slice(1)).join('; ')}.`,
     },
     {
       q: 'How do I request a proposal?',
@@ -58,7 +167,7 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
             <label for="hero-service-select" class="visually-hidden">Service category</label>
             <select id="hero-service-select" name="service" required>
               <option value="">Select a service...</option>
-              ${SERVICE_FAMILIES.filter((s) => !s.conditional)
+              ${serviceOptions
                 .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)}</option>`)
                 .join('')}
             </select>
@@ -95,49 +204,7 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
     </nav>
   </div>
 
-  <!-- 3. Our Services (4-Column Architectural Card Grid) -->
-  <section class="section" aria-labelledby="pillars-title">
-    <div class="container">
-      <div class="section-head-row">
-        <div>
-          <span class="eyebrow">Our Services</span>
-          <h2 id="pillars-title">Three core pillars &mdash; plus specialist paths</h2>
-          <p class="section-header__lead">Comprehensive commercial property care, from day-to-day operations to suite improvements.</p>
-        </div>
-        <a href="/services/" style="font-weight:600;white-space:nowrap;">View All Services &rarr;</a>
-      </div>
-
-      <div class="grid-4">
-        <article class="service-card">
-          <span class="service-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg></span>
-          <h3>Recurring Property Care</h3>
-          <p>Day porter services, pressure washing, parking lot sweeping, and roof debris observations${buildingEngineerLive ? ' plus building engineer support' : ''}.</p>
-          <a href="/services/day-porter/" class="service-card__link">Explore Services &rarr;</a>
-        </article>
-
-        <article class="service-card">
-          <span class="service-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg></span>
-          <h3>Commercial Maintenance &amp; Repairs</h3>
-          <p>Responsive scoping for interior drywall, doors, hardware, lighting, plumbing coordination, and punch lists.</p>
-          <a href="/services/commercial-maintenance/" class="service-card__link">Explore Services &rarr;</a>
-        </article>
-
-        <article class="service-card">
-          <span class="service-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg></span>
-          <h3>Tenant Improvements &amp; Make-Ready</h3>
-          <p>Suite build-outs, selective demolition, white-shell lease-return turnovers, and in-house final cleaning.</p>
-          <a href="/services/tenant-improvements/" class="service-card__link">Explore Services &rarr;</a>
-        </article>
-
-        <article class="service-card">
-          <span class="service-card__icon" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 20h20"/><path d="M5 20V8l7-5 7 5v12"/><path d="M9 20v-6h6v6"/></svg></span>
-          <h3>Warehouse &amp; Exterior Scopes</h3>
-          <p>Warehouse scrim &amp; insulation repair, dock concrete, bollards, stucco, gates, and site drainage upkeep.</p>
-          <a href="/services/warehouse-repairs/" class="service-card__link">Explore Services &rarr;</a>
-        </article>
-      </div>
-    </div>
-  </section>
+  ${catalogLaunched ? renderCatalogHomeServices() : renderLegacyHomeServices({ buildingEngineerLive })}
 
   <!-- Optional Configurable Seasonal Focus Placement -->
   ${renderSeasonalFeatureSlot(seasonalFeature)}
@@ -358,7 +425,7 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
         <form class="cta-banner__form" method="GET" action="/request-proposal/">
           <select name="service" aria-label="Select service needed" class="cta-banner__full">
             <option value="">Select service needed...</option>
-            ${SERVICE_FAMILIES.filter((s) => !s.conditional)
+            ${serviceOptions
               .map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.label)}</option>`)
               .join('')}
           </select>
@@ -371,7 +438,75 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
   `;
 }
 
-export function renderServiceOverviewPage({ buildingEngineerLive }) {
+// Compact link grid of the 15 Master Service Catalog categories (home page + other services).
+export function renderCategoryLinkGrid({ excludeId = '' } = {}) {
+  return `<ul class="catalog-link-grid" role="list">
+    ${SERVICE_CATEGORIES.filter((c) => c.id !== excludeId)
+      .map(
+        (c) => `<li>
+          <a href="${escapeHtml(c.slug)}" class="catalog-link">
+            <span class="catalog-link__num" aria-hidden="true">${escapeHtml(c.num)}</span>
+            <span class="catalog-link__title">${escapeHtml(c.title)}</span>
+          </a>
+        </li>`
+      )
+      .join('')}
+  </ul>`;
+}
+
+// Prominent recurring services section. Every item links to its primary category page.
+export function renderRecurringProgramsSection({ compact = false } = {}) {
+  return `<section class="section section--bone" id="recurring-programs" aria-labelledby="recurring-title">
+    <div class="container">
+      <div class="section-head-row">
+        <div>
+          <span class="eyebrow">Recurring Service Programs</span>
+          <h2 id="recurring-title">Scheduled care, customized to each property</h2>
+          <p class="section-header__lead">${escapeHtml(RECURRING_PROGRAMS.intro)}</p>
+        </div>
+        ${compact ? `<a href="/request-proposal/" style="font-weight:600;white-space:nowrap;">Request a Quote &rarr;</a>` : ''}
+      </div>
+      <div class="grid-2">
+        ${RECURRING_PROGRAMS.groups
+          .map(
+            (g) => `<article class="panel panel--light">
+              <h3>${escapeHtml(g.heading)}</h3>
+              <ul class="recurring-list" role="list">
+                ${g.items
+                  .map((item) => {
+                    const cat = getCategoryById(item.category);
+                    return `<li><a href="${escapeHtml(cat.slug)}">${escapeHtml(item.label)}</a></li>`;
+                  })
+                  .join('')}
+              </ul>
+            </article>`
+          )
+          .join('')}
+      </div>
+    </div>
+  </section>`;
+}
+
+function renderClosingStatement() {
+  return `<section class="section" aria-labelledby="closing-title" style="padding-top:0;">
+    <div class="container">
+      <div class="cta-banner">
+        <div>
+          <span class="eyebrow" style="color:#E4DCCE;">Single Point of Contact</span>
+          <h2 id="closing-title">${escapeHtml(CLOSING_STATEMENT.heading)}</h2>
+          <p style="margin-bottom:0;color:rgba(244,240,232,0.88);">${escapeHtml(CLOSING_STATEMENT.body)}</p>
+        </div>
+        <div class="hero__actions" style="margin-top:0;">
+          <a href="/request-proposal/" class="btn btn--secondary" style="background:var(--color-limestone);color:var(--color-carbon);border-color:var(--color-limestone);">Request a Quote &rarr;</a>
+          <a href="/contact/" class="btn btn--ghost-light">Contact Our Team</a>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
+
+// Pre-catalog services overview (public until the Master Service Catalog is launched).
+function renderLegacyServiceOverviewPage({ buildingEngineerLive }) {
   const serviceFaqs = [
     {
       q: 'Is there a minimum project size or recurring contract requirement?',
@@ -467,11 +602,90 @@ export function renderServiceOverviewPage({ buildingEngineerLive }) {
   </section>`;
 }
 
-export function renderServiceDetailPage({ page, rev, contextualCampaign, relatedProjects, settings }) {
+export function renderServiceOverviewPage({ buildingEngineerLive = false, catalogLaunched = false } = {}) {
+  if (!catalogLaunched) return renderLegacyServiceOverviewPage({ buildingEngineerLive });
+  const serviceFaqs = [
+    {
+      q: 'Is there a minimum project size or recurring contract requirement?',
+      a: 'No minimum project size is required to start a conversation. We review one-time repairs, multi-item repair lists, recurring service programs and commercial improvement projects.',
+    },
+    {
+      q: 'Which work is performed in-house and which by specialty providers?',
+      a: 'We deliver services through our in-house team and a network of qualified, insured subcontractors. Specialized work is performed by appropriately licensed or certified providers where required.',
+    },
+    {
+      q: 'I do not see the service I need. Can you still help?',
+      a: 'Contact our team to discuss your property’s specific requirements. Service Maintenance is designed to be a single point of contact for your property.',
+    },
+    {
+      q: 'Can existing clients submit maintenance requests without going through a sales proposal?',
+      a: 'Yes. Active accounts can route maintenance needs directly through our Existing Customer Service Request form at /request-service/.',
+    },
+  ];
+
+  return `
+  <section class="section">
+    <div class="container">
+      ${renderBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'Services', href: '/services/' }])}
+      <div class="section-header">
+        <span class="eyebrow">Master Service Catalog</span>
+        <h1>Commercial property maintenance, repair and improvement services</h1>
+        <p class="section-header__lead">${escapeHtml(COMPANY_INTRO)}</p>
+        <div class="hero__actions" style="margin-top:1rem;">
+          <a href="/request-proposal/" class="btn btn--primary">Request a Quote</a>
+          <a href="#recurring-programs" class="btn btn--secondary">Recurring Service Programs</a>
+        </div>
+      </div>
+
+      <div class="catalog-grid">
+        ${SERVICE_CATEGORIES.map(
+          (c) => `<article class="catalog-card" id="cat-${escapeHtml(c.num)}">
+            <span class="catalog-card__num">${escapeHtml(c.num)}</span>
+            <h2 class="catalog-card__title"><a href="${escapeHtml(c.slug)}">${escapeHtml(c.title)}</a></h2>
+            <p>${escapeHtml(c.summary)}</p>
+            <ul class="catalog-card__subs" role="list">
+              ${c.sections.map((sec) => `<li>${escapeHtml(sec.heading)}</li>`).join('')}
+            </ul>
+            <div class="catalog-card__actions">
+              <a href="${escapeHtml(c.slug)}" class="service-card__link">View services &rarr;</a>
+              <a href="/request-proposal/?service=${escapeHtml(c.id)}" class="btn btn--secondary btn--compact">Request a Quote</a>
+            </div>
+          </article>`
+        ).join('')}
+      </div>
+    </div>
+  </section>
+
+  ${renderRecurringProgramsSection()}
+
+  <section class="section">
+    <div class="container">
+      <div class="panel panel--light">
+        <h2>Already a client?</h2>
+        <p>Active accounts can route maintenance needs through our <a href="/request-service/">Existing customer service request</a>. For anything new, request a quote and our team will route your property to the right owner.</p>
+        <div class="hero__actions" style="margin-top:0.75rem;">
+          <a href="/request-proposal/" class="btn btn--primary">Request a Quote</a>
+          <a href="/properties/" class="btn btn--secondary">Properties we serve</a>
+        </div>
+      </div>
+
+      <section style="margin-top:2.75rem;" aria-labelledby="services-faq-heading">
+        <h2 id="services-faq-heading">Frequently asked questions</h2>
+        ${renderFaqAccordion(serviceFaqs)}
+      </section>
+    </div>
+  </section>
+
+  ${renderClosingStatement()}`;
+}
+
+export function renderServiceDetailPage({ page, rev, contextualCampaign, relatedProjects, settings, catalogLaunched = false }) {
   let scopes = [];
   let faqs = [];
   try { scopes = JSON.parse(rev.scopes_json || '[]'); } catch { scopes = []; }
   try { faqs = JSON.parse(rev.faqs_json || '[]'); } catch { faqs = []; }
+  const category = getCategoryById(page.service_family);
+  const quoteRoute = category ? `/request-proposal/?service=${category.id}` : rev.cta_route;
 
   return `
   <section class="hero" data-service-id="${escapeHtml(page.service_family || page.slug)}">
@@ -483,16 +697,16 @@ export function renderServiceDetailPage({ page, rev, contextualCampaign, related
       ])}
       <div class="hero__grid">
         <div>
-          <span class="eyebrow">Greater Phoenix Commercial Service</span>
+          <span class="eyebrow">${category ? `Service Category ${escapeHtml(category.num)}` : 'Greater Phoenix Commercial Service'}</span>
           <h1>${escapeHtml(rev.hero_headline)}</h1>
           <p style="font-size:1.12rem;color:var(--color-muted-stone);">${escapeHtml(rev.hero_summary)}</p>
           <div class="hero__actions">
-            <a href="${escapeHtml(rev.cta_route)}" class="btn btn--primary">${escapeHtml(rev.cta_label)}</a>
+            <a href="${escapeHtml(quoteRoute)}" class="btn btn--primary">Request a Quote</a>
             <a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary" data-track="phone_click">Call ${escapeHtml(settings.phone_display)}</a>
           </div>
         </div>
         <div class="hero__media">
-          <img src="/assets/hero-architecture.svg" alt="${escapeHtml(rev.title)} scope illustration" width="640" height="460" fetchpriority="high">
+          <img src="/assets/hero-architecture.svg" alt="" width="640" height="460" fetchpriority="high">
         </div>
       </div>
     </div>
@@ -517,23 +731,54 @@ export function renderServiceDetailPage({ page, rev, contextualCampaign, related
 
   <section class="section">
     <div class="container">
-      <div class="grid-2" style="align-items:start;">
+      <div class="service-detail-grid">
         <div>
-          ${sanitizeRichHtml(rev.body_html)}
-        </div>
-        <aside class="panel">
-          <span class="eyebrow">Representative Scopes &amp; Boundaries</span>
-          <h2>What this service covers</h2>
+          ${
+            category
+              ? `<h2>Services included</h2>
+                <div class="faq-list service-sections">
+                  ${category.sections
+                    .map(
+                      (sec, idx) => `<details class="faq-item"${idx === 0 ? ' open' : ''}>
+                        <summary>${escapeHtml(sec.heading)}</summary>
+                        <div class="faq-item__body">
+                          <ul class="service-items">
+                            ${sec.items.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}
+                          </ul>
+                        </div>
+                      </details>`
+                    )
+                    .join('')}
+                </div>`
+              : ''
+          }
+          <div class="service-body">${sanitizeRichHtml(rev.body_html)}</div>
           ${
             scopes.length > 0
-              ? `<ul style="padding-inline-start:1.2rem;">
+              ? `<h2>What this service covers</h2>
+                <ul style="padding-inline-start:1.2rem;">
                   ${scopes.map((s) => `<li style="margin-bottom:0.75rem;"><strong>${escapeHtml(s.name)}:</strong> ${escapeHtml(s.detail)}</li>`).join('')}
                 </ul>`
-              : '<p>Scopes are confirmed in writing based on site access, operating hours, and specialty trade requirements.</p>'
+              : ''
           }
+        </div>
+        <aside class="panel">
+          <span class="eyebrow">Request a Quote</span>
+          <h2>Tell us what your property needs</h2>
+          <p>Share the property location and the work required. One-time and recurring service are both available.</p>
+          <a href="${escapeHtml(quoteRoute)}" class="btn btn--primary" style="width:100%;justify-content:center;">Request a Quote</a>
           <hr style="border:none;border-top:1px solid rgba(36,37,31,0.18);margin:1.25rem 0;">
-          <p style="font-size:0.9rem;"><strong>Availability:</strong> Greater Phoenix metro area (local and out-of-state property managers supported).</p>
-          <p style="font-size:0.9rem;margin-bottom:0;"><strong>Delivery model:</strong> In-house personnel paired with coordinated licensed specialists where required.</p>
+          ${
+            category
+              ? `<p style="font-size:0.9rem;margin-bottom:0.5rem;"><strong>Delivery model:</strong> In-house team and qualified, insured subcontractors. Specialized work is performed by appropriately licensed or certified providers where required.</p>`
+              : `<p style="font-size:0.9rem;"><strong>Availability:</strong> Greater Phoenix metro area (local and out-of-state property managers supported).</p>
+                <p style="font-size:0.9rem;margin-bottom:0.5rem;"><strong>Delivery model:</strong> In-house personnel paired with coordinated licensed specialists where required.</p>`
+          }
+          ${
+            catalogLaunched
+              ? `<p style="font-size:0.9rem;margin-bottom:0;"><a href="${escapeHtml(RECURRING_PROGRAMS_ANCHOR)}">See recurring service programs &rarr;</a></p>`
+              : `<p style="font-size:0.9rem;margin-bottom:0;"><a href="/services/">Explore all services &rarr;</a></p>`
+          }
         </aside>
       </div>
     </div>
@@ -581,16 +826,27 @@ export function renderServiceDetailPage({ page, rev, contextualCampaign, related
       : ''
   }
 
-  <section class="section section--carbon">
-    <div class="container">
-      <h2>Ready to review your property scope?</h2>
-      <p>Tell us where the property is located and what needs attention. No automated estimates—just a clear review with our operations team.</p>
-      <div class="hero__actions">
-        <a href="${escapeHtml(rev.cta_route)}" class="btn btn--primary">${escapeHtml(rev.cta_label)}</a>
-        <a href="/services/" class="btn btn--ghost-light">Explore all services</a>
-      </div>
-    </div>
-  </section>`;
+  ${
+    catalogLaunched
+      ? `<section class="section" aria-labelledby="other-services-title">
+          <div class="container">
+            <h2 id="other-services-title">Other services</h2>
+            ${renderCategoryLinkGrid({ excludeId: category ? category.id : '' })}
+          </div>
+        </section>
+
+        ${renderClosingStatement()}`
+      : `<section class="section section--carbon">
+          <div class="container">
+            <h2>Ready to review your property scope?</h2>
+            <p>Tell us where the property is located and what needs attention. No automated estimates—just a clear review with our operations team.</p>
+            <div class="hero__actions">
+              <a href="${escapeHtml(quoteRoute)}" class="btn btn--primary">Request a Quote</a>
+              <a href="/services/" class="btn btn--ghost-light">Explore all services</a>
+            </div>
+          </div>
+        </section>`
+  }`;
 }
 
 export function renderPropertiesOverviewPage({ page, rev, settings }) {
@@ -698,6 +954,14 @@ export function renderPropertiesOverviewPage({ page, rev, settings }) {
           <a href="/projects/" class="btn btn--secondary">View Completed Case Studies &rarr;</a>
         </div>
       </div>
+
+      <!-- Confirmed property types (Master Service Catalog "Properties We Serve") -->
+      <section class="panel panel--light" aria-labelledby="served-list-title" style="margin-bottom:2.5rem;">
+        <h2 id="served-list-title">Properties we serve</h2>
+        <ul class="recurring-list recurring-list--plain" role="list">
+          ${PROPERTIES_SERVED.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}
+        </ul>
+      </section>
 
       <!-- 4 Responsive Category Cards -->
       <div class="properties-grid" aria-label="Commercial Property Types">
@@ -874,7 +1138,7 @@ export function renderProjectsArchivePage({ projects, filterService, filterPrope
                   <label for="filter-service">Filter by service</label>
                   <select id="filter-service" name="service">
                     <option value="">All services</option>
-                    ${availableServices.map((s) => `<option value="${escapeHtml(s)}"${filterService === s ? ' selected' : ''}>${escapeHtml(s)}</option>`).join('')}
+                    ${availableServices.map((s) => `<option value="${escapeHtml(s.value)}"${filterService === s.value ? ' selected' : ''}>${escapeHtml(s.label)}</option>`).join('')}
                   </select>
                 </div>
                 <div class="field" style="margin:0;min-width:13rem;">
@@ -932,7 +1196,7 @@ export function renderProjectsArchivePage({ projects, filterService, filterPrope
   </section>`;
 }
 
-export function renderProjectDetailPage({ project, pairs, gallery, isPreview = false }) {
+export function renderProjectDetailPage({ project, pairs, gallery, isPreview = false, catalogLaunched = false }) {
   let related = [];
   try { related = JSON.parse(project.related_services_json || '[]'); } catch { related = []; }
 
@@ -987,7 +1251,7 @@ export function renderProjectDetailPage({ project, pairs, gallery, isPreview = f
           ${
             related.length > 0
               ? `<p><strong>Related Services:</strong> ${related
-                  .map((s) => `<a href="/services/${escapeHtml(s)}/">${escapeHtml(s)}</a>`)
+                  .map((s) => `<a href="${escapeHtml(serviceHref(s, catalogLaunched))}">${escapeHtml(serviceLabel(s))}</a>`)
                   .join(', ')}</p>`
               : ''
           }
@@ -1203,7 +1467,7 @@ export function renderContactPage({ settings }) {
   </section>`;
 }
 
-export function renderProposalFormPage({ preselectedService = '', settings, csrfToken }) {
+export function renderProposalFormPage({ preselectedService = '', settings, csrfToken, catalogLaunched = false }) {
   return `
   <section class="section">
     <div class="container">
@@ -1329,7 +1593,7 @@ export function renderProposalFormPage({ preselectedService = '', settings, csrf
                   <label for="service_needed">Service needed <span aria-hidden="true">*</span></label>
                   <select id="service_needed" name="service_needed" required data-error="err-service">
                     <option value="">Select a service...</option>
-                    ${SERVICE_FAMILIES.filter((s) => !s.conditional)
+                    ${publicServiceOptions(catalogLaunched)
                       .map(
                         (s) =>
                           `<option value="${escapeHtml(s.id)}"${preselectedService === s.id ? ' selected' : ''}>${escapeHtml(s.label)}</option>`
@@ -1352,10 +1616,7 @@ export function renderProposalFormPage({ preselectedService = '', settings, csrf
                   <label for="property_type">Property type (optional)</label>
                   <select id="property_type" name="property_type">
                     <option value="">Prefer not to specify / Not sure</option>
-                    <option value="warehouse-industrial">Warehouse / Industrial / Distribution</option>
-                    <option value="retail">Retail Center</option>
-                    <option value="office">Office / Multi-Tenant Commercial</option>
-                    <option value="other-commercial">Other Commercial</option>
+                    ${PROPERTY_TYPE_OPTIONS.map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`).join('')}
                   </select>
                 </div>
 

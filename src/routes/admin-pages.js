@@ -31,6 +31,8 @@ import { getCrmFaultMode } from '../services/crm-adapter.js';
 import { getMailerStatus } from '../services/mailer.js';
 import * as AdminViews from '../views/admin-views.js';
 import { renderPublicLayout } from '../views/layout.js';
+import { CATALOG_PAGE_IDS, equivalentServiceSlugs } from '../content/service-catalog.js';
+import { getCatalogState } from '../services/catalog-state.js';
 import * as PublicPages from '../views/public-pages.js';
 import { getCanonicalSettings } from './public.js';
 
@@ -472,6 +474,12 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       (await db.prepare('SELECT * FROM page_revisions WHERE page_id = ? ORDER BY revision_number DESC LIMIT 1').get(page.page_id));
 
     const resolved = await resolveActiveCampaigns(db, { asOfIso });
+    // Catalog preview: catalog draft pages always preview in their post-launch form, and
+    // "&catalog=launched" previews Home / Services overview / navigation as they will look after
+    // the Master Service Catalog is published (no data is changed by previewing).
+    const catalogState = await getCatalogState(db);
+    const catalogPreview =
+      catalogState.launched || CATALOG_PAGE_IDS.includes(page.page_id) || urlObj.searchParams.get('catalog') === 'launched';
 
     let bodyHtml = '';
     if (page.template === 'home') {
@@ -484,14 +492,21 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
         approvedProjects,
         seasonalFeature: resolved.homepageFeature,
         buildingEngineerLive: false,
+        catalogLaunched: catalogPreview,
       });
+    } else if (page.template === 'service_overview') {
+      bodyHtml = PublicPages.renderServiceOverviewPage({ buildingEngineerLive: false, catalogLaunched: catalogPreview });
     } else if (page.template === 'service') {
       bodyHtml = PublicPages.renderServiceDetailPage({
         page,
         rev,
-        contextualCampaign: resolved.serviceModules.get(page.slug) || null,
+        contextualCampaign:
+          equivalentServiceSlugs(page.slug)
+            .map((slug) => resolved.serviceModules.get(slug))
+            .find(Boolean) || null,
         relatedProjects: [],
         settings,
+        catalogLaunched: catalogPreview,
       });
     } else {
       bodyHtml = `<section class="section"><div class="container"><h1>${escapeHtml(rev.hero_headline)}</h1><p>${escapeHtml(rev.hero_summary)}</p>${rev.body_html}</div></section>`;
@@ -507,8 +522,14 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
         noindex: true,
         settings,
         noticeStrip: resolved.noticeStrip,
-        previewInfo: { label: `${page.slug} (v${rev.revision_number})`, asOf: asOfParam || '', viewport, ...vpUrls },
+        previewInfo: {
+          label: `${page.slug} (v${rev.revision_number})${catalogPreview && !catalogState.launched ? ' — Master Service Catalog preview' : ''}`,
+          asOf: asOfParam || '',
+          viewport,
+          ...vpUrls,
+        },
         nonce,
+        catalogLaunched: catalogPreview,
         bodyHtml,
       })
     );

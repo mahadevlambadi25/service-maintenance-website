@@ -1,7 +1,8 @@
 import { fileURLToPath } from 'node:url';
-import { ENV, ROLES } from '../config.js';
+import { ENV, ROLES, isProductionDatabaseTarget, isProductionEnvironment } from '../config.js';
 import { generateUuid, hashPassword } from '../lib/crypto.js';
 import { getDb } from './database.js';
+import { COMPANY_INTRO, SERVICE_CATEGORIES, catalogPageId } from '../content/service-catalog.js';
 
 // Fixed deterministic Base32 secrets for local/staging QA test accounts (replace in production via Admin -> Users)
 export const DEMO_USERS = [
@@ -55,6 +56,32 @@ export const DEMO_USERS = [
     totp_secret: 'PBSWY3DPEB3W64RA',
   },
 ];
+
+// Master Service Catalog: one CMS page per category, created as unpublished DRAFTS. They go
+// through the normal editor -> approver -> publisher workflow. The public site keeps showing the
+// pre-catalog service structure until every catalog page is published (see catalog-state.js).
+export const CATALOG_SERVICE_PAGES = SERVICE_CATEGORIES.map((c) => ({
+  page_id: catalogPageId(c),
+  slug: c.slug,
+  template: 'service',
+  title: c.title,
+  meta_title: `${c.title} | Service Maintenance`,
+  meta_description: c.summary,
+  hero_headline: c.title,
+  hero_summary: c.summary,
+  cta_label: 'Request a Quote',
+  cta_route: `/request-proposal/?service=${c.id}`,
+  service_family: c.id,
+  owner_name: 'Operations Lead',
+  editorial_state: 'Draft',
+  activation_state: 'Unpublished',
+  is_conditional: 0,
+  indexable: 1,
+  body_html: `<p>${COMPANY_INTRO}</p>`,
+  scopes: [],
+  faqs: [],
+  author_id: 'system-catalog-migration',
+}));
 
 const SEED_PAGES = [
   {
@@ -175,7 +202,7 @@ const SEED_PAGES = [
     `,
     scopes: [
       { name: 'Site task plans & frequency', detail: 'Scheduled routes calibrated to foot traffic, retail peak hours, or multi-building business park needs.' },
-      { name: 'Litter & receptacle care', detail: 'Parking field, landscape bed, and sidewalk policing, trash receptacle emptying, and liner replacement.' },
+      { name: 'Litter & receptacle care', detail: 'Parking lot and landscape-area litter removal, sidewalk policing, trash receptacle emptying, and liner replacement.' },
       { name: 'Common-area & walkway presentation', detail: 'Entry glass spot-cleaning, patio/breezeway upkeep, cobweb removal, and prompt attention to spills or debris.' },
       { name: 'Dumpster enclosure attention', detail: 'Enclosure sweeping, loose debris clearing, and reporting of illegal dumping or haul-away needs.' },
       { name: 'Supplies & minor reporting', detail: 'Consumables restocking where included in the contract and structured reporting of facility defects.' },
@@ -208,14 +235,14 @@ const SEED_PAGES = [
       <h2>Continuity Across Recurring Exterior and Common-Area Needs</h2>
       <p>Keeping a commercial asset presentable takes more than reacting after a tenant complaint. Our recurring property care pillar coordinates routine daytime porter visits with periodic exterior maintenance—reducing vendor fragmentation for property managers overseeing retail centers, industrial parks, and commercial offices.</p>
       <h2>Transparent In-House and Coordinated Scope Delivery</h2>
-      <p>Rather than offering generic Bronze/Silver/Gold tiers with hidden exclusions, we scope recurring programs to the actual surfaces, access rules, water/runoff constraints, and seasonal conditions of each site. Where specialized equipment or licensed trades are required—such as height-restricted window washing or landscaping/pest specialists—we coordinate approved partners under clear boundaries.</p>
+      <p>Rather than offering generic Bronze/Silver/Gold tiers with hidden exclusions, we scope recurring programs to the actual surfaces, access rules, water/runoff constraints, and seasonal conditions of each site. Where specialized equipment or licensed trades are required—such as height-restricted window washing or pest control specialists—we coordinate approved partners under clear boundaries.</p>
     `,
     scopes: [
       { name: 'Day porter programs', detail: 'Scheduled in-house daytime policing, common areas, and property presentation.' },
       { name: 'Pressure washing', detail: 'Sidewalks, entries, dumpster pads, and approved hardscapes with surface protection and water/runoff planning.' },
       { name: 'Parking lot sweeping', detail: 'Coordinated sweeping schedules aligned with tenant operating hours and debris handling.' },
       { name: 'Roof inspection & cleaning', detail: 'Scheduled visual condition observations, debris and scupper/drainage clearing—clearly distinct from roof warranties or engineering certification.' },
-      { name: 'Coordinated exterior specialists', detail: 'Window washing (within verified height/access limits) and secondary recurring landscaping/pest coordination where approved.' },
+      { name: 'Coordinated exterior specialists', detail: 'Window washing (within verified height/access limits) and recurring pest control coordination where approved.' },
     ],
     faqs: [
       { q: 'Does roof cleaning include a roof warranty or structural certification?', a: 'No. Scheduled roof cleaning covers debris removal, drainage attention, and visual observations for owner review—not engineering certification or roof warranties.' },
@@ -787,6 +814,116 @@ const SEED_ARTICLES = [
   },
 ];
 
+async function insertSeedPage(db, p, now) {
+  await db.prepare(
+    `INSERT OR IGNORE INTO pages (
+      page_id, slug, template, title, service_family, owner_name,
+      editorial_state, activation_state, is_conditional, indexable,
+      current_revision, published_revision, review_date, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
+  ).run(
+    p.page_id,
+    p.slug,
+    p.template,
+    p.title,
+    p.service_family,
+    p.owner_name,
+    p.editorial_state,
+    p.activation_state,
+    p.is_conditional,
+    p.indexable,
+    p.activation_state === 'Live' ? 1 : null,
+    now.slice(0, 10),
+    now
+  );
+
+  await db.prepare(
+    `INSERT OR IGNORE INTO page_revisions (
+      revision_id, page_id, revision_number, title, meta_title, meta_description,
+      hero_headline, hero_summary, cta_label, cta_route, body_html,
+      scopes_json, faqs_json, claim_status, author_id, approver_id, editorial_state, created_at
+    ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    `rev-${p.page_id}-1`,
+    p.page_id,
+    p.title,
+    p.meta_title,
+    p.meta_description,
+    p.hero_headline,
+    p.hero_summary,
+    p.cta_label,
+    p.cta_route,
+    p.body_html,
+    JSON.stringify(p.scopes || []),
+    JSON.stringify(p.faqs || []),
+    p.editorial_state === 'Approved' ? 'approved for publication' : 'proposed wording',
+    p.author_id || 'usr-editor-01',
+    p.editorial_state === 'Approved' ? 'usr-publisher-01' : null,
+    p.editorial_state,
+    now
+  );
+}
+
+/**
+ * Adds any missing Master Service Catalog pages as unpublished drafts. Safe to re-run on any
+ * database (via npm run db:migrate): it only INSERTs missing rows (INSERT OR IGNORE), never publishes,
+ * never changes existing pages, redirects, users, settings, inquiries or CMS edits.
+ */
+export async function applyServiceCatalogMigration(db) {
+  const now = new Date().toISOString();
+  for (const p of CATALOG_SERVICE_PAGES) {
+    await insertSeedPage(db, p, now);
+  }
+}
+
+// Content corrections for databases seeded before the Master Service Catalog: the catalog forbids
+// advertising landscaping or irrigation services (landscape-area litter pickup stays under day
+// porter). Each correction is an exact-text replacement applied in place to the page's published
+// revision and any pending draft revision. Pages whose text was already edited by staff are left
+// untouched (the old text is not found). Every change is written to audit_log with before/after.
+export const CONTENT_CORRECTIONS = [
+  { pageId: 'pg-day-porter', field: 'scopes_json', from: "Parking field, landscape bed, and sidewalk policing, trash receptacle emptying, and liner replacement.", to: "Parking lot and landscape-area litter removal, sidewalk policing, trash receptacle emptying, and liner replacement." },
+  { pageId: 'pg-recurring-property-care', field: 'body_html', from: "such as height-restricted window washing or landscaping/pest specialists", to: "such as height-restricted window washing or pest control specialists" },
+  { pageId: 'pg-recurring-property-care', field: 'scopes_json', from: "and secondary recurring landscaping/pest coordination where approved.", to: "and recurring pest control coordination where approved." },
+];
+
+export async function applyContentCorrections(db) {
+  const now = new Date().toISOString();
+  let applied = 0;
+  for (const c of CONTENT_CORRECTIONS) {
+    const page = await db.prepare('SELECT page_id, current_revision, published_revision FROM pages WHERE page_id = ?').get(c.pageId);
+    if (!page) continue;
+    const revNumbers = [...new Set([page.published_revision, page.current_revision].filter((n) => n !== null && n !== undefined))];
+    for (const revNumber of revNumbers) {
+      const rev = await db
+        .prepare(`SELECT revision_id, ${c.field} AS value FROM page_revisions WHERE page_id = ? AND revision_number = ?`)
+        .get(c.pageId, revNumber);
+      if (!rev || typeof rev.value !== 'string' || !rev.value.includes(c.from)) continue;
+      await db.prepare(`UPDATE page_revisions SET ${c.field} = ? WHERE revision_id = ?`).run(rev.value.split(c.from).join(c.to), rev.revision_id);
+      await db.prepare(
+        `INSERT INTO audit_log (audit_id, actor_id, actor_name, actor_role, domain, action, object_type, object_id, details_json, created_at)
+         VALUES (?, 'system', 'System Content Correction', 'System', 'content', 'content_correction_no_landscaping', 'page', ?, ?, ?)`
+      ).run(
+        generateUuid(),
+        c.pageId,
+        JSON.stringify({ revision_number: revNumber, field: c.field, before: c.from, after: c.to, reason: 'Master Service Catalog: no landscaping or irrigation services' }),
+        now
+      );
+      applied += 1;
+    }
+  }
+  if (applied > 0) {
+    await db.prepare(`UPDATE scheduler_health SET cache_version = cache_version + 1 WHERE id = 1`).run();
+  }
+  return applied;
+}
+
+/** Additive, idempotent content migrations. Run ONLY by `npm run db:migrate` (never at application startup). */
+export async function applyContentMigrations(db) {
+  await applyServiceCatalogMigration(db);
+  await applyContentCorrections(db);
+}
+
 export async function seedDatabase(db = null) {
   if (!db) db = await getDb();
   const now = new Date().toISOString();
@@ -817,9 +954,17 @@ export async function seedDatabase(db = null) {
     now
   );
 
-  // 2. Staff Users (7 RBAC roles)
-  const devPassHash = hashPassword('SM-Staff-2026!');
-  for (const u of DEMO_USERS) {
+  // 2. Staff Users (7 RBAC roles) — demo/QA accounts with a published password and fixed TOTP
+  //    secrets. Only created when the database has NO users at all (first-time bootstrap), so
+  //    re-running the seed or a migration can never resurrect demo accounts that were deleted,
+  //    and never adds them next to real staff accounts.
+  //    Never in a production environment (see isProductionEnvironment): there the first Platform
+  //    Administrator is created with `npm run admin:create` (scripts/admin-recovery.mjs --create-admin).
+  const userCountRow = await db.prepare('SELECT COUNT(*) AS c FROM users').get();
+  const shouldSeedDemoUsers =
+    Number(userCountRow?.c || 0) === 0 && !isProductionEnvironment() && !(db.dialect === 'postgres' && isProductionDatabaseTarget());
+  const devPassHash = shouldSeedDemoUsers ? hashPassword('SM-Staff-2026!') : null;
+  for (const u of shouldSeedDemoUsers ? DEMO_USERS : []) {
     await db.prepare(
       `INSERT OR IGNORE INTO users (user_id, email, full_name, password_hash, role, extra_roles_json, totp_secret, mfa_enabled, active, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, '[]', ?, 1, 1, ?, ?)`
@@ -828,52 +973,7 @@ export async function seedDatabase(db = null) {
 
   // 3. Pages & initial approved/draft revisions
   for (const p of SEED_PAGES) {
-    await db.prepare(
-      `INSERT OR IGNORE INTO pages (
-        page_id, slug, template, title, service_family, owner_name,
-        editorial_state, activation_state, is_conditional, indexable,
-        current_revision, published_revision, review_date, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`
-    ).run(
-      p.page_id,
-      p.slug,
-      p.template,
-      p.title,
-      p.service_family,
-      p.owner_name,
-      p.editorial_state,
-      p.activation_state,
-      p.is_conditional,
-      p.indexable,
-      p.activation_state === 'Live' ? 1 : null,
-      now.slice(0, 10),
-      now
-    );
-
-    await db.prepare(
-      `INSERT OR IGNORE INTO page_revisions (
-        revision_id, page_id, revision_number, title, meta_title, meta_description,
-        hero_headline, hero_summary, cta_label, cta_route, body_html,
-        scopes_json, faqs_json, claim_status, author_id, approver_id, editorial_state, created_at
-      ) VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'usr-editor-01', ?, ?, ?)`
-    ).run(
-      `rev-${p.page_id}-1`,
-      p.page_id,
-      p.title,
-      p.meta_title,
-      p.meta_description,
-      p.hero_headline,
-      p.hero_summary,
-      p.cta_label,
-      p.cta_route,
-      p.body_html,
-      JSON.stringify(p.scopes || []),
-      JSON.stringify(p.faqs || []),
-      p.editorial_state === 'Approved' ? 'approved for publication' : 'proposed wording',
-      p.editorial_state === 'Approved' ? 'usr-publisher-01' : null,
-      p.editorial_state,
-      now
-    );
+    await insertSeedPage(db, p, now);
   }
 
   // 4. Claims & evidence inventory
@@ -894,6 +994,9 @@ export async function seedDatabase(db = null) {
     ).run(generateUuid(), r.old_path, r.destination_path, r.reason, now, now);
   }
 
+  // 5b. Master Service Catalog drafts + content corrections (idempotent)
+  await applyContentMigrations(db);
+
   // 6. Editorial Articles (all Draft/Unpublished at launch until reviewed/approved)
   for (const a of SEED_ARTICLES) {
     await db.prepare(
@@ -905,57 +1008,60 @@ export async function seedDatabase(db = null) {
   }
 
   // 7. Clearly marked PRIVATE STAGING TEST records (NOT published publicly, preserving truthful empty states!)
-  await db.prepare(
-    `INSERT OR IGNORE INTO jobs (
-      requisition_id, opening_cycle_id, slug, title, role_family, employment_type,
-      work_area, schedule_text, travel_requirements, responsibilities_html, qualifications_html,
-      pay_info, benefits_info, status, form_revision, require_city_zip, resume_policy,
-      questions_json, hiring_owner_id, backup_owner_id, assigned_reviewers_json, is_private_test, updated_at
-    ) VALUES (
-      'REQ-TEST-2026-001', 'CYCLE-TEST-01', 'private-test-day-porter-tempe',
-      '[PRIVATE STAGING TEST] Commercial Day Porter — East Valley',
-      'Day Porter', 'Full-time', 'Tempe / Mesa / Chandler Commercial Centers',
-      'Monday – Friday, 6:30 AM – 3:00 PM (America/Phoenix)',
-      'Valid driver license and reliable transportation between assigned sites.',
-      '<p>Private staging test vacancy for staff acceptance training. Do not publish as an active opening without owner-approved pay and role approval.</p>',
-      '<p>Previous commercial property upkeep or porter experience preferred; training provided.</p>',
-      'Pending Hiring Owner approval (not for public display)', 'Pending owner confirmation',
-      'Draft', 1, 1, 'optional',
-      ?, 'usr-hiring-owner-01', 'usr-hiring-owner-01', ?, 1, ?
-    )`
-  ).run(
-    JSON.stringify([
-      { id: 'az_dl', label: 'Do you hold a valid driver license for travel between assigned properties?', type: 'select', options: ['Yes', 'No'], required: true },
-      { id: 'shift_ok', label: 'Are you available for morning shifts starting at 6:30 AM?', type: 'select', options: ['Yes', 'No'], required: true },
-    ]),
-    JSON.stringify(['usr-hiring-reviewer-01']),
-    now
-  );
+  //    QA fixtures owned by demo accounts: only seeded alongside them (never in production).
+  if (shouldSeedDemoUsers) {
+    await db.prepare(
+      `INSERT OR IGNORE INTO jobs (
+        requisition_id, opening_cycle_id, slug, title, role_family, employment_type,
+        work_area, schedule_text, travel_requirements, responsibilities_html, qualifications_html,
+        pay_info, benefits_info, status, form_revision, require_city_zip, resume_policy,
+        questions_json, hiring_owner_id, backup_owner_id, assigned_reviewers_json, is_private_test, updated_at
+      ) VALUES (
+        'REQ-TEST-2026-001', 'CYCLE-TEST-01', 'private-test-day-porter-tempe',
+        '[PRIVATE STAGING TEST] Commercial Day Porter — East Valley',
+        'Day Porter', 'Full-time', 'Tempe / Mesa / Chandler Commercial Centers',
+        'Monday – Friday, 6:30 AM – 3:00 PM (America/Phoenix)',
+        'Valid driver license and reliable transportation between assigned sites.',
+        '<p>Private staging test vacancy for staff acceptance training. Do not publish as an active opening without owner-approved pay and role approval.</p>',
+        '<p>Previous commercial property upkeep or porter experience preferred; training provided.</p>',
+        'Pending Hiring Owner approval (not for public display)', 'Pending owner confirmation',
+        'Draft', 1, 1, 'optional',
+        ?, 'usr-hiring-owner-01', 'usr-hiring-owner-01', ?, 1, ?
+      )`
+    ).run(
+      JSON.stringify([
+        { id: 'az_dl', label: 'Do you hold a valid driver license for travel between assigned properties?', type: 'select', options: ['Yes', 'No'], required: true },
+        { id: 'shift_ok', label: 'Are you available for morning shifts starting at 6:30 AM?', type: 'select', options: ['Yes', 'No'], required: true },
+      ]),
+      JSON.stringify(['usr-hiring-reviewer-01']),
+      now
+    );
 
-  await db.prepare(
-    `INSERT OR IGNORE INTO projects (
-      project_id, slug, title, is_private_test, naming_decision, client_name_internal,
-      property_type, city_region, completion_date, completion_documented, client_permission_verified,
-      challenge, agreed_scope, delivery_role, self_performed_notes, coordinated_notes,
-      operating_constraints, completed_work, verified_result, related_services_json,
-      editorial_state, activation_state, owner_id, updated_at
-    ) VALUES (
-      'proj-private-test-01', 'private-test-warehouse-scrim',
-      '[PRIVATE STAGING TEST] Industrial Bay Scrim & Concrete Spall Repair',
-      1, 'anonymized', 'Internal Training Record Only',
-      'Industrial / Warehouse', 'Tempe / Greater Phoenix', '2026-10-15', 0, 0,
-      'Private training draft demonstrating project narrative fields and before/after pairing readiness.',
-      'Replace damaged roof-deck scrim section and patch dock apron concrete spall.',
-      'In-house maintenance technicians with rented scissor lift.',
-      'Surface prep, scrim replacement, concrete repair.',
-      'Lift rental arranged for off-shift bay window.',
-      'Active forklift aisle barricaded during morning maintenance window.',
-      'Draft staging record — awaiting genuine completion evidence and photo upload before any publication.',
-      'Private test record only; not published.',
-      '["warehouse-repairs","commercial-maintenance"]',
-      'Draft', 'Unpublished', 'usr-contributor-01', ?
-    )`
-  ).run(now);
+    await db.prepare(
+      `INSERT OR IGNORE INTO projects (
+        project_id, slug, title, is_private_test, naming_decision, client_name_internal,
+        property_type, city_region, completion_date, completion_documented, client_permission_verified,
+        challenge, agreed_scope, delivery_role, self_performed_notes, coordinated_notes,
+        operating_constraints, completed_work, verified_result, related_services_json,
+        editorial_state, activation_state, owner_id, updated_at
+      ) VALUES (
+        'proj-private-test-01', 'private-test-warehouse-scrim',
+        '[PRIVATE STAGING TEST] Industrial Bay Scrim & Concrete Spall Repair',
+        1, 'anonymized', 'Internal Training Record Only',
+        'Industrial / Warehouse', 'Tempe / Greater Phoenix', '2026-10-15', 0, 0,
+        'Private training draft demonstrating project narrative fields and before/after pairing readiness.',
+        'Replace damaged roof-deck scrim section and patch dock apron concrete spall.',
+        'In-house maintenance technicians with rented scissor lift.',
+        'Surface prep, scrim replacement, concrete repair.',
+        'Lift rental arranged for off-shift bay window.',
+        'Active forklift aisle barricaded during morning maintenance window.',
+        'Draft staging record — awaiting genuine completion evidence and photo upload before any publication.',
+        'Private test record only; not published.',
+        '["warehouse-repairs","commercial-maintenance"]',
+        'Draft', 'Unpublished', 'usr-contributor-01', ?
+      )`
+    ).run(now);
+  }
 
   // 8. Draft Seasonal Campaign template (not Live at launch)
   const startNextWeek = new Date(Date.now() + 7 * 86_400_000).toISOString();
@@ -984,6 +1090,10 @@ export async function seedDatabase(db = null) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  if (isProductionEnvironment() || isProductionDatabaseTarget()) {
+    console.error('REFUSED: npm run seed never runs against production. Use npm run db:migrate -- --confirm-production.');
+    process.exit(2);
+  }
   const db = await getDb();
   await seedDatabase(db);
   console.log('Seed completed successfully:', db.dialect === 'postgres' ? `Neon Postgres (${ENV.NEON_BRANCH || 'default'})` : ENV.DB_PATH);

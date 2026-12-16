@@ -750,11 +750,14 @@ export const ALL_SERVICE_ID_OPTIONS = [
   ...GENERAL_SERVICE_FAMILIES.map((s) => ({ value: s.id, label: s.label, group: 'General' })),
 ];
 
-// Quote-form property types. 'hoa' added per the Master Service Catalog "Properties We Serve".
+// Quote-form property types, labelled and ordered as the Master Service Catalog "Properties We Serve"
+// (the five confirmed types). Stored values are unchanged for data and CRM compatibility;
+// warehouses and industrial properties share one routing value. 'other-commercial' is a catch-all
+// for "Do not see the service you need listed? Contact our team" and does not advertise a property type.
 export const PROPERTY_TYPE_OPTIONS = [
-  { value: 'warehouse-industrial', label: 'Warehouse / Industrial / Distribution' },
-  { value: 'retail', label: 'Retail Center' },
-  { value: 'office', label: 'Office / Multi-Tenant Commercial' },
-  { value: 'hoa', label: 'Homeowners Association (HOA) / Community Common Areas' },
-  { value: 'other-commercial', label: 'Other Commercial' },
+  { value: 'retail', label: 'Retail property, shopping center or standalone retail building' },
+  { value: 'office', label: 'Commercial office building, office suite or business park' },
+  { value: 'warehouse-industrial', label: 'Warehouse, distribution center, industrial, manufacturing or flex space' },
+  { value: 'hoa', label: 'Homeowners association (HOA) or community common area' },
+  { value: 'other-commercial', label: 'Other commercial property' },
 ];

@@ -248,7 +248,13 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
       <div>
         <span class="eyebrow">Properties We Serve</span>
         <h2 id="properties-title">Commercial properties across Greater Phoenix</h2>
-        <p class="muted">Tailored operational care for active industrial, retail, office, and multi-site portfolios.</p>
+        ${
+          catalogLaunched
+            ? `<ul class="recurring-list recurring-list--plain home-served-list" role="list">
+                ${PROPERTIES_SERVED.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}
+              </ul>`
+            : '<p class="muted">Tailored operational care for active industrial, retail, office, and multi-site portfolios.</p>'
+        }
         <p style="margin-top:1rem;"><a href="/properties/" class="btn btn--secondary btn--compact">All Property Types &rarr;</a></p>
       </div>
       <div class="grid-4">
@@ -405,9 +411,15 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
     <div class="container">
       <div class="cta-banner">
         <div>
-          <span class="eyebrow" style="color:#E4DCCE;">Get Started</span>
+          ${
+            catalogLaunched
+              ? `<span class="eyebrow" style="color:#E4DCCE;">Single Point of Contact</span>
+          <h2 id="final-cta-title">${escapeHtml(CLOSING_STATEMENT.heading)}</h2>
+          <p style="margin-bottom:0;color:rgba(244,240,232,0.88);">${escapeHtml(CLOSING_STATEMENT.body)}</p>`
+              : `<span class="eyebrow" style="color:#E4DCCE;">Get Started</span>
           <h2 id="final-cta-title">Tell us about your Greater Phoenix property</h2>
-          <p style="margin-bottom:0;color:rgba(244,240,232,0.88);">Share your service need and property location—no automated estimate or minimum project size is required.</p>
+          <p style="margin-bottom:0;color:rgba(244,240,232,0.88);">Share your service need and property location—no automated estimate or minimum project size is required.</p>`
+          }
         </div>
         <form class="cta-banner__form" method="GET" action="/request-proposal/">
           <select name="service" aria-label="Select service needed" class="cta-banner__full">

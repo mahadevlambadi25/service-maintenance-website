@@ -31,6 +31,7 @@ Background for every item is in [FINAL_PROJECT_HANDOVER.md](FINAL_PROJECT_HANDOV
 | B3 | Mapping: old "Exterior & Site Maintenance" page → 02 Pressure Washing & Exterior Cleaning | Confirm / change: | ☐ |
 | B4 | Launch the Master Service Catalog (replaces the current 7 service pages, with automatic redirects) | Launch date: | ☐ |
 | B5 | Button wording: service pages say "Request a Quote"; the rest of the site says "Request a Proposal". One editable home-page label still reads "Request a proposal" (lowercase) | Keep both / use one wording: | ☐ |
+| B6 | Home page hero text (editable in Admin → Pages → Home) still reads "Day porter services, building repairs, and tenant improvements…". Suggested wording, taken from the catalog: "Recurring maintenance, one-time repairs, preventative maintenance and commercial improvement projects for commercial properties across Greater Phoenix." | Approve suggestion / supply wording: | ☐ |
 
 ## C. Photography and projects
 

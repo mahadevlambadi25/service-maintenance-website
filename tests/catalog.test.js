@@ -15,6 +15,8 @@ import { rollUpLeadsByCatalogCategory } from '../src/services/analytics.js';
 import { sanitizeServiceIdList, sanitizeServicePageSlugList } from '../src/routes/api-admin.js';
 import {
   CATALOG_PAGE_IDS,
+  PROPERTIES_SERVED,
+  PROPERTY_TYPE_OPTIONS,
   SERVICE_CATEGORIES,
   equivalentServiceSlugs,
   resolveServiceId,
@@ -112,6 +114,8 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
   await t.test('PRE-LAUNCH: existing public site unchanged; catalog drafts not public', async () => {
     const home = await text('/');
     assert.ok(home.includes('Three core pillars'));
+    // Pre-launch home keeps the approved pre-catalog closing banner (catalog text hidden until launch)
+    assert.equal(home.includes('One Company. Comprehensive Property Solutions.'), false);
     assert.equal(home.includes('submenu-services'), false);
     assert.equal(home.includes('/services/electrical-lighting/'), false);
 
@@ -268,6 +272,12 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
     assert.ok(home.includes('nav-sub-toggle'));
     assert.equal(home.includes('Three core pillars'), false);
     assert.equal(/landscaping|irrigation/i.test(home), false);
+    // Client catalog: closing statement and the five confirmed property types appear on the home page
+    assert.ok(home.includes('One Company. Comprehensive Property Solutions.'), 'closing statement missing on home');
+    for (const t of PROPERTIES_SERVED) assert.ok(home.includes(t.replace(/&/g, '&amp;')), `home missing property type: ${t}`);
+    const quoteForm = await text('/request-proposal/');
+    for (const o of PROPERTY_TYPE_OPTIONS) assert.ok(quoteForm.includes(`value="${o.value}"`), `quote form missing property type ${o.value}`);
+    assert.ok(quoteForm.includes('Homeowners association (HOA) or community common area'));
 
     const overview = await text('/services/');
     assert.ok(overview.includes('One Company. Comprehensive Property Solutions.'));

@@ -3642,3 +3642,7 @@ picture.static-photo {
 .rich-text > * + :is(h2, h3) {
   margin-top: 1.9rem;
 }
+
+/* Home: confirmed property types list (catalog launched) */
+.home-served-list { columns: 1; margin-top: 0.75rem; }
+.home-served-list li { color: var(--color-muted-stone); }

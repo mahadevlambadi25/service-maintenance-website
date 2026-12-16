@@ -2,6 +2,13 @@
 
 Full-stack commercial property services website, authenticated staff CMS dashboard, protected recruiting/applicant workspace, seasonal campaign scheduler, completed-project before/after media pipeline, and durable Freshsales CRM integration built to the November 24, 2026 PRD v2.0 specification.
 
+**Handover documents (December 16, 2026):** [FINAL_PROJECT_HANDOVER.md](FINAL_PROJECT_HANDOVER.md) (authoritative
+overview and status) · [CLIENT_APPROVAL_CHECKLIST.md](CLIENT_APPROVAL_CHECKLIST.md) ·
+[PRODUCTION_RELEASE_CHECKLIST.md](PRODUCTION_RELEASE_CHECKLIST.md).
+
+**Deployment:** merging into `main` deploys production automatically on Vercel. Review changes first on an
+isolated Vercel preview that uses the `staging-preview` database; see the release checklist.
+
 ## Quick Start (Node.js >= 24.0.0)
 
 ```bash
@@ -50,7 +57,7 @@ rollback mechanics, Freshsales notes and pending management decisions.
 
 ## Architecture & Module Map
 
-- **Database (`src/db/database.js`, `src/db/seed.js`)**: Native `node:sqlite` (WAL mode) with isolated schemas for:
+- **Database (`src/db/database.js`, `src/db/seed.js`)**: Neon PostgreSQL in staging/production (`DATABASE_URL`); native `node:sqlite` (WAL mode) for local development and tests. Schema groups:
   1. CMS & Content (`business_settings`, `pages`, `page_revisions`, `testimonials_claims`, `articles`, `redirects`, `audit_log`)
   2. Commercial Leads & Operations (`accounts`, `contacts`, `properties`, `inquiries`, `inquiry_attachments`, `crm_delivery_queue`, `notification_queue`)
   3. Protected Recruiting (`jobs`, `applicants`, `applications`, `application_attachments`, `application_notes`)
@@ -70,5 +77,9 @@ rollback mechanics, Freshsales notes and pending management decisions.
   - `NODE_ENV=production`
   - `PORT`, `HOST`, `BASE_URL`
   - `SESSION_SECRET` (strong random 32+ char secret)
-  - `FRESHSALES_DOMAIN`, `FRESHSALES_API_KEY` (when omitted, CRM adapter runs in local sandbox mode)
+  - `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_BRANCH`, `CRON_SECRET`, `MFA_ENCRYPTION_KEY`, `ADMIN_MFA_REQUIRED`
+  - Object storage: `S3_BUCKET`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
+  - CRM (pending): `FRESHSALES_DOMAIN`, `FRESHSALES_API_KEY`, `FRESHSALES_DEAL_STAGE_QUALIFIED` / `_PROPOSAL` / `_WON` — when omitted, production stores leads and marks CRM delivery "not configured" for admin review; local development uses a sandbox adapter that makes no network calls
+  - Email (pending): `MS_GRAPH_TENANT_ID`, `MS_GRAPH_CLIENT_ID`, `MS_GRAPH_CLIENT_SECRET`, `M365_SENDER`
+  - Staging/preview only: `DISABLE_EXTERNAL_DELIVERY=true` (kill switch for CRM and email), `PRODUCTION_DATABASE_HOSTS` (production-database tripwire)
   - `APP_ENV=staging` (enforces `noindex, nofollow` & `Disallow: /` in `robots.txt`)

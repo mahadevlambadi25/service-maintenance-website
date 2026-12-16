@@ -164,8 +164,9 @@ API). It could not be verified against the live Freshsales account from the deve
 2. Service area ("Greater Phoenix" and city list): kept as-is; no new areas added.
 3. Approved photography for the 15 categories (generic illustration used meanwhile).
 4. Provisional mappings: `warehouse-repairs` → 04 and `exterior-site-maintenance` → 02.
-5. Site-wide CTA wording ("Request a proposal" outside service pages) unchanged; service pages use
-   "Request a Quote".
+5. Site-wide CTA wording: service pages use "Request a Quote"; hard-coded buttons elsewhere now read
+   "Request a Proposal" (release candidate, 2026-12-16); one CMS-editable label still reads
+   "Request a proposal". Final wording pending management.
 
 ## 8. Tests
 

@@ -90,6 +90,18 @@ export function renderResponsivePicture({ src, variantsJson, alt, width, height,
   </picture>`;
 }
 
+/**
+ * Static marketing photo from public/assets with pre-generated responsive derivatives
+ * (scripts/optimize-images.mjs): <name>-480/-960 in WebP and JPEG. `name` is the file stem, e.g. 'prop-retail'.
+ */
+export function renderStaticPhoto({ name, alt, className = '', width, height, sizes = '(max-width: 640px) 100vw, 33vw', loading = 'lazy' }) {
+  const n = escapeHtml(name);
+  return `<picture class="static-photo">
+    <source type="image/webp" srcset="/assets/${n}-480.webp 480w, /assets/${n}-960.webp 960w" sizes="${escapeHtml(sizes)}">
+    <img src="/assets/${n}-960.jpg" srcset="/assets/${n}-480.jpg 480w, /assets/${n}-960.jpg 960w" sizes="${escapeHtml(sizes)}" alt="${escapeHtml(alt)}"${className ? ` class="${escapeHtml(className)}"` : ''} width="${escapeHtml(width)}" height="${escapeHtml(height)}" loading="${escapeHtml(loading)}" decoding="async">
+  </picture>`;
+}
+
 /** Marker stored in media_assets.credit for licensed stock / representative photos (not the actual client site). */
 export const REPRESENTATIVE_IMAGE_CREDIT = 'Representative image';
 

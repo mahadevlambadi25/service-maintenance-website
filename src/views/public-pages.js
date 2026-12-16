@@ -35,7 +35,7 @@ export function serviceHref(id, catalogLaunched) {
   return legacyFamily ? legacyFamily.route : '/services/';
 }
 import { escapeHtml, sanitizeRichHtml, formatPublicAddress } from '../lib/sanitize.js';
-import { renderBeforeAfterPair, renderBreadcrumbs, renderFaqAccordion, isRepresentativeCredit, renderProjectCoverMedia, renderResponsivePicture, renderSeasonalFeatureSlot } from './components.js';
+import { renderBeforeAfterPair, renderBreadcrumbs, renderFaqAccordion, isRepresentativeCredit, renderProjectCoverMedia, renderResponsivePicture, renderStaticPhoto, renderSeasonalFeatureSlot } from './components.js';
 
 // Home "Our Services" block after Master Service Catalog launch.
 function renderCatalogHomeServices() {
@@ -253,28 +253,28 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
       </div>
       <div class="grid-4">
         <a href="/properties/industrial-warehouses/" class="prop-card">
-          <img src="/assets/prop-industrial.jpg" alt="Generic Greater Phoenix industrial and warehouse facility exterior" class="prop-card__img" width="400" height="300">
+          ${renderStaticPhoto({ name: 'prop-industrial', alt: 'Generic Greater Phoenix industrial and warehouse facility exterior', className: 'prop-card__img', width: 400, height: 300, sizes: '(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw' })}
           <span class="prop-card__body">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 20h20"/><path d="M4 20V9l8-4 8 4v11"/></svg>
             Industrial &amp; Warehouses
           </span>
         </a>
         <a href="/properties/retail-centers/" class="prop-card">
-          <img src="/assets/prop-retail.jpg" alt="Generic Southwest commercial retail center exterior" class="prop-card__img" width="400" height="300">
+          ${renderStaticPhoto({ name: 'prop-retail', alt: 'Generic Southwest commercial retail center exterior', className: 'prop-card__img', width: 400, height: 300, sizes: '(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw' })}
           <span class="prop-card__body">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9l2-5h14l2 5"/><path d="M5 9v11h14V9"/></svg>
             Retail Centers
           </span>
         </a>
         <a href="/properties/commercial-offices/" class="prop-card">
-          <img src="/assets/prop-office.jpg" alt="Generic Greater Phoenix commercial office building exterior" class="prop-card__img" width="400" height="300">
+          ${renderStaticPhoto({ name: 'prop-office', alt: 'Generic Greater Phoenix commercial office building exterior', className: 'prop-card__img', width: 400, height: 300, sizes: '(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw' })}
           <span class="prop-card__body">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="1"/><path d="M9 6h2"/><path d="M13 6h2"/><path d="M9 10h2"/><path d="M13 10h2"/></svg>
             Commercial Offices
           </span>
         </a>
         <a href="/property-managers/" class="prop-card">
-          <img src="/assets/prop-portfolio.jpg" alt="Generic Greater Phoenix multi-tenant commercial business park" class="prop-card__img" width="400" height="300">
+          ${renderStaticPhoto({ name: 'prop-portfolio', alt: 'Generic Greater Phoenix multi-tenant commercial business park', className: 'prop-card__img', width: 400, height: 300, sizes: '(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 25vw' })}
           <span class="prop-card__body">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>
             Property Portfolios
@@ -576,7 +576,7 @@ function renderLegacyServiceOverviewPage({ buildingEngineerLive }) {
         <h2>Need help choosing the right scope?</h2>
         <p>Already an active client needing maintenance routing? Use our <a href="/request-service/">Existing customer service request</a>. Otherwise, start a new inquiry and our team will route your property to the right owner.</p>
         <div class="hero__actions" style="margin-top:0.75rem;">
-          <a href="/request-proposal/" class="btn btn--primary">Request a proposal</a>
+          <a href="/request-proposal/" class="btn btn--primary">Request a Proposal</a>
           <a href="/properties/" class="btn btn--secondary">Browse by property type</a>
         </div>
       </div>
@@ -957,7 +957,7 @@ export function renderPropertiesOverviewPage({ page, rev, settings }) {
             (cat) => `
           <article class="prop-card-pro">
             <div class="prop-card-pro__media">
-              <img src="${escapeHtml(cat.image)}" alt="${escapeHtml(cat.alt)}" class="prop-card-pro__img" width="600" height="338" loading="lazy">
+              ${renderStaticPhoto({ name: cat.image.replace(/^\/assets\/|\.jpg$/g, ''), alt: cat.alt, className: 'prop-card-pro__img', width: 600, height: 338, sizes: '(max-width: 760px) 100vw, 50vw' })}
               <span class="prop-card-pro__badge">${escapeHtml(cat.badge)}</span>
             </div>
             <div class="prop-card-pro__body">
@@ -1083,7 +1083,7 @@ export function renderPropertyPage({ page, rev }) {
 
       <div class="grid-2" style="margin-top:2rem;align-items:start;">
         <div>
-          ${sanitizeRichHtml(rev.body_html)}
+          <div class="rich-text">${sanitizeRichHtml(rev.body_html)}</div>
           <div class="hero__actions">
             <a href="${escapeHtml(rev.cta_route)}" class="btn btn--primary">${escapeHtml(rev.cta_label)}</a>
             <a href="/properties/" class="btn btn--secondary">All property types</a>
@@ -1405,7 +1405,7 @@ export function renderContactPage({ settings }) {
         <article class="panel">
           <h2>New Proposals &amp; Assessments</h2>
           <p>Request a scope review for day porter programs, building repairs, warehouse work, or tenant improvements.</p>
-          <a href="/request-proposal/" class="btn btn--primary">Request a proposal</a>
+          <a href="/request-proposal/" class="btn btn--primary">Request a Proposal</a>
         </article>
         <article class="panel">
           <h2>Existing Client Service</h2>
@@ -2393,7 +2393,7 @@ export function renderCampaignLandingPage({ campaign, expired = false }) {
             <p>This seasonal campaign window has closed. Our core commercial maintenance, day porter, and tenant improvement services remain available year-round.</p>
             <div class="hero__actions">
               <a href="/services/" class="btn btn--primary">Explore our services</a>
-              <a href="/request-proposal/" class="btn btn--secondary">Request a proposal</a>
+              <a href="/request-proposal/" class="btn btn--secondary">Request a Proposal</a>
             </div>`
           : `<div class="${hasImg ? 'hero__grid' : ''}">
               <div>
@@ -2459,11 +2459,11 @@ export function renderArticleDetailPage({ article }) {
       <span class="eyebrow">For ${escapeHtml(article.buyer_target)}</span>
       <h1>${escapeHtml(article.title)}</h1>
       <p class="muted">By ${escapeHtml(article.author_name)}${article.published_at ? ` &middot; Published ${escapeHtml(article.published_at.slice(0, 10))}` : ''}</p>
-      <div style="margin-top:1.5rem;">
+      <div class="rich-text" style="margin-top:1.5rem;">
         ${sanitizeRichHtml(article.body_html)}
       </div>
       <div class="panel panel--light" style="margin-top:2rem;">
-        <a href="/request-proposal/${article.related_service ? `?service=${escapeHtml(article.related_service)}` : ''}" class="btn btn--primary">Request a proposal</a>
+        <a href="/request-proposal/${article.related_service ? `?service=${escapeHtml(article.related_service)}` : ''}" class="btn btn--primary">Request a Proposal</a>
       </div>
     </div>
   </section>`;

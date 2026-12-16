@@ -285,7 +285,7 @@ export function renderPublicLayout({
       ? ''
       : `<div class="mobile-sticky-cta" aria-label="Quick actions">
           <a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary" data-track="phone_click">Call ${escapeHtml(settings.phone_display)}</a>
-          <a href="/request-proposal/" class="btn btn--primary">Request a proposal</a>
+          <a href="/request-proposal/" class="btn btn--primary">Request a Proposal</a>
         </div>`
   }
 

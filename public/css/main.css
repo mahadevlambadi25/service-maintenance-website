@@ -1688,7 +1688,10 @@ body[data-consent="undecided"] .site-footer {
   background-color: var(--color-limestone);
   background-image:
     linear-gradient(95deg, rgba(244, 240, 232, 0.98) 0%, rgba(244, 240, 232, 0.93) 42%, rgba(244, 240, 232, 0.55) 72%, rgba(244, 240, 232, 0.16) 100%),
-    url("/assets/hero-building.jpg");
+    url("/assets/hero-building-1600.jpg");
+  background-image:
+    linear-gradient(95deg, rgba(244, 240, 232, 0.98) 0%, rgba(244, 240, 232, 0.93) 42%, rgba(244, 240, 232, 0.55) 72%, rgba(244, 240, 232, 0.16) 100%),
+    image-set(url("/assets/hero-building-1600.webp") type("image/webp"), url("/assets/hero-building-1600.jpg") type("image/jpeg"));
   background-size: cover;
   background-position: center right;
   border-bottom: 1px solid var(--border-subtle);
@@ -1699,7 +1702,10 @@ body[data-consent="undecided"] .site-footer {
     padding-block: 2.25rem 2.75rem;
     background-image:
       linear-gradient(180deg, rgba(244, 240, 232, 0.96) 0%, rgba(244, 240, 232, 0.92) 60%, rgba(244, 240, 232, 0.85) 100%),
-      url("/assets/hero-building.jpg");
+      url("/assets/hero-building-960.jpg");
+    background-image:
+      linear-gradient(180deg, rgba(244, 240, 232, 0.96) 0%, rgba(244, 240, 232, 0.92) 60%, rgba(244, 240, 232, 0.85) 100%),
+      image-set(url("/assets/hero-building-960.webp") type("image/webp"), url("/assets/hero-building-960.jpg") type("image/jpeg"));
     background-position: center center;
   }
   .quick-strip-wrap {
@@ -1923,6 +1929,10 @@ body[data-consent="undecided"] .site-footer {
 
 .service-card__link {
   margin-top: auto;
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 44px;
   font-weight: 600;
   font-size: 0.9rem;
   color: var(--color-oxide);
@@ -3498,23 +3508,25 @@ body[data-consent="undecided"] .site-footer {
   border-top: 1px solid var(--border-subtle);
 }
 
+/* Newspaper-style columns: items flow top-to-bottom, so a long wrapped item never leaves a gap beside it */
 .recurring-list {
   list-style: none;
   margin: 0;
   padding: 0;
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.35rem 1.25rem;
+  columns: 1;
+  column-gap: 1.25rem;
 }
 
 @media (min-width: 520px) {
-  .recurring-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .recurring-list { columns: 2; }
 }
 
 .recurring-list li {
   position: relative;
   padding-left: 1.1rem;
+  margin-bottom: 0.35rem;
   font-size: 0.93rem;
+  break-inside: avoid;
 }
 
 .recurring-list li::before {
@@ -3613,9 +3625,24 @@ body[data-consent="undecided"] .site-footer {
 
 /* Tablet: recurring panels sit side by side, so keep each list to one column to avoid cramped wrapping */
 @media (min-width: 760px) and (max-width: 1079.98px) {
-  .recurring-list { grid-template-columns: 1fr; }
+  .recurring-list { columns: 1; }
 }
 
 .gallery-media {
   position: relative;
 }
+
+/* Responsive static photos: the <picture> wrapper must not change card layout */
+picture.static-photo {
+  display: contents;
+}
+
+/* CMS rich text: give section headings breathing room (global headings have margin-top: 0) */
+.service-body > * + :is(h2, h3),
+.rich-text > * + :is(h2, h3) {
+  margin-top: 1.9rem;
+}
+
+/* Home: confirmed property types list (catalog launched) */
+.home-served-list { columns: 1; margin-top: 0.75rem; }
+.home-served-list li { color: var(--color-muted-stone); }

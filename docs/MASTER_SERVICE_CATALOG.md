@@ -164,8 +164,23 @@ API). It could not be verified against the live Freshsales account from the deve
 2. Service area ("Greater Phoenix" and city list): kept as-is; no new areas added.
 3. Approved photography for the 15 categories (generic illustration used meanwhile).
 4. Provisional mappings: `warehouse-repairs` → 04 and `exterior-site-maintenance` → 02.
-5. Site-wide CTA wording ("Request a proposal" outside service pages) unchanged; service pages use
-   "Request a Quote".
+5. Site-wide CTA wording: service pages use "Request a Quote"; hard-coded buttons elsewhere now read
+   "Request a Proposal" (release candidate, 2026-12-16); one CMS-editable label still reads
+   "Request a proposal". Final wording pending management.
+
+### 7a. Requirement audit (2026-12-16)
+
+A requirement-by-requirement audit against the client's original document is in
+[MASTER_SERVICE_CATALOG_FINAL_AUDIT.md](../MASTER_SERVICE_CATALOG_FINAL_AUDIT.md). Changes made during that audit
+(visible only after launch, except the form labels):
+
+- Launched home page: the closing statement "One Company. Comprehensive Property Solutions." now forms
+  the final banner (it was previously only on `/services/`).
+- Launched home page: the "Properties We Serve" section lists the five confirmed property types.
+- Quote form: property-type labels and order follow the document's wording; stored values are unchanged.
+
+Pre-launch editorial item: the home page hero summary (CMS page `pg-home`) still describes the
+pre-catalog services and should be updated through the normal draft → approval workflow before launch.
 
 ## 8. Tests
 

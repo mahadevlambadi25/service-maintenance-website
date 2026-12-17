@@ -906,8 +906,8 @@ export function renderPropertiesOverviewPage({ page, rev, settings }) {
       id: 'industrial',
       title: 'Industrial & Manufacturing Facilities',
       coverage: PROPERTIES_SERVED[3],
-      photo: null, // PHOTO PENDING CLIENT APPROVAL (industrial / manufacturing exterior)
-      alt: '',
+      photo: 'prop-industrial-manufacturing', // licensed stock (docs/IMAGE_CREDITS.md), pending client approval
+      alt: 'Industrial manufacturing facility exterior with concrete process structures, steel access stairs and metal-clad buildings',
       icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 20h20"/><path d="M4 20V10l5 3v-3l5 3V6h6v14"/></svg>`,
       description: 'Repairs and maintenance for industrial, manufacturing and flex buildings, with specialized work performed by appropriately licensed or certified providers where required.',
       services: [
@@ -922,8 +922,8 @@ export function renderPropertiesOverviewPage({ page, rev, settings }) {
       id: 'hoa',
       title: 'HOAs & Housing Community Common Areas',
       coverage: PROPERTIES_SERVED[4],
-      photo: null, // PHOTO PENDING CLIENT APPROVAL (HOA community common area)
-      alt: '',
+      photo: 'prop-hoa-common-area', // licensed stock (docs/IMAGE_CREDITS.md), pending client approval
+      alt: 'Residential community common area with a shared walkway, handrail, path lighting and covered parking',
       icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 21h20"/><path d="M4 21V11l5-4 5 4v10"/><path d="M14 21v-7l3.5-2.5L21 14v7"/></svg>`,
       description: 'Upkeep of shared community spaces, including entrances, walkways, perimeter walls, gates, lighting and signage, focused on housing community common areas.',
       services: [

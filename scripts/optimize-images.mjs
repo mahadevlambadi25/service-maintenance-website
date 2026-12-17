@@ -1,5 +1,7 @@
 // Generate responsive, compressed derivatives of the static marketing photos in public/assets.
-// Originals are kept untouched. Re-run after replacing an original: `node scripts/optimize-images.mjs`.
+// Originals are kept untouched. Re-run after replacing an original: `node scripts/optimize-images.mjs`
+// (optionally pass names to regenerate only those, e.g. `node scripts/optimize-images.mjs prop-hoa-common-area`).
+// Licensed stock sources and credits: docs/IMAGE_CREDITS.md.
 // Uses sharp (already a project dependency). Output is committed so builds stay dependency-free.
 import path from 'node:path';
 import sharp from 'sharp';
@@ -13,10 +15,14 @@ const JOBS = {
   'prop-retail': [480, 960],
   'prop-office': [480, 960],
   'prop-portfolio': [480, 960],
+  'prop-industrial-manufacturing': [480, 960],
+  'prop-hoa-common-area': [480, 960],
   'hero-building': [960, 1600],
 };
 
+const only = process.argv.slice(2);
 for (const [name, widths] of Object.entries(JOBS)) {
+  if (only.length && !only.includes(name)) continue;
   const src = path.join(ASSETS, `${name}.jpg`);
   for (const w of widths) {
     const base = sharp(src).rotate().resize({ width: w, withoutEnlargement: true });

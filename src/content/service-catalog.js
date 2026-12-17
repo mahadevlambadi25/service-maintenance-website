@@ -751,13 +751,18 @@ export const ALL_SERVICE_ID_OPTIONS = [
 ];
 
 // Quote-form property types, labelled and ordered as the Master Service Catalog "Properties We Serve"
-// (the five confirmed types). Stored values are unchanged for data and CRM compatibility;
-// warehouses and industrial properties share one routing value. 'other-commercial' is a catch-all
-// for "Do not see the service you need listed? Contact our team" and does not advertise a property type.
+// (the five confirmed types, one option each). 'other-commercial' is a catch-all for "Do not see the
+// service you need listed? Contact our team" and does not advertise a property type.
 export const PROPERTY_TYPE_OPTIONS = [
   { value: 'retail', label: 'Retail property, shopping center or standalone retail building' },
   { value: 'office', label: 'Commercial office building, office suite or business park' },
-  { value: 'warehouse-industrial', label: 'Warehouse, distribution center, industrial, manufacturing or flex space' },
+  { value: 'warehouse-distribution', label: 'Warehouse or distribution center' },
+  { value: 'industrial-manufacturing', label: 'Industrial property, manufacturing facility or industrial flex space' },
   { value: 'hoa', label: 'Homeowners association (HOA) or community common area' },
   { value: 'other-commercial', label: 'Other commercial property' },
 ];
+
+// Retired quote-form values: no longer offered, but still accepted and kept as stored so existing
+// inquiries, property records and CRM notes stay valid (and a form opened before the change still submits).
+// 'warehouse-industrial' = the former combined warehouse / industrial option.
+export const LEGACY_PROPERTY_TYPE_VALUES = ['warehouse-industrial'];

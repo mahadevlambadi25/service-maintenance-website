@@ -472,6 +472,12 @@ a:hover {
   box-shadow: var(--shadow-xs);
 }
 
+/* Closed <details> content is hidden by the browser but can keep a layout box (reported as nameless
+   links by accessibility audits). Remove it from layout explicitly while closed. */
+.header-info-dropdown:not([open]) .header-info-popover {
+  display: none;
+}
+
 .header-info-popover {
   position: absolute;
   top: calc(100% + 8px);
@@ -2952,60 +2958,147 @@ body[data-consent="undecided"] .site-footer {
   line-height: 1.5;
 }
 
-/* Multi-Property Portfolio Banner */
-.prop-multi-banner {
-  margin-bottom: 3.5rem;
-  padding: 2rem 2.25rem;
-  background: var(--color-carbon);
-  color: var(--color-limestone);
-  border-radius: var(--radius-lg);
-  display: flex;
-  flex-direction: column;
+/* Five property types: 1 col mobile, 2 cols tablet (odd last card centred), 3 + 2 centred desktop */
+.properties-grid--five {
+  grid-template-columns: 1fr;
   gap: 1.5rem;
 }
 
 @media (min-width: 768px) {
-  .prop-multi-banner {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
+  .properties-grid--five {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-auto-rows: 1fr; /* every row as tall as the tallest card: equal heights across rows */
+    gap: 1.5rem;
+  }
+  .properties-grid--five > * {
+    grid-column: span 2;
+  }
+  .properties-grid--five > :last-child:nth-child(odd) {
+    grid-column: 2 / span 2;
   }
 }
 
-.prop-multi-banner__content {
-  max-width: 65ch;
+@media (min-width: 1100px) {
+  .properties-grid--five {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .properties-grid--five > :nth-child(4) {
+    grid-column: 2 / span 2;
+  }
+  .properties-grid--five > :nth-child(5):last-child {
+    grid-column: 4 / span 2;
+  }
+  .properties-grid--five .prop-card-pro__body {
+    padding: 1.35rem 1.35rem 1.2rem;
+  }
+  .properties-grid--five .prop-card-pro__title {
+    font-size: 1.2rem;
+  }
 }
 
-.prop-multi-banner__eyebrow {
-  display: inline-block;
-  font-size: 0.78rem;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+.prop-card-pro__coverage {
+  margin: 0 0 0.6rem 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--color-oxide);
+}
+
+/* Photo pending client approval: neutral branded panel, same frame as photos */
+.prop-card-pro__media--pending {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, var(--color-carbon) 0%, #3a3b33 100%);
+}
+
+.prop-card-pro__placeholder-icon {
   color: var(--color-bronze);
-  margin-bottom: 0.45rem;
+  opacity: 0.85;
 }
 
-.prop-multi-banner__title {
-  margin: 0 0 0.65rem 0;
+.prop-card-pro__placeholder-icon svg {
+  width: 56px;
+  height: 56px;
+  stroke-width: 1.5;
+}
+
+/* Property Management Portfolios section */
+.prop-portfolio {
+  display: grid;
+  grid-template-columns: 1fr;
+  margin-bottom: 3.5rem;
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+@media (min-width: 900px) {
+  .prop-portfolio {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+}
+
+.prop-portfolio__media {
+  aspect-ratio: 16 / 9;
+  background: var(--color-bone);
+}
+
+@media (min-width: 900px) {
+  .prop-portfolio__media {
+    position: relative;
+    aspect-ratio: auto;
+    min-height: 320px;
+  }
+  .prop-portfolio__media .static-photo {
+    position: absolute;
+    inset: 0;
+  }
+}
+
+.prop-portfolio__media .static-photo,
+.prop-portfolio__img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.prop-portfolio__body {
+  padding: 1.75rem 1.6rem;
+}
+
+@media (min-width: 900px) {
+  .prop-portfolio__body {
+    padding: 2rem 2.25rem;
+  }
+}
+
+.prop-portfolio__title {
+  margin: 0.35rem 0 0.75rem;
   font-family: var(--font-display);
-  font-size: 1.5rem;
+  font-size: 1.45rem;
   line-height: 1.25;
-  color: #FFFFFF;
+  color: var(--color-carbon);
 }
 
-.prop-multi-banner__desc {
-  margin: 0;
+.prop-portfolio__desc {
+  margin: 0 0 0.85rem;
   font-size: 0.95rem;
   line-height: 1.55;
-  color: rgba(244, 240, 232, 0.85);
+  color: var(--color-muted-stone);
 }
 
-.prop-multi-banner__actions {
+.prop-portfolio .prop-card-pro__scopes {
+  margin: 1rem 0 1.5rem;
+}
+
+.prop-portfolio__actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.75rem;
-  flex-shrink: 0;
 }
 
 /* ==========================================================

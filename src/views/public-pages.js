@@ -849,68 +849,104 @@ export function renderServiceDetailPage({ page, rev, contextualCampaign, related
 }
 
 export function renderPropertiesOverviewPage({ page, rev, settings }) {
-  const propertyCategories = [
+  // Five confirmed property types (Master Service Catalog "Properties We Serve"). `coverage` is the
+  // client document's exact wording. Capabilities are taken from the catalog's own service lines.
+  // `photo`: stem of an approved photo in public/assets (see scripts/optimize-images.mjs); null = photo
+  // pending client approval, rendered as a neutral branded panel (no stand-in imagery).
+  const propertyTypes = [
     {
-      slug: '/properties/industrial-warehouses/',
-      title: 'Industrial & Warehouse Facilities',
-      badge: 'Distribution & Logistics',
-      image: '/assets/prop-industrial.jpg',
-      alt: 'Greater Phoenix industrial and logistics warehouse exterior',
-      icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 20h20"/><path d="M4 20V9l8-4 8 4v11"/></svg>`,
-      description: 'Scheduled maintenance, dock repairs, and facility upkeep built around dock logistics, forklift traffic lanes, and high-bay distribution schedules.',
-      scopes: [
-        'Active-bay scrim & ceiling insulation repairs scheduled around forklift lanes',
-        'Loading dock concrete spalls, bollards, man-doors & yard gate repairs',
-        'Industrial office build-outs, restroom upgrades & lease-end white-shell restoration',
-      ],
-      linkText: 'Explore Industrial Facilities',
-    },
-    {
-      slug: '/properties/retail-centers/',
-      title: 'Retail Shopping Centers',
-      badge: 'Customer-Facing Commercial',
-      image: '/assets/prop-retail.jpg',
+      id: 'retail',
+      title: 'Retail Properties & Shopping Centers',
+      coverage: PROPERTIES_SERVED[0],
+      photo: 'prop-retail',
       alt: 'Southwest commercial retail shopping center exterior',
-      icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9l2-5h14l2 5"/><path d="M5 9v11h14V9"/></svg>`,
-      description: 'Preserving curb appeal, clean walkways, and customer safety during shopping hours while coordinating exterior repairs and rapid vacant suite turnovers between retail leases.',
-      scopes: [
-        'Daytime porter routes: parking fields, common-area patios & receptacle policing',
-        'Exterior walkway pressure washing, canopy/stucco patching & lighting upkeep',
-        'Inline suite turnover make-ready, demo, drywall & final tenant cleaning',
+      icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 9l2-5h14l2 5"/><path d="M5 9v11h14V9"/><path d="M10 20v-5h4v5"/></svg>`,
+      description: 'Clean, safe and well-presented common areas for shoppers and tenants, with exterior repairs and suite turnovers scheduled around business hours.',
+      services: [
+        'Day porter, litter removal and common area cleaning',
+        'Pressure washing of sidewalks, storefronts and entrances',
+        'Parking lot sweeping, striping and lighting maintenance',
+        'Vacant suite preparation and tenant turnover repairs',
       ],
-      linkText: 'Explore Retail Centers',
+      cta: { href: '/properties/retail-centers/', label: 'Retail property services' },
     },
     {
-      slug: '/properties/commercial-offices/',
-      title: 'Commercial Offices & Suites',
-      badge: 'Occupied Business Parks',
-      image: '/assets/prop-office.jpg',
+      id: 'office',
+      title: 'Commercial Offices & Business Parks',
+      coverage: PROPERTIES_SERVED[1],
+      photo: 'prop-office',
       alt: 'Greater Phoenix commercial office building exterior',
-      icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="1"/><path d="M9 6h2"/><path d="M13 6h2"/><path d="M9 10h2"/><path d="M13 10h2"/></svg>`,
-      description: 'Quiet, scheduled care designed for occupied commercial office buildings—protecting shared lobbies and corridors while scheduling high-impact repairs and renovations around tenant business hours.',
-      scopes: [
-        'Common-area & corridor upkeep: doors/closers, suite signage, ceiling tiles & wall paint',
-        'Suite renovations: partition additions, conference room build-outs & flooring coordination',
-        'Move-out turnarounds: selective demo, repair punch lists & detailed turnover cleaning',
+      icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="2" width="16" height="20" rx="1"/><path d="M9 6h2"/><path d="M13 6h2"/><path d="M9 10h2"/><path d="M13 10h2"/><path d="M9 14h2"/><path d="M13 14h2"/></svg>`,
+      description: 'Scheduled care for occupied office buildings and business parks, keeping lobbies, restrooms and shared spaces in order and planning repairs around tenant hours.',
+      services: [
+        'Office, lobby, breakroom and restroom cleaning',
+        'Tenant work orders and on-site building engineer services',
+        'Painting, drywall, ceiling and flooring repairs',
+        'Tenant improvements and interior renovations',
       ],
-      linkText: 'Explore Commercial Offices',
+      cta: { href: '/properties/commercial-offices/', label: 'Office property services' },
     },
     {
-      slug: '/property-managers/',
-      title: 'Property Management Portfolios',
-      badge: 'Multi-Site Operations',
-      image: '/assets/prop-portfolio.jpg',
-      alt: 'Multi-tenant commercial business park in Greater Phoenix',
-      icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><polyline points="17 11 19 13 23 9"/></svg>`,
-      description: 'A single accountable service partner for commercial property and asset managers overseeing multiple Greater Phoenix properties—from daily porters to multi-trade turnovers.',
-      scopes: [
-        'Multi-property inquiry routing: submit multiple sites, contacts, and scopes in one request',
-        'Direct continuity: issues identified during routine visits transition into repair work orders',
-        'Procurement-ready documentation: verified ROC licenses (334982, 340441, 349261) & insurance',
+      id: 'warehouse',
+      title: 'Warehouses & Distribution Centers',
+      coverage: PROPERTIES_SERVED[2],
+      photo: 'prop-industrial',
+      alt: 'Greater Phoenix distribution warehouse with truck court and loading docks',
+      icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 20h20"/><path d="M4 20V9l8-4 8 4v11"/><path d="M8 20v-6h8v6"/></svg>`,
+      description: 'Maintenance and repairs planned around dock schedules, truck courts and forklift traffic so distribution operations keep moving.',
+      services: [
+        'Warehouse floor cleaning and parking lot sweeping',
+        'Sectional and roll-up door repair and replacement',
+        'Warehouse floor slab cut-and-pour and joint repairs',
+        'Bollard installation, repair and painting',
       ],
-      linkText: 'Explore Portfolio Solutions',
+      cta: { href: '/properties/industrial-warehouses/', label: 'Warehouse property services' },
+    },
+    {
+      id: 'industrial',
+      title: 'Industrial & Manufacturing Facilities',
+      coverage: PROPERTIES_SERVED[3],
+      photo: null, // PHOTO PENDING CLIENT APPROVAL (industrial / manufacturing exterior)
+      alt: '',
+      icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 20h20"/><path d="M4 20V10l5 3v-3l5 3V6h6v14"/></svg>`,
+      description: 'Repairs and maintenance for industrial, manufacturing and flex buildings, with specialized work performed by appropriately licensed or certified providers where required.',
+      services: [
+        'Electrical troubleshooting, panel upgrades and new circuits',
+        'Forklift charging station installation',
+        'Structural steel welding for forklift-damaged columns to engineer-approved designs',
+        'Exhaust fan and ventilation repairs and replacement',
+      ],
+      cta: { href: '/properties/industrial-warehouses/', label: 'Industrial property services' },
+    },
+    {
+      id: 'hoa',
+      title: 'HOAs & Housing Community Common Areas',
+      coverage: PROPERTIES_SERVED[4],
+      photo: null, // PHOTO PENDING CLIENT APPROVAL (HOA community common area)
+      alt: '',
+      icon: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M2 21h20"/><path d="M4 21V11l5-4 5 4v10"/><path d="M14 21v-7l3.5-2.5L21 14v7"/></svg>`,
+      description: 'Upkeep of shared community spaces, including entrances, walkways, perimeter walls, gates, lighting and signage, focused on housing community common areas.',
+      services: [
+        'Common area litter removal, sweeping and pressure washing',
+        'Perimeter block wall, fence and gate repairs',
+        'Automatic vehicle gates, operators and gate access control',
+        'Common area lighting, signage and concrete trip hazard repairs',
+      ],
+      cta: { href: '/request-proposal/', label: 'Request a Proposal' },
     },
   ];
+
+  // Existing portfolio offering, shown as its own section below the five property types.
+  const portfolio = {
+    description: 'A single accountable service partner for commercial property and asset managers overseeing multiple Greater Phoenix properties—from daily porters to multi-trade turnovers.',
+    scopes: [
+      'Multi-property inquiry routing: submit multiple sites, contacts, and scopes in one request',
+      'Direct continuity: issues identified during routine visits transition into repair work orders',
+      'Procurement-ready documentation: verified ROC licenses (334982, 340441, 349261) & insurance',
+    ],
+  };
+
+  const checkIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>`;
 
   const propertyFaqs = [
     {
@@ -943,10 +979,10 @@ export function renderPropertiesOverviewPage({ page, rev, settings }) {
         <span class="eyebrow">Operating Environments · Greater Phoenix</span>
         <h1>${escapeHtml(rev.hero_headline || 'Services tailored to how your commercial property operates')}</h1>
         <p class="section-header__lead">
-          ${escapeHtml(rev.hero_summary || 'Primary experience across industrial and warehouse facilities, retail centers, commercial office buildings, and managed property portfolios.')}
+          ${escapeHtml(rev.hero_summary || 'Maintenance, repair and improvement services for retail centers, offices and business parks, warehouses and distribution centers, industrial and manufacturing facilities, and HOA community common areas, plus multi-site property portfolios.')}
         </p>
         <p style="color:var(--color-muted-stone);font-size:1.02rem;max-width:70ch;margin-top:0.75rem;line-height:1.6;">
-          Different commercial properties carry different risks, dock schedules, foot traffic patterns, and tenant expectations. Explore how we structure scopes for industrial facilities, retail centers, multi-tenant offices, and multi-site portfolios across Greater Phoenix.
+          Different commercial properties carry different risks, dock schedules, foot traffic patterns, and tenant expectations. Explore how we structure scopes for retail centers, office buildings, warehouses, industrial facilities, HOA common areas and multi-site portfolios across Greater Phoenix.
         </p>
         <div class="hero__actions" style="margin-top:1.5rem;">
           <a href="/request-proposal/" class="btn btn--primary">Request a Proposal</a>
@@ -954,56 +990,57 @@ export function renderPropertiesOverviewPage({ page, rev, settings }) {
         </div>
       </div>
 
-      <!-- Confirmed property types (Master Service Catalog "Properties We Serve") -->
-      <section class="panel panel--light" aria-labelledby="served-list-title" style="margin-bottom:2.5rem;">
-        <h2 id="served-list-title">Properties we serve</h2>
-        <ul class="recurring-list recurring-list--plain" role="list">
-          ${PROPERTIES_SERVED.map((t) => `<li>${escapeHtml(t)}</li>`).join('')}
-        </ul>
-      </section>
-
-      <!-- 4 Responsive Category Cards -->
-      <div class="properties-grid" aria-label="Commercial Property Types">
-        ${propertyCategories
+      <!-- Five confirmed property types (Master Service Catalog "Properties We Serve") -->
+      <h2 id="property-types-title" class="visually-hidden">Properties we serve</h2>
+      <div class="properties-grid properties-grid--five" role="list" aria-labelledby="property-types-title">
+        ${propertyTypes
           .map(
-            (cat) => `
-          <article class="prop-card-pro">
-            <div class="prop-card-pro__media">
-              ${renderStaticPhoto({ name: cat.image.replace(/^\/assets\/|\.jpg$/g, ''), alt: cat.alt, className: 'prop-card-pro__img', width: 600, height: 338, sizes: '(max-width: 760px) 100vw, 50vw' })}
-              <span class="prop-card-pro__badge">${escapeHtml(cat.badge)}</span>
+            (t) => `
+          <article class="prop-card-pro" role="listitem" id="property-${escapeHtml(t.id)}">
+            <div class="prop-card-pro__media${t.photo ? '' : ' prop-card-pro__media--pending'}">
+              ${t.photo
+                ? renderStaticPhoto({ name: t.photo, alt: t.alt, className: 'prop-card-pro__img', width: 600, height: 338, sizes: '(max-width: 767px) 100vw, (max-width: 1099px) 50vw, 33vw' })
+                : `<!-- Photo pending client approval --><span class="prop-card-pro__placeholder-icon">${t.icon}</span>`}
             </div>
             <div class="prop-card-pro__body">
               <div class="prop-card-pro__header">
-                ${cat.icon}
-                <h2 class="prop-card-pro__title">
-                  <a href="${escapeHtml(cat.slug)}">${escapeHtml(cat.title)}</a>
-                </h2>
+                ${t.icon}
+                <h3 class="prop-card-pro__title">${escapeHtml(t.title)}</h3>
               </div>
-              <p class="prop-card-pro__desc">${escapeHtml(cat.description)}</p>
-
-              <h3 class="prop-card-pro__scopes-title">Primary Work &amp; Capabilities</h3>
+              <p class="prop-card-pro__coverage">${escapeHtml(t.coverage)}</p>
+              <p class="prop-card-pro__desc">${escapeHtml(t.description)}</p>
+              <h4 class="prop-card-pro__scopes-title">Relevant services</h4>
               <ul class="prop-card-pro__scopes">
-                ${cat.scopes
-                  .map(
-                    (s) => `
-                  <li class="prop-card-pro__scope-item">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
-                    <span>${escapeHtml(s)}</span>
-                  </li>`
-                  )
-                  .join('')}
+                ${t.services.map((s) => `<li class="prop-card-pro__scope-item">${checkIcon}<span>${escapeHtml(s)}</span></li>`).join('')}
               </ul>
-
               <div class="prop-card-pro__footer">
-                <a href="${escapeHtml(cat.slug)}" class="prop-card-pro__link">
-                  ${escapeHtml(cat.linkText)} &rarr;
-                </a>
+                <a href="${escapeHtml(t.cta.href)}" class="prop-card-pro__link" aria-label="${escapeHtml(t.cta.label)}: ${escapeHtml(t.title)}">${escapeHtml(t.cta.label)} &rarr;</a>
               </div>
             </div>
           </article>`
           )
           .join('')}
       </div>
+
+      <!-- Property Management Portfolios (separate from the five property types) -->
+      <section class="prop-portfolio" aria-labelledby="portfolio-title">
+        <div class="prop-portfolio__media">
+          ${renderStaticPhoto({ name: 'prop-portfolio', alt: 'Multi-tenant commercial business park in Greater Phoenix', className: 'prop-portfolio__img', width: 600, height: 400, sizes: '(max-width: 899px) 100vw, 40vw' })}
+        </div>
+        <div class="prop-portfolio__body">
+          <span class="eyebrow">Property Management Portfolios · Multi-Site Operations</span>
+          <h2 id="portfolio-title" class="prop-portfolio__title">Managing multiple commercial properties across Greater Phoenix?</h2>
+          <p class="prop-portfolio__desc">${escapeHtml(portfolio.description)}</p>
+          <p class="prop-portfolio__desc">Submit a single inquiry covering multiple addresses, property types, and service needs. We coordinate recurring day porters, repair lists, and tenant turnover projects across your entire portfolio under one accountable relationship.</p>
+          <ul class="prop-card-pro__scopes">
+            ${portfolio.scopes.map((s) => `<li class="prop-card-pro__scope-item">${checkIcon}<span>${escapeHtml(s)}</span></li>`).join('')}
+          </ul>
+          <div class="prop-portfolio__actions">
+            <a href="/request-proposal/?multiple=true" class="btn btn--primary">Multi-Property Proposal</a>
+            <a href="/property-managers/" class="btn btn--secondary">Explore Portfolio Solutions &rarr;</a>
+          </div>
+        </div>
+      </section>
 
       <!-- Operational Principles for Active Commercial Properties -->
       <section class="prop-ops-section" aria-labelledby="prop-ops-title">
@@ -1025,19 +1062,6 @@ export function renderPropertiesOverviewPage({ page, rev, settings }) {
             <h3>Documented Digital Proof</h3>
             <p>Before &amp; After photo logs, clear scope approvals, and itemized billing provide transparency for commercial property managers and remote asset owners.</p>
           </div>
-        </div>
-      </section>
-
-      <!-- Multi-Property Callout Banner -->
-      <section class="prop-multi-banner" aria-labelledby="multi-prop-title">
-        <div class="prop-multi-banner__content">
-          <span class="prop-multi-banner__eyebrow">Portfolio Coordination</span>
-          <h2 id="multi-prop-title" class="prop-multi-banner__title">Managing multiple commercial properties across Greater Phoenix?</h2>
-          <p class="prop-multi-banner__desc">Submit a single inquiry covering multiple addresses, property types, and service needs. We coordinate recurring day porters, repair lists, and tenant turnover projects across your entire portfolio under one accountable relationship.</p>
-        </div>
-        <div class="prop-multi-banner__actions">
-          <a href="/request-proposal/?multiple=true" class="btn btn--primary">Multi-Property Proposal</a>
-          <a href="/property-managers/" class="btn btn--ghost-light">Portfolio Solutions &rarr;</a>
         </div>
       </section>
 

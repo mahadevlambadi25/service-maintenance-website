@@ -433,7 +433,7 @@ const SEED_PAGES = [
       'Tailored maintenance, day porter, and tenant improvement support for industrial warehouses, retail centers, commercial offices, and multi-site portfolios.',
     hero_headline: 'Services tailored to how your commercial property operates',
     hero_summary:
-      'Primary experience across industrial and warehouse facilities, retail centers, commercial office buildings, and managed property portfolios.',
+      'Maintenance, repair and improvement services for retail centers, offices and business parks, warehouses and distribution centers, industrial and manufacturing facilities, and HOA community common areas, plus multi-site property portfolios.',
     cta_label: 'Request a proposal',
     cta_route: '/request-proposal/',
     service_family: null,

@@ -142,7 +142,23 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
     }
 
     // HOA in the Properties We Serve section
-    assert.ok((await text('/properties/')).includes('Homeowners associations (HOAs)'));
+    const props = await text('/properties/');
+    assert.ok(props.includes('Homeowners associations (HOAs)'));
+    // Five separate property-type cards, each with the document's exact coverage line and a CTA
+    const grid = props.slice(props.indexOf('properties-grid--five'), props.indexOf('<!-- Property Management Portfolios'));
+    assert.equal((grid.match(/<article class="prop-card-pro"/g) || []).length, 5);
+    for (const t of ['Retail Properties &amp; Shopping Centers', 'Commercial Offices &amp; Business Parks', 'Warehouses &amp; Distribution Centers', 'Industrial &amp; Manufacturing Facilities', 'HOAs &amp; Housing Community Common Areas']) {
+      assert.ok(grid.includes(t), `missing card ${t}`);
+    }
+    for (const line of PROPERTIES_SERVED) assert.ok(grid.includes(line.replace(/&/g, '&amp;')), `missing coverage ${line}`);
+    for (const href of ['/properties/retail-centers/', '/properties/commercial-offices/', '/properties/industrial-warehouses/', '/request-proposal/']) {
+      assert.ok(grid.includes(`href="${href}"`), `missing CTA ${href}`);
+    }
+    // Portfolio offering kept, but as its own section (not one of the five cards)
+    assert.equal(grid.includes('Property Management Portfolios'), false);
+    assert.ok(props.includes('href="/property-managers/"') && props.includes('href="/request-proposal/?multiple=true"'));
+    const portfolioSection = props.slice(props.indexOf('class="prop-portfolio"'), props.indexOf('prop-ops-section'));
+    assert.equal(/landscap|irrigation/i.test(grid + portfolioSection), false);
 
     const pdf = await get('/credentials/capabilities.pdf');
     assert.equal(pdf.status, 200);
@@ -184,8 +200,21 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
       assert.equal(catalogRes.status, 201);
       const { inquiry_id: catalogInquiry } = await catalogRes.json();
       const legacyRes = await submit('cat-legacy-001', 'warehouse-repairs', 'warehouse-industrial');
-      assert.equal(legacyRes.status, 201);
+      assert.equal(legacyRes.status, 201); // retired combined value still accepted (existing data / open forms)
       const { inquiry_id: legacyInquiry } = await legacyRes.json();
+      // Split warehouse / industrial values are accepted and stored as submitted
+      for (const [key, pt] of [['cat-wh-001', 'warehouse-distribution'], ['cat-ind-001', 'industrial-manufacturing']]) {
+        const r = await submit(key, 'electrical-lighting', pt);
+        assert.equal(r.status, 201, `property type ${pt} rejected`);
+        const stored = await db.prepare(
+          `SELECT p.property_type FROM inquiries i JOIN properties p ON p.property_id = i.property_id WHERE i.inquiry_id = ?`
+        ).get((await r.json()).inquiry_id);
+        assert.equal(stored?.property_type, pt);
+      }
+      const keptLegacy = await db.prepare(
+        `SELECT p.property_type FROM inquiries i JOIN properties p ON p.property_id = i.property_id WHERE i.inquiry_id = ?`
+      ).get(legacyInquiry);
+      assert.equal(keptLegacy?.property_type, 'warehouse-industrial');
       assert.equal((await submit('cat-bad-001', 'landscaping', 'hoa')).status, 422);
       assert.equal((await submit('cat-bad-002', 'electrical-lighting', 'castle')).status, 422);
 
@@ -278,6 +307,10 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
     const quoteForm = await text('/request-proposal/');
     for (const o of PROPERTY_TYPE_OPTIONS) assert.ok(quoteForm.includes(`value="${o.value}"`), `quote form missing property type ${o.value}`);
     assert.ok(quoteForm.includes('Homeowners association (HOA) or community common area'));
+    // Warehouses and industrial properties are separate choices; the retired combined option is not offered
+    assert.ok(quoteForm.includes('>Warehouse or distribution center<'));
+    assert.ok(quoteForm.includes('>Industrial property, manufacturing facility or industrial flex space<'));
+    assert.equal(quoteForm.includes('value="warehouse-industrial"'), false);
 
     const overview = await text('/services/');
     assert.ok(overview.includes('One Company. Comprehensive Property Solutions.'));

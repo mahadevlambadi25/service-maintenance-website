@@ -37,7 +37,7 @@ Background for every item is in [FINAL_PROJECT_HANDOVER.md](FINAL_PROJECT_HANDOV
 
 | # | Item | Decision | Approved |
 |---|---|---|---|
-| C1 | Property-type and hero photos are generic stock images. Approve them for continued use, or supply real photos | | ☐ |
+| C1 | Property-type and hero photos are generic stock images. Approve them for continued use, or supply real photos. Includes the two licensed Pexels photos on the Industrial & Manufacturing and HOA cards (sources in docs/IMAGE_CREDITS.md) | | ☐ |
 | C2 | Service pages all use the same illustration. Supply approved photos per service category (optional) | | ☐ |
 | C3 | Project case studies currently use stock photos labelled "Representative image". Supply real project photos with client permission to publish | | ☐ |
 

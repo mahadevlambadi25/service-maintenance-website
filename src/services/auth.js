@@ -37,6 +37,38 @@ export const PERMISSIONS = {
   VIEW_ANALYTICS: 'view_analytics',
   VIEW_AUDIT: 'view_audit',
   MANAGE_BACKUPS: 'manage_backups',
+  // Granular CRM permissions. No role holds these: a Platform Administrator grants them to individual users
+  // (users.crm_permissions_json). Platform Administrators already have full CRM access via MANAGE_LEADS_CRM.
+  CRM_SALES: 'crm_sales',
+  CRM_SERVICE: 'crm_service',
+  CRM_CUSTOMERS: 'crm_customers',
+  CRM_FOLLOWUPS: 'crm_followups',
+  CRM_TEAM: 'crm_team',
+  CRM_ASSIGN: 'crm_assign',
+  CRM_REPORTS: 'crm_reports',
+  CRM_EXPORT: 'crm_export',
+  CRM_SETTINGS: 'crm_settings',
+};
+
+/** CRM permissions an administrator can grant per user, in display order. */
+export const CRM_GRANTABLE_PERMISSIONS = [
+  { key: 'crm_sales', label: 'Sales leads & pipeline', help: 'New-business leads and opportunities.' },
+  { key: 'crm_service', label: 'Service requests', help: 'Existing-customer service requests.' },
+  { key: 'crm_customers', label: 'Customer records', help: 'Create and edit companies, contacts and properties.' },
+  { key: 'crm_followups', label: 'Follow-ups & activity', help: 'Schedule follow-ups and log calls, emails and notes.' },
+  { key: 'crm_team', label: 'Team-wide view', help: "See every lead in their area, not only their own and unassigned ones." },
+  { key: 'crm_assign', label: 'Assign leads', help: 'Assign or reassign leads and follow-ups to other people.' },
+  { key: 'crm_reports', label: 'CRM reports', help: 'Reports and figures for their area (no customer exports).' },
+  { key: 'crm_export', label: 'Export customer data', help: 'Download CSV files containing personal data.' },
+  { key: 'crm_settings', label: 'CRM settings', help: 'Edit lost reasons and the unassigned-lead reminder.' },
+];
+const CRM_GRANT_KEYS = new Set(CRM_GRANTABLE_PERMISSIONS.map((p) => p.key));
+
+/** One-click starting points in the grant editor; administrators can still tick boxes individually. */
+export const CRM_GRANT_PRESETS = {
+  sales: { label: 'Sales staff', keys: ['crm_sales', 'crm_customers', 'crm_followups'] },
+  service: { label: 'Service coordinator', keys: ['crm_service', 'crm_customers', 'crm_followups'] },
+  lead: { label: 'Team lead (sales + service)', keys: ['crm_sales', 'crm_service', 'crm_customers', 'crm_followups', 'crm_team', 'crm_assign', 'crm_reports'] },
 };
 
 export const ROLE_PERMISSION_MAP = {
@@ -120,7 +152,34 @@ export function hasPermission(user, perm) {
     const perms = ROLE_PERMISSION_MAP[r] || [];
     if (perms.includes(perm)) return true;
   }
+  // Per-user CRM grants: only the CRM permissions above, never anything else, and never for hiring roles.
+  if (CRM_GRANT_KEYS.has(perm) && isCrmGrantEligible(user)) return getCrmGrants(user).includes(perm);
   return false;
+}
+
+/** Hiring Owner / Hiring Reviewer accounts cannot hold CRM permissions (client decision D2). */
+export function isCrmGrantEligible(user) {
+  if (!user) return false;
+  const roles = getUserRoles(user);
+  return !roles.includes(ROLES.HIRING_OWNER) && !roles.includes(ROLES.HIRING_REVIEWER);
+}
+
+/** The user's granted CRM permission keys (unknown keys are ignored). */
+export function getCrmGrants(user) {
+  let list = [];
+  try {
+    list = JSON.parse(user?.crm_permissions_json || '[]');
+  } catch {
+    list = [];
+  }
+  return Array.isArray(list) ? Array.from(new Set(list.filter((k) => CRM_GRANT_KEYS.has(k)))) : [];
+}
+
+/** Normalises a submitted grant list: known keys only, stable order. */
+export function normalizeCrmGrants(input) {
+  const raw = Array.isArray(input) ? input : String(input || '').split(',');
+  const wanted = new Set(raw.map((k) => String(k).trim()));
+  return CRM_GRANTABLE_PERMISSIONS.map((p) => p.key).filter((k) => wanted.has(k));
 }
 
 export function canAccessJobRecord(user, job) {
@@ -304,7 +363,7 @@ export async function authenticateSession(db, req) {
 
   const row = await db
     .prepare(
-      `SELECT s.*, u.email, u.full_name, u.role, u.extra_roles_json, u.mfa_enabled, u.mfa_enrolled, u.last_login_at, u.active
+      `SELECT s.*, u.email, u.full_name, u.role, u.extra_roles_json, u.crm_permissions_json, u.mfa_enabled, u.mfa_enrolled, u.last_login_at, u.active
        FROM sessions s
        JOIN users u ON u.user_id = s.user_id
        WHERE s.session_id = ?`

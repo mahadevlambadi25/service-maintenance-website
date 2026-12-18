@@ -9,7 +9,7 @@ import { generateUuid, sha256Hex } from '../lib/crypto.js';
 import { addBusinessDaysPhoenix, phoenixLocalToUtcIso, utcIsoToPhoenixInput } from '../lib/time.js';
 import { cleanText, isValidEmail, isValidPhone, normalizePhone } from '../lib/validation.js';
 import { recordAnalyticsEvent } from './analytics.js';
-import { hasPermission, PERMISSIONS } from './auth.js';
+import { AREA_KIND, crmAccess, isEligibleForArea, leadArea } from './crm-access.js';
 
 // ------------------------------------------------------------------
 // Vocabulary
@@ -197,17 +197,54 @@ function inRange(iso, range) {
 // ------------------------------------------------------------------
 // Users, audit-friendly helpers, activity, history, notifications
 // ------------------------------------------------------------------
-export async function listCrmUsers(db) {
-  const rows = await db
-    .prepare('SELECT user_id, full_name, email, role, extra_roles_json, active FROM users WHERE active = 1 ORDER BY full_name')
+async function loadActiveStaff(db) {
+  return db
+    .prepare('SELECT user_id, full_name, email, role, extra_roles_json, crm_permissions_json, active FROM users WHERE active = 1 ORDER BY full_name')
     .all();
-  return rows.filter((u) => hasPermission(u, PERMISSIONS.MANAGE_LEADS_CRM)).map((u) => ({ user_id: u.user_id, full_name: u.full_name }));
 }
 
-async function resolveAssignee(db, userId) {
+function worksAnyArea(u) {
+  const a = crmAccess(u);
+  return a.admin || a.areas.length > 0;
+}
+
+/**
+ * Staff who can own CRM work. With an area ('sales' | 'service') only people allowed to work that area are returned
+ * (Platform Administrators always qualify); without one, anyone who can work at least one area.
+ */
+export async function listCrmUsers(db, { area = null } = {}) {
+  const rows = await loadActiveStaff(db);
+  return rows
+    .filter((u) => (area ? isEligibleForArea(u, area) : worksAnyArea(u)))
+    .map((u) => {
+      const a = crmAccess(u);
+      return { user_id: u.user_id, full_name: u.full_name, admin: a.admin, areas: a.admin ? ['sales', 'service'] : a.areas };
+    });
+}
+
+/**
+ * Notification recipients for an area (client decision D6): people granted that area, optionally only those who may
+ * assign leads. If nobody holds such a grant, Platform Administrators receive it so nothing is missed.
+ */
+export async function areaRecipients(db, area, { requireAssign = false } = {}) {
+  const rows = await loadActiveStaff(db);
+  const granted = rows.filter((u) => {
+    const a = crmAccess(u);
+    return !a.admin && a.areas.includes(area) && (!requireAssign || a.assign);
+  });
+  if (granted.length) return granted.map((u) => u.user_id);
+  return rows.filter((u) => crmAccess(u).admin).map((u) => u.user_id);
+}
+
+/** System failures go to Platform Administrators only. */
+export async function adminRecipients(db) {
+  return (await loadActiveStaff(db)).filter((u) => crmAccess(u).admin).map((u) => u.user_id);
+}
+
+async function resolveAssignee(db, userId, area = null) {
   const id = String(userId || '').trim();
   if (!id) return { ok: true, user: null };
-  const users = await listCrmUsers(db);
+  const users = await listCrmUsers(db, { area });
   const user = users.find((u) => u.user_id === id);
   if (!user) return { ok: false };
   return { ok: true, user };
@@ -262,14 +299,6 @@ export async function notifyUsers(db, userIds, { type, title, body = null, link 
   }
 }
 
-async function notifyCrmTeam(db, payload, { exceptUserId = null } = {}) {
-  const users = await listCrmUsers(db);
-  await notifyUsers(
-    db,
-    users.map((u) => u.user_id).filter((id) => id !== exceptUserId),
-    payload
-  );
-}
 
 /** Records a funnel milestone once per lead (analytics event + milestone column), as before. */
 export async function recordLeadMilestone(db, inquiry, stage, nowIso = new Date().toISOString()) {
@@ -323,17 +352,17 @@ export async function onLeadCreated(db, { inquiryId, actor = null }) {
   });
   if (inq.classification === 'spam' || inq.classification === 'test') return;
   const ref = displayRef('L', inq.inquiry_id);
-  await notifyCrmTeam(
-    db,
-    {
+  // Unassigned leads go to the people responsible for that area; an assigned lead only to its owner.
+  if (!inq.owner_user_id) {
+    const recipients = (await areaRecipients(db, leadArea(inq))).filter((id) => id !== actor?.user_id);
+    await notifyUsers(db, recipients, {
       type: 'new_inquiry',
-      title: `New ${inq.inquiry_kind === 'existing_service' ? 'service request' : 'inquiry'} ${ref}${inq.owner_user_id ? '' : ' (unassigned)'}`,
+      title: `New ${inq.inquiry_kind === 'existing_service' ? 'service request' : 'inquiry'} ${ref} (unassigned)`,
       body: `${inq.organization_name || 'Unknown company'} · ${serviceLabel(inq.service_family)} · ${TEAM_LABELS[leadTeam(inq)]}`,
       link: `/admin/crm/leads/${inq.inquiry_id}`,
       dedupeKey: `new_inquiry:${inq.inquiry_id}`,
-    },
-    { exceptUserId: actor?.user_id || null }
-  );
+    });
+  }
   if (inq.owner_user_id && inq.owner_user_id !== actor?.user_id) {
     await notifyUsers(db, [inq.owner_user_id], {
       type: 'lead_assigned',
@@ -470,6 +499,10 @@ function buildLeadWhere(filters = {}) {
     where.push('i.account_id = ?');
     params.push(filters.account_id);
   }
+  if (filters.scope) {
+    where.push(filters.scope.sql);
+    params.push(...filters.scope.params);
+  }
   return { sql: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
 }
 
@@ -533,8 +566,8 @@ export async function assignLead(db, actor, inquiryId, { owner_user_id, version 
   return db.transaction(async (tx) => {
     const inq = await loadLeadForUpdate(tx, inquiryId);
     if (!inq) return fail(404, 'Lead not found.');
-    const assignee = await resolveAssignee(tx, owner_user_id);
-    if (!assignee.ok) return fail(400, 'Choose an active staff member with CRM access.');
+    const assignee = await resolveAssignee(tx, owner_user_id, leadArea(inq));
+    if (!assignee.ok) return fail(400, 'Choose an active staff member who works on this type of lead.');
     const nextOwner = assignee.user?.user_id || null;
     if ((inq.owner_user_id || null) === nextOwner) return { ok: true, message: 'Owner unchanged.', changed: false };
     const nowIso = new Date().toISOString();
@@ -631,8 +664,8 @@ export async function createManualLead(db, actor, fields) {
   if (!description) errors.description = 'Describe the customer requirements.';
   if (!MANUAL_LEAD_SOURCES.includes(source)) errors.source = 'Select how this lead reached us.';
   if (!PRIORITIES[priority]) errors.priority = 'Select a valid priority.';
-  const assignee = await resolveAssignee(db, fields.owner_user_id);
-  if (!assignee.ok) errors.owner_user_id = 'Choose an active staff member with CRM access.';
+  const assignee = await resolveAssignee(db, fields.owner_user_id, kind === 'existing_service' ? 'service' : 'sales');
+  if (!assignee.ok) errors.owner_user_id = 'Choose an active staff member who works on this type of lead.';
   if (Object.keys(errors).length) return fail(422, 'Please correct the highlighted fields.', { errors });
 
   const idemRaw = String(fields.idempotency_key || '').trim().slice(0, 100);
@@ -720,7 +753,7 @@ export async function createManualLead(db, actor, fields) {
 // Opportunities
 // ------------------------------------------------------------------
 const OPP_SELECT = `SELECT o.*, a.organization_name AS org_name, c.name AS contact_name, c.email AS contact_email, c.phone AS contact_phone,
-  p.site_label AS prop_label, p.city_or_zip AS prop_loc, u.full_name AS owner_name, i.status AS lead_status
+  p.site_label AS prop_label, p.city_or_zip AS prop_loc, u.full_name AS owner_name, i.status AS lead_status, i.owner_user_id AS lead_owner_user_id
   FROM crm_opportunities o
   LEFT JOIN accounts a ON a.account_id = o.account_id
   LEFT JOIN contacts c ON c.contact_id = o.contact_id
@@ -759,9 +792,17 @@ export async function listOpportunities(db, filters = {}, { page = 1, pageSize =
     where.push('o.property_id = ?');
     params.push(filters.property_id);
   }
+  if (filters.scope) {
+    where.push(filters.scope.sql);
+    params.push(...filters.scope.params);
+  }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const total = Number(
-    (await db.prepare(`SELECT COUNT(*) AS c FROM crm_opportunities o LEFT JOIN accounts a ON a.account_id = o.account_id ${whereSql}`).get(...params))?.c || 0
+    (
+      await db
+        .prepare(`SELECT COUNT(*) AS c FROM crm_opportunities o LEFT JOIN accounts a ON a.account_id = o.account_id LEFT JOIN inquiries i ON i.inquiry_id = o.inquiry_id ${whereSql}`)
+        .get(...params)
+    )?.c || 0
   );
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const current = Math.max(1, Math.min(totalPages, Number(page) || 1));
@@ -771,9 +812,13 @@ export async function listOpportunities(db, filters = {}, { page = 1, pageSize =
   return { items, page: current, pageSize, total, totalPages };
 }
 
-export async function getPipelineBoard(db, { owner = '' } = {}) {
+export async function getPipelineBoard(db, { owner = '', leadScope = null, oppScope = null } = {}) {
   const params = [];
   let ownerSql = '';
+  if (oppScope) {
+    ownerSql += ` AND ${oppScope.sql}`;
+    params.push(...oppScope.params);
+  }
   if (owner === 'unassigned') ownerSql = ' AND o.owner_user_id IS NULL';
   else if (owner) {
     ownerSql = ' AND o.owner_user_id = ?';
@@ -782,6 +827,10 @@ export async function getPipelineBoard(db, { owner = '' } = {}) {
   const opps = await db.prepare(`${OPP_SELECT} WHERE 1 = 1${ownerSql} ORDER BY o.updated_at DESC`).all(...params);
   const leadParams = [];
   let leadOwnerSql = '';
+  if (leadScope) {
+    leadOwnerSql += ` AND ${leadScope.sql}`;
+    leadParams.push(...leadScope.params);
+  }
   if (owner === 'unassigned') leadOwnerSql = ' AND i.owner_user_id IS NULL';
   else if (owner) {
     leadOwnerSql = ' AND i.owner_user_id = ?';
@@ -824,8 +873,8 @@ export async function createOpportunityFromLead(db, actor, inquiryId, fields = {
   if (!value.ok) return fail(400, 'Estimated value must be a non-negative number.');
   const closeDate = validDateOnly(fields.expected_close_date);
   if (!closeDate.ok) return fail(400, 'Expected closing date must be a valid date.');
-  const assignee = await resolveAssignee(db, fields.owner_user_id);
-  if (!assignee.ok) return fail(400, 'Choose an active staff member with CRM access.');
+  const assignee = await resolveAssignee(db, fields.owner_user_id, 'sales');
+  if (!assignee.ok) return fail(400, 'Choose an active staff member who works on sales leads.');
   const nowIso = new Date().toISOString();
   try {
     return await db.transaction(async (tx) => {
@@ -916,8 +965,8 @@ export async function updateOpportunity(db, actor, opportunityId, fields) {
     if (!closeDate.ok) return fail(400, 'Expected closing date must be a valid date.');
     let ownerId = opp.owner_user_id;
     if (fields.owner_user_id !== undefined) {
-      const assignee = await resolveAssignee(tx, fields.owner_user_id);
-      if (!assignee.ok) return fail(400, 'Choose an active staff member with CRM access.');
+      const assignee = await resolveAssignee(tx, fields.owner_user_id, 'sales');
+      if (!assignee.ok) return fail(400, 'Choose an active staff member who works on sales leads.');
       ownerId = assignee.user?.user_id || null;
     }
     let lostReason = opp.lost_reason;
@@ -925,7 +974,9 @@ export async function updateOpportunity(db, actor, opportunityId, fields) {
     if (nextStage === 'closed_lost') {
       lostReason = fields.lost_reason !== undefined ? String(fields.lost_reason || '') : opp.lost_reason;
       lostDetail = fields.lost_reason_detail !== undefined ? str(fields.lost_reason_detail, 500) || null : opp.lost_reason_detail;
-      if (!LOST_REASONS[lostReason]) return fail(400, 'Select a lost reason before closing the deal as lost.');
+      const reasons = await getLostReasons(tx);
+      const keepExisting = Boolean(lostReason) && lostReason === opp.lost_reason && Boolean(reasons.labels[lostReason]);
+      if (!reasons.active.some((r) => r.key === lostReason) && !keepExisting) return fail(400, 'Select a lost reason before closing the deal as lost.');
     } else {
       lostReason = null;
       lostDetail = null;
@@ -966,18 +1017,15 @@ export async function updateOpportunity(db, actor, opportunityId, fields) {
           }
         }
       }
-      if (['proposal_sent', 'closed_won', 'closed_lost'].includes(nextStage)) {
-        await notifyCrmTeam(
-          tx,
-          {
-            type: 'deal_stage',
-            title: `${displayRef('O', opp.opportunity_id)} moved to ${OPP_STAGE_LABELS[nextStage]}`,
-            body: name,
-            link: `/admin/crm/opportunities/${opp.opportunity_id}`,
-            dedupeKey: `deal_stage:${opp.opportunity_id}:${nextStage}:${Number(opp.version) + 1}`,
-          },
-          { exceptUserId: actor?.user_id || null }
-        );
+      // Stage milestones go to the deal owner (assignment-based routing), not to everyone.
+      if (['proposal_sent', 'closed_won', 'closed_lost'].includes(nextStage) && ownerId && ownerId !== actor?.user_id) {
+        await notifyUsers(tx, [ownerId], {
+          type: 'deal_stage',
+          title: `${displayRef('O', opp.opportunity_id)} moved to ${OPP_STAGE_LABELS[nextStage]}`,
+          body: name,
+          link: `/admin/crm/opportunities/${opp.opportunity_id}`,
+          dedupeKey: `deal_stage:${opp.opportunity_id}:${nextStage}:${Number(opp.version) + 1}`,
+        });
       }
     }
     if (ownerId !== opp.owner_user_id) {
@@ -998,7 +1046,7 @@ export async function updateOpportunity(db, actor, opportunityId, fields) {
     if (changes.length) {
       await logActivity(tx, {
         subject: `Opportunity updated: ${changes.join('; ')}`,
-        body: nextStage === 'closed_lost' ? `Lost reason: ${LOST_REASONS[lostReason]}${lostDetail ? ` (${lostDetail})` : ''}` : str(fields.note, 2000) || null,
+        body: nextStage === 'closed_lost' ? `Lost reason: ${(await getLostReasons(tx)).labels[lostReason] || lostReason}${lostDetail ? ` (${lostDetail})` : ''}` : str(fields.note, 2000) || null,
         ctx,
         actor,
       });
@@ -1094,6 +1142,10 @@ export async function listTasks(db, filters = {}, { page = 1, pageSize = 25 } = 
       params.push(filters[k]);
     }
   }
+  if (filters.scope) {
+    where.push(filters.scope.sql);
+    params.push(...filters.scope.params);
+  }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const total = Number((await db.prepare(`SELECT COUNT(*) AS c FROM crm_tasks t ${whereSql}`).get(...params))?.c || 0);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -1120,10 +1172,13 @@ export async function createTask(db, actor, fields) {
   if (!PRIORITIES[priority]) return fail(400, 'Invalid priority.');
   const taskType = String(fields.task_type || 'follow_up');
   if (!TASK_TYPES[taskType]) return fail(400, 'Invalid follow-up type.');
-  const assignee = await resolveAssignee(db, fields.assigned_user_id || actor?.user_id);
-  if (!assignee.ok || !assignee.user) return fail(400, 'Choose an active staff member with CRM access.');
   const ctx = await resolveRelatedContext(db, fields);
   if (!ctx) return fail(404, 'Link the follow-up to an existing lead, opportunity, company, contact or property.');
+  // The assignee must be able to work the related lead's area (any CRM worker for company/contact/property follow-ups).
+  let area = null;
+  if (ctx.inquiry_id) area = leadArea(await db.prepare('SELECT inquiry_kind FROM inquiries WHERE inquiry_id = ?').get(ctx.inquiry_id));
+  const assignee = await resolveAssignee(db, fields.assigned_user_id || actor?.user_id, area);
+  if (!assignee.ok || !assignee.user) return fail(400, 'Choose an active staff member who works on this record.');
   const nowIso = new Date().toISOString();
   const taskId = generateUuid();
   await db.transaction(async (tx) => {
@@ -1234,7 +1289,7 @@ export async function listCompanies(db, { q = '', owner = '' } = {}, { page = 1,
   return { items, page: current, pageSize, total, totalPages };
 }
 
-export async function getCompany(db, accountId) {
+export async function getCompany(db, accountId, scope = {}) {
   const company = await db
     .prepare('SELECT a.*, u.full_name AS owner_name FROM accounts a LEFT JOIN users u ON u.user_id = a.owner_user_id WHERE a.account_id = ?')
     .get(accountId);
@@ -1242,9 +1297,9 @@ export async function getCompany(db, accountId) {
   const [contacts, properties, leads, opportunities, tasks, activities] = await Promise.all([
     db.prepare('SELECT * FROM contacts WHERE account_id = ? ORDER BY LOWER(name)').all(accountId),
     db.prepare('SELECT * FROM properties WHERE account_id = ? ORDER BY LOWER(site_label)').all(accountId),
-    listLeads(db, { account_id: accountId, classification: 'all' }, { pageSize: 100 }).then((r) => r.items),
-    listOpportunities(db, { account_id: accountId }, { pageSize: 100 }).then((r) => r.items),
-    listTasks(db, { account_id: accountId, status: 'open' }, { pageSize: 50 }).then((r) => r.items),
+    listLeads(db, { account_id: accountId, classification: 'all', scope: scope.lead }, { pageSize: 100 }).then((r) => r.items),
+    listOpportunities(db, { account_id: accountId, scope: scope.opportunity }, { pageSize: 100 }).then((r) => r.items),
+    listTasks(db, { account_id: accountId, status: 'open', scope: scope.task }, { pageSize: 50 }).then((r) => r.items),
     listActivities(db, { account_id: accountId }),
   ]);
   return { company, contacts, properties, leads, opportunities, tasks, activities };
@@ -1335,7 +1390,7 @@ export async function listContacts(db, { q = '', account_id = '' } = {}, { page 
   return { items, page: current, pageSize, total, totalPages };
 }
 
-export async function getContact(db, contactId) {
+export async function getContact(db, contactId, scope = {}) {
   const contact = await db
     .prepare('SELECT c.*, a.organization_name AS org_name FROM contacts c LEFT JOIN accounts a ON a.account_id = c.account_id WHERE c.contact_id = ?')
     .get(contactId);
@@ -1348,9 +1403,11 @@ export async function getContact(db, contactId) {
          ORDER BY p.site_label`
       )
       .all(contactId, contactId),
-    db.prepare(`${LEAD_SELECT} WHERE i.contact_id = ? ORDER BY i.received_at DESC`).all(contactId),
-    listOpportunities(db, { contact_id: contactId }, { pageSize: 100 }).then((r) => r.items),
-    listTasks(db, { contact_id: contactId, status: 'open' }, { pageSize: 50 }).then((r) => r.items),
+    db
+      .prepare(`${LEAD_SELECT} WHERE i.contact_id = ?${scope.lead ? ` AND ${scope.lead.sql}` : ''} ORDER BY i.received_at DESC`)
+      .all(contactId, ...(scope.lead ? scope.lead.params : [])),
+    listOpportunities(db, { contact_id: contactId, scope: scope.opportunity }, { pageSize: 100 }).then((r) => r.items),
+    listTasks(db, { contact_id: contactId, status: 'open', scope: scope.task }, { pageSize: 50 }).then((r) => r.items),
     listActivities(db, { contact_id: contactId }),
   ]);
   return { contact, properties, leads, opportunities, tasks, activities };
@@ -1442,7 +1499,7 @@ export async function listProperties(db, { q = '', account_id = '', property_typ
   return { items, page: current, pageSize, total, totalPages };
 }
 
-export async function getProperty(db, propertyId) {
+export async function getProperty(db, propertyId, scope = {}) {
   const property = await db
     .prepare(
       `SELECT p.*, a.organization_name AS org_name, pc.name AS primary_contact_name
@@ -1459,9 +1516,11 @@ export async function getProperty(db, propertyId) {
          ORDER BY c.name`
       )
       .all(property.primary_contact_id || '', propertyId),
-    db.prepare(`${LEAD_SELECT} WHERE i.property_id = ? ORDER BY i.received_at DESC`).all(propertyId),
-    listOpportunities(db, { property_id: propertyId }, { pageSize: 100 }).then((r) => r.items),
-    listTasks(db, { property_id: propertyId, status: 'open' }, { pageSize: 50 }).then((r) => r.items),
+    db
+      .prepare(`${LEAD_SELECT} WHERE i.property_id = ?${scope.lead ? ` AND ${scope.lead.sql}` : ''} ORDER BY i.received_at DESC`)
+      .all(propertyId, ...(scope.lead ? scope.lead.params : [])),
+    listOpportunities(db, { property_id: propertyId, scope: scope.opportunity }, { pageSize: 100 }).then((r) => r.items),
+    listTasks(db, { property_id: propertyId, status: 'open', scope: scope.task }, { pageSize: 50 }).then((r) => r.items),
     listActivities(db, { property_id: propertyId }),
   ]);
   const services = Array.from(new Set(leads.map((l) => l.service_family).filter(Boolean)));
@@ -1570,19 +1629,21 @@ export async function generateDueNotifications(db, { now = new Date(), force = f
       dedupeKey: `${overdue ? 'task_overdue' : 'task_due_soon'}:${t.task_id}:${t.due_at}`,
     });
   }
-  const staleIso = new Date(now.getTime() - 4 * 3_600_000).toISOString();
+  const { unassignedReminderHours } = await getCrmSettings(db);
+  const staleIso = new Date(now.getTime() - unassignedReminderHours * 3_600_000).toISOString();
   const unassigned = await db
     .prepare(
-      `SELECT i.inquiry_id, a.organization_name FROM inquiries i LEFT JOIN accounts a ON a.account_id = i.account_id
+      `SELECT i.inquiry_id, i.inquiry_kind, a.organization_name FROM inquiries i LEFT JOIN accounts a ON a.account_id = i.account_id
        WHERE i.owner_user_id IS NULL AND i.status = 'received' AND i.classification IN ('valid', 'existing_service') AND i.received_at <= ?`
     )
     .all(staleIso);
   if (unassigned.length) {
-    const users = await listCrmUsers(db);
+    // Unassigned-lead reminders go to whoever may assign leads in that area (administrators as fallback).
+    const byArea = { sales: await areaRecipients(db, 'sales', { requireAssign: true }), service: await areaRecipients(db, 'service', { requireAssign: true }) };
     for (const l of unassigned) {
       await notifyUsers(
         db,
-        users.map((u) => u.user_id),
+        byArea[leadArea(l)],
         {
           type: 'lead_unassigned',
           title: `Lead ${displayRef('L', l.inquiry_id)} is still unassigned`,
@@ -1601,16 +1662,16 @@ export async function generateDueNotifications(db, { now = new Date(), force = f
     )
     .all();
   if (failures.length) {
-    const users = await listCrmUsers(db);
+    const admins = await adminRecipients(db);
     for (const f of failures) {
       await notifyUsers(
         db,
-        users.map((u) => u.user_id),
+        admins,
         {
           type: 'system_failure',
           title: 'Email notification delivery failed',
           body: String(f.subject || '').slice(0, 160),
-          link: '/admin/crm/queues',
+          link: '/admin/settings?section=delivery#delivery-history',
           dedupeKey: `email_failed:${f.notification_id}`,
         }
       );
@@ -1628,7 +1689,19 @@ export function resetDueSweepThrottle() {
 // ------------------------------------------------------------------
 // Dashboard metrics and reports (real data only)
 // ------------------------------------------------------------------
-async function loadReportRows(db) {
+/** Report rows, optionally limited to lead kinds (a user's areas). Opportunities belong to the sales area. */
+async function loadReportRows(db, kinds = null) {
+  const rows = await loadReportRowsAll(db);
+  if (!kinds) return rows;
+  const sales = kinds.includes('new_business');
+  return {
+    leads: rows.leads.filter((l) => kinds.includes(l.inquiry_kind)),
+    opps: sales ? rows.opps : [],
+    tasks: rows.tasks.filter((t) => t.kind && kinds.includes(t.kind)),
+  };
+}
+
+async function loadReportRowsAll(db) {
   const [leads, opps, tasks] = await Promise.all([
     db
       .prepare(
@@ -1645,8 +1718,9 @@ async function loadReportRows(db) {
       .all(),
     db
       .prepare(
-        `SELECT t.task_id, t.status, t.due_at, t.completed_at, t.assigned_user_id, t.created_at, u.full_name AS assignee_name
-         FROM crm_tasks t LEFT JOIN users u ON u.user_id = t.assigned_user_id`
+        `SELECT t.task_id, t.status, t.due_at, t.completed_at, t.assigned_user_id, t.created_at, u.full_name AS assignee_name,
+           COALESCE(ti.inquiry_kind, CASE WHEN t.opportunity_id IS NOT NULL THEN 'new_business' END) AS kind
+         FROM crm_tasks t LEFT JOIN users u ON u.user_id = t.assigned_user_id LEFT JOIN inquiries ti ON ti.inquiry_id = t.inquiry_id`
       )
       .all(),
   ]);
@@ -1657,16 +1731,16 @@ const isCountableLead = (l) => l.classification !== 'spam' && l.classification !
 const sum = (rows, key) => Math.round(rows.reduce((s, r) => s + (Number(r[key]) || 0), 0) * 100) / 100;
 const pct = (num, den) => (den > 0 ? Math.round((num / den) * 1000) / 10 : null);
 
-export async function getDashboardMetrics(db, range) {
+export async function getDashboardMetrics(db, range, { kinds = null } = {}) {
   const nowIso = new Date().toISOString();
-  const { leads, opps, tasks } = await loadReportRows(db);
+  const { leads, opps, tasks } = await loadReportRows(db, kinds);
   const rangeLeads = leads.filter((l) => isCountableLead(l) && inRange(l.received_at, range));
   const newBusiness = rangeLeads.filter((l) => l.inquiry_kind === 'new_business' && l.classification === 'valid');
   const openOpps = opps.filter((o) => OPEN_OPP_STAGES.includes(o.stage));
   const wonInRange = opps.filter((o) => o.stage === 'closed_won' && inRange(o.closed_at, range));
   const lostInRange = opps.filter((o) => o.stage === 'closed_lost' && inRange(o.closed_at, range));
   const wonFromRangeLeads = newBusiness.filter((l) => l.status === 'closed_won').length;
-  const recentActivity = await db.prepare('SELECT * FROM crm_activities ORDER BY occurred_at DESC, created_at DESC LIMIT 12').all();
+  const recentActivity = kinds ? [] : await db.prepare('SELECT * FROM crm_activities ORDER BY occurred_at DESC, created_at DESC LIMIT 12').all();
   return {
     range,
     totalInquiries: rangeLeads.length,
@@ -1693,9 +1767,10 @@ function monthKey(iso) {
   return utcIsoToPhoenixInput(iso).slice(0, 7);
 }
 
-export async function getReports(db, { range, owner = '' } = {}) {
+export async function getReports(db, { range, owner = '', kinds = null } = {}) {
   const nowIso = new Date().toISOString();
-  const { leads: allLeads, opps: allOpps, tasks: allTasks } = await loadReportRows(db);
+  const { leads: allLeads, opps: allOpps, tasks: allTasks } = await loadReportRows(db, kinds);
+  const reasons = await getLostReasons(db);
   const ownerMatch = (id) => !owner || (owner === 'unassigned' ? !id : id === owner);
   const leads = allLeads.filter((l) => isCountableLead(l) && inRange(l.received_at, range) && ownerMatch(l.owner_user_id));
   const opps = allOpps.filter((o) => ownerMatch(o.owner_user_id));
@@ -1740,7 +1815,7 @@ export async function getReports(db, { range, owner = '' } = {}) {
 
   const won = opps.filter((o) => o.stage === 'closed_won' && inRange(o.closed_at, range));
   const lost = opps.filter((o) => o.stage === 'closed_lost' && inRange(o.closed_at, range));
-  const lostReasons = Object.entries(LOST_REASONS)
+  const lostReasons = Object.entries(reasons.labels)
     .map(([k, label]) => ({ reason: k, label, count: lost.filter((o) => o.lost_reason === k).length }))
     .filter((r) => r.count > 0);
   const wonLost = {
@@ -1786,6 +1861,7 @@ export async function getReports(db, { range, owner = '' } = {}) {
     leadsByOwnerStatus,
     pipeline,
     pipelineOpenValue: sum(opps.filter((o) => OPEN_OPP_STAGES.includes(o.stage)), 'estimated_value'),
+    scope: kinds ? kinds.map((k) => KIND_LABELS[k]) : null,
     wonLost,
     conversion,
     followUpPerformance,
@@ -1795,10 +1871,16 @@ export async function getReports(db, { range, owner = '' } = {}) {
 // ------------------------------------------------------------------
 // CSV exports (rows only; the route applies formula-injection-safe encoding)
 // ------------------------------------------------------------------
-export async function buildExport(db, kind, { range, owner = '' } = {}) {
+/**
+ * scope: null for administrators (everything), otherwise { lead, opportunity, task } SQL fragments and the user's lead kinds.
+ */
+export async function buildExport(db, kind, { range, owner = '', scope = null } = {}) {
   const phx = (iso) => (iso ? utcIsoToPhoenixInput(iso).replace('T', ' ') : '');
+  const reasons = await getLostReasons(db);
   if (kind === 'leads') {
-    const rows = await db.prepare(`${LEAD_SELECT} ORDER BY i.received_at DESC`).all();
+    const rows = scope
+      ? await db.prepare(`${LEAD_SELECT} WHERE ${scope.lead.sql} ORDER BY i.received_at DESC`).all(...scope.lead.params)
+      : await db.prepare(`${LEAD_SELECT} ORDER BY i.received_at DESC`).all();
     const filtered = rows.filter((l) => inRange(l.received_at, range) && (!owner || (owner === 'unassigned' ? !l.owner_user_id : l.owner_user_id === owner)));
     return {
       filename: 'crm-leads.csv',
@@ -1825,7 +1907,9 @@ export async function buildExport(db, kind, { range, owner = '' } = {}) {
     };
   }
   if (kind === 'opportunities') {
-    const rows = await db.prepare(`${OPP_SELECT} ORDER BY o.created_at DESC`).all();
+    const rows = scope
+      ? await db.prepare(`${OPP_SELECT} WHERE ${scope.opportunity.sql} ORDER BY o.created_at DESC`).all(...scope.opportunity.params)
+      : await db.prepare(`${OPP_SELECT} ORDER BY o.created_at DESC`).all();
     const filtered = rows.filter((o) => inRange(o.created_at, range) && (!owner || (owner === 'unassigned' ? !o.owner_user_id : o.owner_user_id === owner)));
     return {
       filename: 'crm-opportunities.csv',
@@ -1840,7 +1924,7 @@ export async function buildExport(db, kind, { range, owner = '' } = {}) {
         o.org_name || '',
         o.contact_name || '',
         o.prop_label || '',
-        o.lost_reason ? LOST_REASONS[o.lost_reason] || o.lost_reason : '',
+        o.lost_reason ? reasons.labels[o.lost_reason] || o.lost_reason : '',
         phx(o.created_at),
         phx(o.closed_at),
         o.inquiry_id ? displayRef('L', o.inquiry_id) : '',
@@ -1881,9 +1965,10 @@ export async function buildExport(db, kind, { range, owner = '' } = {}) {
     const rows = await db
       .prepare(
         `SELECT t.*, u.full_name AS assignee_name, a.organization_name AS org_name FROM crm_tasks t
-         LEFT JOIN users u ON u.user_id = t.assigned_user_id LEFT JOIN accounts a ON a.account_id = t.account_id ORDER BY t.due_at DESC`
+         LEFT JOIN users u ON u.user_id = t.assigned_user_id LEFT JOIN accounts a ON a.account_id = t.account_id
+         ${scope ? `WHERE ${scope.task.sql}` : ''} ORDER BY t.due_at DESC`
       )
-      .all();
+      .all(...(scope ? scope.task.params : []));
     const filtered = rows.filter((t) => inRange(t.due_at, range) && (!owner || (owner === 'unassigned' ? !t.assigned_user_id : t.assigned_user_id === owner)));
     return {
       filename: 'crm-follow-ups.csv',
@@ -1892,7 +1977,7 @@ export async function buildExport(db, kind, { range, owner = '' } = {}) {
     };
   }
   if (kind === 'report-summary') {
-    const r = await getReports(db, { range, owner });
+    const r = await getReports(db, { range, owner, kinds: scope ? scope.kinds : null });
     const rows = [];
     for (const x of r.leadsByDateSource) rows.push(['Leads by month and source', x.month, x.sourceLabel, x.count, '']);
     for (const x of r.leadsByService) rows.push(['Leads by service', x.label, '', x.count, `qualified ${x.qualified}; won ${x.won}`]);
@@ -1907,4 +1992,131 @@ export async function buildExport(db, kind, { range, owner = '' } = {}) {
     return { filename: 'crm-report-summary.csv', headers: ['Report', 'Group', 'Detail', 'Count', 'Notes'], rows };
   }
   return null;
+}
+
+// ------------------------------------------------------------------
+// CRM settings (client decision D7): lost reasons and the unassigned-lead reminder. Defaults are the original values.
+// ------------------------------------------------------------------
+export const DEFAULT_UNASSIGNED_REMINDER_HOURS = 4;
+
+async function readSetting(db, key) {
+  const row = await db.prepare('SELECT value_json FROM crm_settings WHERE setting_key = ?').get(key);
+  if (!row) return undefined;
+  try {
+    return JSON.parse(row.value_json);
+  } catch {
+    return undefined;
+  }
+}
+
+/** Lost reasons: every known label (historic deals always display) and the active list offered for new closures. */
+export async function getLostReasons(db) {
+  const stored = await readSetting(db, 'lost_reasons');
+  const list =
+    Array.isArray(stored) && stored.length
+      ? stored.filter((r) => r && r.key && r.label).map((r) => ({ key: r.key, label: r.label, active: r.active !== false }))
+      : Object.entries(LOST_REASONS).map(([key, label]) => ({ key, label, active: true }));
+  const labels = { ...LOST_REASONS };
+  for (const r of list) labels[r.key] = r.label;
+  return { list, active: list.filter((r) => r.active), labels };
+}
+
+export async function getCrmSettings(db) {
+  const hours = Number(await readSetting(db, 'unassigned_reminder_hours'));
+  const reasons = await getLostReasons(db);
+  return {
+    unassignedReminderHours: Number.isInteger(hours) && hours >= 1 && hours <= 72 ? hours : DEFAULT_UNASSIGNED_REMINDER_HOURS,
+    lostReasons: reasons.list,
+  };
+}
+
+function reasonKey(label) {
+  return String(label).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+}
+
+/**
+ * Saves CRM settings. Lost reasons are never deleted (historic deals keep their label): they can be renamed,
+ * switched off or added. fields: unassigned_reminder_hours, reason_label_<key>, reason_active_<key>, new_reason.
+ */
+export async function saveCrmSettings(db, actor, fields) {
+  const errors = {};
+  const hours = Number(String(fields.unassigned_reminder_hours ?? '').trim());
+  if (!Number.isInteger(hours) || hours < 1 || hours > 72) errors.unassigned_reminder_hours = 'Enter a whole number of hours between 1 and 72.';
+  const current = (await getLostReasons(db)).list;
+  const next = current.map((r) => {
+    const rawLabel = fields[`reason_label_${r.key}`];
+    const label = rawLabel !== undefined ? str(rawLabel, 80) : r.label;
+    const rawActive = fields[`reason_active_${r.key}`];
+    const active = rawActive === undefined ? r.active : ['1', 'true', 'on', 'yes'].includes(String(rawActive));
+    if (!label) errors[`reason_label_${r.key}`] = 'A lost reason needs a name.';
+    return { key: r.key, label: label || r.label, active };
+  });
+  const added = str(fields.new_reason, 80);
+  if (added) {
+    if (next.some((r) => r.label.toLowerCase() === added.toLowerCase())) errors.new_reason = 'That lost reason already exists.';
+    else {
+      let key = reasonKey(added) || 'reason';
+      while (next.some((r) => r.key === key)) key = `${key}_2`;
+      next.push({ key, label: added, active: true });
+    }
+  }
+  if (!next.some((r) => r.active)) errors.new_reason = 'Keep at least one lost reason active.';
+  if (Object.keys(errors).length) return fail(422, 'Please correct the highlighted fields.', { errors });
+  const nowIso = new Date().toISOString();
+  await db.transaction(async (tx) => {
+    const put = async (key, value) => {
+      const exists = await tx.prepare('SELECT setting_key FROM crm_settings WHERE setting_key = ?').get(key);
+      if (exists) {
+        await tx.prepare('UPDATE crm_settings SET value_json = ?, updated_by = ?, updated_at = ? WHERE setting_key = ?').run(JSON.stringify(value), actor?.user_id || null, nowIso, key);
+      } else {
+        await tx.prepare('INSERT INTO crm_settings (setting_key, value_json, updated_by, updated_at) VALUES (?, ?, ?, ?)').run(key, JSON.stringify(value), actor?.user_id || null, nowIso);
+      }
+    };
+    await put('unassigned_reminder_hours', hours);
+    await put('lost_reasons', next);
+  });
+  return { ok: true, message: 'CRM settings saved.', hours, reasons: next };
+}
+
+// ------------------------------------------------------------------
+// "My work": the personal task list shown on the CRM overview and the main admin dashboard.
+// ------------------------------------------------------------------
+const OPEN_LEAD_STATUSES = ['received', 'contacted', 'qualified', 'proposal_sent', 'negotiation'];
+
+export async function getMyWork(db, acc, { limit = 6 } = {}) {
+  const me = acc.userId;
+  const openPh = OPEN_LEAD_STATUSES.map(() => '?').join(', ');
+  const openSql = `i.status IN (${openPh}) AND i.classification IN ('valid', 'existing_service')`;
+  const worksLeads = acc.admin || acc.areas.length > 0;
+  const kinds = acc.admin ? Object.values(AREA_KIND) : acc.areas.map((a) => AREA_KIND[a]);
+  const kindPh = kinds.map(() => '?').join(', ');
+  const count = async (sql, params) => Number((await db.prepare(sql).get(...params))?.c || 0);
+  const nowIso = new Date().toISOString();
+  const weekIso = new Date(Date.now() + 7 * 86_400_000).toISOString();
+  const [myLeads, myLeadsTotal, pickup, pickupTotal, myTasks, overdueTasks, myOpps] = await Promise.all([
+    worksLeads ? db.prepare(`${LEAD_SELECT} WHERE i.owner_user_id = ? AND ${openSql} ORDER BY i.received_at DESC LIMIT ?`).all(me, ...OPEN_LEAD_STATUSES, limit) : [],
+    worksLeads ? count(`SELECT COUNT(*) AS c FROM inquiries i WHERE i.owner_user_id = ? AND ${openSql}`, [me, ...OPEN_LEAD_STATUSES]) : 0,
+    worksLeads
+      ? db.prepare(`${LEAD_SELECT} WHERE i.owner_user_id IS NULL AND i.inquiry_kind IN (${kindPh}) AND ${openSql} ORDER BY i.received_at ASC LIMIT ?`).all(...kinds, ...OPEN_LEAD_STATUSES, limit)
+      : [],
+    worksLeads ? count(`SELECT COUNT(*) AS c FROM inquiries i WHERE i.owner_user_id IS NULL AND i.inquiry_kind IN (${kindPh}) AND ${openSql}`, [...kinds, ...OPEN_LEAD_STATUSES]) : 0,
+    db
+      .prepare(
+        `SELECT t.*, a.organization_name AS org_name FROM crm_tasks t LEFT JOIN accounts a ON a.account_id = t.account_id
+         WHERE t.assigned_user_id = ? AND t.status = 'open' AND t.due_at <= ? ORDER BY t.due_at ASC LIMIT ?`
+      )
+      .all(me, weekIso, limit),
+    count(`SELECT COUNT(*) AS c FROM crm_tasks t WHERE t.assigned_user_id = ? AND t.status = 'open' AND t.due_at < ?`, [me, nowIso]),
+    acc.sales ? listOpportunities(db, { stage: 'open', owner: me }, { pageSize: limit }) : null,
+  ]);
+  return {
+    myLeads,
+    myLeadsTotal,
+    pickup,
+    pickupTotal,
+    myTasks,
+    overdueTasks,
+    myOpps: myOpps ? myOpps.items : null,
+    myOppsTotal: myOpps ? myOpps.total : 0,
+  };
 }

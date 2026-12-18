@@ -1,5 +1,5 @@
 import QRCode from 'qrcode';
-import { ENV, isAdminMfaRequired } from '../config.js';
+import { ENV, isAdminMfaRequired, isExternalCrmEnabled } from '../config.js';
 import { randomToken, signHmac, verifyHmac } from '../lib/crypto.js';
 import { parseRequestBody } from '../lib/multipart.js';
 import { escapeHtml } from '../lib/sanitize.js';
@@ -27,7 +27,8 @@ import {
 } from '../services/auth.js';
 import { getAnalyticsSummary } from '../services/analytics.js';
 import { detectCampaignSlotConflicts, resolveActiveCampaigns } from '../services/campaign-engine.js';
-import { countUnreadNotifications } from '../services/crm.js';
+import { countUnreadNotifications, getMyWork } from '../services/crm.js';
+import { crmAccess } from '../services/crm-access.js';
 import { getMailerStatus } from '../services/mailer.js';
 import * as AdminViews from '../views/admin-views.js';
 import { renderPublicLayout } from '../views/layout.js';
@@ -384,9 +385,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     return true;
   }
 
-  const crmUnread = hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)
-    ? await countUnreadNotifications(db, session.user_id).catch(() => 0)
-    : null;
+  const crmUnread = crmAccess(session).any ? await countUnreadNotifications(db, session.user_id).catch(() => 0) : null;
   const renderShell = (opts) =>
     AdminViews.renderAdminShell({
       user: session,
@@ -560,7 +559,8 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       hasPermission(session, PERMISSIONS.UPLOAD_PROJECT_MEDIA) ||
       hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS);
     const showHiring = hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS);
-    const showLeads = hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM);
+    const crmAcc = crmAccess(session);
+    const showLeads = crmAcc.any;
     const showAnalytics = hasPermission(session, PERMISSIONS.VIEW_ANALYTICS);
 
     let scopedOpenJobs = 0;
@@ -587,15 +587,16 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       liveProjects: showProjects ? (await db.prepare(`SELECT COUNT(*) as c FROM projects WHERE activation_state = 'Live' AND is_private_test = 0`).get()).c : 0,
       openJobs: scopedOpenJobs,
       unassignedApps: scopedReceivedApps,
-      newInquiries: showLeads ? (await db.prepare(`SELECT COUNT(*) as c FROM inquiries`).get()).c : 0,
-      crmFailed: showLeads ? (await db.prepare(`SELECT COUNT(*) as c FROM crm_delivery_queue WHERE status = 'failed_review'`).get()).c : 0,
+      // Delivery problems are a system issue: shown to administrators only, as an alert rather than a KPI.
+      deliveryIssues: crmAcc.admin
+        ? Number((await db.prepare(`SELECT COUNT(*) as c FROM notification_queue WHERE status = 'failed_review' AND domain <> 'hiring'`).get()).c || 0)
+        : 0,
       analyticsEvents: showAnalytics ? (await db.prepare(`SELECT COUNT(*) as c FROM analytics_events`).get()).c : 0,
     };
 
     const quickActions = [];
     if (hasPermission(session, PERMISSIONS.MANAGE_USERS)) {
       quickActions.push({ label: '+ Add Staff User', href: '/admin/users?tab=directory&action=create#create-staff-panel', primary: true });
-      quickActions.push({ label: 'Company & Backup Settings', href: '/admin/settings', primary: false });
     }
     if (hasPermission(session, PERMISSIONS.APPROVE_CONTENT) || hasPermission(session, PERMISSIONS.PUBLISH_CONTENT)) {
       quickActions.push({ label: 'Open Review Queue', href: '/admin/reviews', primary: quickActions.length === 0 });
@@ -614,17 +615,15 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     } else if (hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS)) {
       quickActions.push({ label: 'Review Assigned Applicants', href: '/admin/jobs?tab=applications', primary: quickActions.length === 0 });
     }
-    if (hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)) {
-      quickActions.push({ label: 'Open CRM', href: '/admin/crm', primary: false });
+    // CRM users without lead or follow-up work (e.g. reports only) get a direct shortcut instead of an empty work panel.
+    if (crmAcc.any && !crmAcc.admin && !crmAcc.areas.length && !crmAcc.followups) {
+      quickActions.push({ label: crmAcc.reports ? 'CRM Reports' : 'Open CRM', href: crmAcc.reports ? '/admin/crm/reports' : '/admin/crm', primary: quickActions.length === 0 });
     }
     if (hasPermission(session, PERMISSIONS.VIEW_ANALYTICS) && !hasPermission(session, PERMISSIONS.MANAGE_USERS)) {
       quickActions.push({ label: 'Open Performance Reports', href: '/admin/analytics', primary: quickActions.length === 0 });
     }
 
-    const schedulerHealth = await db.prepare('SELECT * FROM scheduler_health WHERE id = 1').get();
-    const recentAudit = hasPermission(session, PERMISSIONS.VIEW_AUDIT)
-      ? await db.prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' ORDER BY created_at DESC LIMIT 12`).all()
-      : [];
+    const crmWork = crmAcc.any ? await getMyWork(db, crmAcc, { limit: 5 }) : null;
 
     const pendingReviews = [];
     if (showContent) {
@@ -786,12 +785,11 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
           user: session,
           stats,
           quickActions,
-          schedulerHealth,
-          recentAudit,
           pendingReviews,
           expiringItems,
-          rolePermissionMap: ROLE_PERMISSION_MAP,
           contributorData,
+          crmWork,
+          crmAcc,
         }),
       })
     );
@@ -1351,7 +1349,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     const actionMode = String(urlObj.searchParams.get('action') || '').trim();
 
     const allUsers = await db
-      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, mfa_enabled, mfa_enrolled, mfa_enrolled_at, must_set_password, last_login_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
+      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, crm_permissions_json, mfa_enabled, mfa_enrolled, mfa_enrolled_at, must_set_password, last_login_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
       .all();
     const sessionRows = await db
       .prepare('SELECT user_id, COUNT(*) as session_count FROM sessions WHERE expires_at > ? GROUP BY user_id')
@@ -1421,34 +1419,50 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       return true;
     }
     const settings = await getCanonicalSettings(db);
-    const users = await db
-      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, mfa_enabled, mfa_enrolled, mfa_enrolled_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
-      .all();
-    const sessionRows = await db
-      .prepare('SELECT user_id, COUNT(*) as session_count FROM sessions WHERE expires_at > ? GROUP BY user_id')
-      .all(new Date().toISOString());
-    const activeSessionsMap = Object.fromEntries(sessionRows.map((r) => [r.user_id, r.session_count]));
+    const isAdmin = hasPermission(session, PERMISSIONS.MANAGE_USERS);
     const backupRuns = hasPermission(session, PERMISSIONS.MANAGE_BACKUPS)
       ? await db.prepare('SELECT * FROM backup_runs ORDER BY created_at DESC LIMIT 20').all()
       : [];
     const retentionPolicies = hasPermission(session, PERMISSIONS.MANAGE_BACKUPS)
       ? await db.prepare('SELECT * FROM retention_policies ORDER BY policy_key ASC').all()
       : [];
+    // Delivery history (moved here from the CRM): administrators only. Records are shown, never replayed automatically.
+    const delivery = hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)
+      ? {
+          crmQueue: await db.prepare('SELECT * FROM crm_delivery_queue ORDER BY created_at DESC LIMIT 50').all(),
+          notifications: await db.prepare(`SELECT * FROM notification_queue WHERE domain <> 'hiring' ORDER BY created_at DESC LIMIT 50`).all(),
+          externalCrmEnabled: isExternalCrmEnabled(),
+          mailConfigured: getMailerStatus().configured,
+        }
+      : null;
+    let system = null;
+    if (isAdmin) {
+      const health = await db.prepare('SELECT * FROM scheduler_health WHERE id = 1').get();
+      system = {
+        schedulerStatus: health?.status,
+        schedulerLastSuccess: health?.last_success_at,
+        externalCrm: isExternalCrmEnabled(),
+        mailConfigured: getMailerStatus().configured,
+        mfaRequired: isAdminMfaRequired(),
+      };
+    }
+    const sectionRaw = String(urlObj.searchParams.get('section') || '');
+    const section = ['backups', 'retention', 'delivery', 'system'].includes(sectionRaw) ? sectionRaw : '';
 
     sendHtml(
       res,
       200,
       renderShell({
-        title: 'Settings, Backups & Governance',
-        subtitle: 'Canonical business identity, company-owned backups, data retention policies, and staff access shortcuts.',
+        title: 'Settings & Backups',
+        subtitle: 'Business details shown on the website, and company-owned backups.',
         currentSection: 'settings',
         bodyHtml: AdminViews.renderAdminSettingsView({
           settings,
-          users,
-          activeSessionsMap,
-          rolePermissionMap: ROLE_PERMISSION_MAP,
           backupRuns,
           retentionPolicies,
+          delivery,
+          system,
+          section,
           user: session,
           csrfToken: session.csrf_token,
         }),

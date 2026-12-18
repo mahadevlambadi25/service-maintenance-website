@@ -1107,7 +1107,9 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     assert.ok(overviewHtml.includes('Live Public Pages'));
     assert.ok(overviewHtml.includes('Pages In Review'));
     assert.equal(overviewHtml.includes('Expiring Schedules'), false);
-    assert.ok(overviewHtml.includes('My Role Scope'));
+    // The role-scope accordion and raw audit table were removed from the dashboard (simplified UI).
+    assert.equal(overviewHtml.includes('My Role Scope'), false);
+    assert.equal(overviewHtml.includes('Recent Non-Hiring Activity'), false);
     const pubForOverview = await loginAs(baseUrl, 'publisher@smiaz.local');
     const pubOverviewHtml = await (await fetch(`${baseUrl}/admin/`, { headers: { Cookie: pubForOverview.cookie } })).text();
     assert.ok(pubOverviewHtml.includes('Expiring Schedules'));
@@ -2497,7 +2499,8 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
       const editorDashRes = await fetch(`${baseUrl}/admin/`, { headers: { Cookie: pwSessionCookie } });
       assert.equal(editorDashRes.status, 200);
       const editorDashHtml = await editorDashRes.text();
-      assert.ok(editorDashHtml.includes('ADMIN_MFA_REQUIRED=false'));
+      // Configuration warnings are shown to administrators only.
+      assert.equal(editorDashHtml.includes('ADMIN_MFA_REQUIRED=false'), false);
       const editorCsrf = editorDashHtml.match(/data-csrf="([^"]+)"/)[1];
 
       const rbacDenyRes = await fetch(`${baseUrl}/admin/settings`, { headers: { Cookie: pwSessionCookie } });

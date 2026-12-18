@@ -48,10 +48,14 @@ import {
   canAccessApplicationRecord,
   canAccessJobRecord,
   checkRateLimit,
+  CRM_GRANT_PRESETS,
   encryptMfaSecret,
+  getCrmGrants,
   getUserRoles,
   hasPermission,
+  isCrmGrantEligible,
   issueMfaSetupToken,
+  normalizeCrmGrants,
   PERMISSIONS,
   recordAudit,
   revokeUserSessions,
@@ -2569,6 +2573,49 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       full_setup_url: fullSetupUrl,
       message: `Single-use 60-minute MFA ${purpose === 'recovery' ? 'recovery' : 'setup'} link issued for ${targetUser.email}.`,
     });
+    return true;
+  }
+
+  // Per-user CRM permissions (client decisions D1/D2): granted on top of an existing role, never by changing roles.
+  const crmGrantMatch = pathname.match(/^\/admin\/api\/users\/([a-zA-Z0-9-]+)\/crm-permissions$/);
+  if (crmGrantMatch) {
+    if (!hasPermission(session, PERMISSIONS.MANAGE_USERS)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden' });
+      return true;
+    }
+    const targetId = crmGrantMatch[1];
+    const targetUser = await db.prepare('SELECT * FROM users WHERE user_id = ?').get(targetId);
+    if (!targetUser) {
+      sendJson(res, 404, { ok: false, message: 'Staff user not found.' });
+      return true;
+    }
+    if (getUserRoles(targetUser).some((r) => (ROLE_PERMISSION_MAP[r] || []).includes(PERMISSIONS.MANAGE_LEADS_CRM))) {
+      sendJson(res, 422, { ok: false, message: 'Platform Administrators already have full CRM access.' });
+      return true;
+    }
+    if (!isCrmGrantEligible(targetUser)) {
+      sendJson(res, 422, { ok: false, message: 'Hiring Owner and Hiring Reviewer accounts cannot receive CRM permissions.' });
+      return true;
+    }
+    const preset = String(fields.preset || '').trim();
+    let next;
+    if (preset === 'none') next = [];
+    else if (CRM_GRANT_PRESETS[preset]) next = normalizeCrmGrants(CRM_GRANT_PRESETS[preset].keys);
+    else next = normalizeCrmGrants(fields.crm_permissions ?? []);
+    const prev = getCrmGrants(targetUser);
+    const added = next.filter((k) => !prev.includes(k));
+    const removed = prev.filter((k) => !next.includes(k));
+    if (!added.length && !removed.length) {
+      sendJson(res, 200, { ok: true, message: 'No CRM permission changes.', crm_permissions: next });
+      return true;
+    }
+    await db.prepare('UPDATE users SET crm_permissions_json = ?, updated_at = ? WHERE user_id = ?').run(JSON.stringify(next), nowIso, targetId);
+    // Changes apply on the user's next request. Gaining access to exports or settings also signs them out everywhere,
+    // matching the existing rule for privilege grants.
+    const sensitiveGrant = added.some((k) => k === 'crm_export' || k === 'crm_settings');
+    if (sensitiveGrant) await revokeUserSessions(db, targetId);
+    await recordAudit(db, session, 'users', 'update_crm_permissions', 'user', targetId, { added, removed, preset: preset || null, sessions_revoked: sensitiveGrant });
+    sendJson(res, 200, { ok: true, message: next.length ? 'CRM permissions saved.' : 'CRM access removed.', crm_permissions: next });
     return true;
   }
 

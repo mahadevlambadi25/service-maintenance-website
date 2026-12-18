@@ -1877,6 +1877,28 @@ dialog::backdrop {
 
 /* ---------------- Internal CRM ---------------- */
 .crm-tabs { gap: 0.3rem; }
+.crm-subtabs { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: -0.4rem 0 1rem; }
+.crm-subtabs .admin-tab { font-size: 0.85rem; padding-block: 0.3rem; }
+.crm-page-actions { margin: 0 0 1rem; }
+.crm-work-grid { display: grid; gap: 1.25rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); margin-bottom: 1.25rem; }
+.crm-work-grid .admin-card { margin-bottom: 0; }
+.crm-work .admin-card__header { margin-bottom: 0.6rem; }
+.crm-work h2 { font-size: 1.05rem; line-height: 1.35; margin: 0; }
+.dashboard-crm > .admin-card__header { margin-bottom: 1rem; }
+.crm-work__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+.crm-work__list li { padding-bottom: 0.6rem; border-bottom: 1px solid var(--color-border, #e5e7eb); }
+.crm-work__list li:last-child { border-bottom: 0; padding-bottom: 0; }
+.crm-delivery-grid { display: grid; gap: 1rem; margin-top: 1rem; }
+.crm-delivery-grid .admin-card { margin-bottom: 0; }
+.crm-check { display: inline-flex; align-items: center; gap: 0.4rem; font-weight: 500; }
+.crm-form .crm-check input[type="checkbox"] { width: auto; }
+.admin-advanced { border: 1px solid var(--color-border, #e5e7eb); border-radius: 10px; padding: 0.2rem 1rem; margin-bottom: 1rem; background: var(--color-surface, #fff); }
+.admin-advanced > summary { cursor: pointer; font-weight: 600; padding: 0.7rem 0; }
+.admin-advanced[open] > summary { border-bottom: 1px solid var(--color-border, #e5e7eb); margin-bottom: 1rem; }
+.crm-grant-grid { display: grid; gap: 0.4rem 1rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); }
+.crm-grant-grid label { display: flex; gap: 0.5rem; align-items: flex-start; font-weight: 500; }
+.crm-form .crm-grant-grid input[type="checkbox"] { width: auto; flex: 0 0 auto; margin-top: 0.25rem; }
+.crm-grant-panel .crm-form > button { justify-self: start; }
 .crm-sub { margin: 0.2rem 0 0; font-size: 0.86rem; }
 .crm-small { font-size: 0.8rem; margin-top: 0.15rem; }
 .crm-hint { display: block; font-size: 0.78rem; margin-top: 0.2rem; }

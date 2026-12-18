@@ -35,6 +35,7 @@ const SNAPSHOT_TABLES = [
   'crm_activities',
   'crm_tasks',
   'crm_notifications',
+  'crm_settings',
 ];
 
 const STORAGE_AREAS = ['originals', 'resumes', 'quarantine', 'publicMedia'];
@@ -425,6 +426,7 @@ export async function restoreFromBackup(db, { backupId, storagePaths, actor = nu
       await copyUpsert('crm_activities', 'activity_id', notPurged);
       await copyUpsert('crm_tasks', 'task_id', notPurged);
       await copyUpsert('crm_notifications', 'notification_id');
+      await copyUpsert('crm_settings', 'setting_key');
     });
   } catch (err) {
     closeBak();

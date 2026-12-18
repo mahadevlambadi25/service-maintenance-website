@@ -251,6 +251,8 @@ export async function detectPgNeedsMigration(runtimePool) {
     await runtimePool.query('SELECT activity_id FROM crm_activities LIMIT 1');
     await runtimePool.query('SELECT task_id FROM crm_tasks LIMIT 1');
     await runtimePool.query('SELECT notification_id FROM crm_notifications LIMIT 1');
+    await runtimePool.query('SELECT crm_permissions_json FROM users LIMIT 1');
+    await runtimePool.query('SELECT setting_key FROM crm_settings LIMIT 1');
     return !check.rows?.length;
   } catch {
     return true;
@@ -1008,6 +1010,13 @@ const CORE_SCHEMA_DDL = `
     UNIQUE (user_id, dedupe_key)
   );
 
+  CREATE TABLE IF NOT EXISTS crm_settings (
+    setting_key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_inquiries_received ON inquiries(received_at);
   CREATE INDEX IF NOT EXISTS idx_applications_req ON applications(requisition_id, opening_cycle_id);
   CREATE INDEX IF NOT EXISTS idx_campaigns_slot ON campaigns(placement_slot, activation_state);
@@ -1061,6 +1070,8 @@ export async function migrateSchema(db) {
     ['properties', 'notes', 'TEXT'],
     ['properties', 'primary_contact_id', 'TEXT'],
     ['properties', 'updated_at', 'TEXT'],
+    // Per-user CRM permissions granted by a Platform Administrator (empty = no CRM access).
+    ['users', 'crm_permissions_json', "TEXT NOT NULL DEFAULT '[]'"],
   ];
 
   for (const [table, column, definition] of additiveColumns) {

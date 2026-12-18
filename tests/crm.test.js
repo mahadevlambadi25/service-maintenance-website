@@ -250,7 +250,7 @@ test('Internal CRM (system of record, no external CRM dependency)', async (t) =>
     assert.equal(r.followUpPerformance.find((x) => x.assignee.startsWith('Sam')).completed, 1);
     assert.ok(r.leadsByService.length > 0);
 
-    for (const url of ['/admin/crm', '/admin/crm?preset=7d', '/admin/crm/reports?preset=custom&from=2026-01-01&to=2030-01-01', '/admin/crm/opportunities?view=board', '/admin/crm/opportunities', `/admin/crm/opportunities/${oppId}`, '/admin/crm/follow-ups?status=all&assignee=all', '/admin/crm/notifications', '/admin/crm/queues', '/admin/crm/contacts', '/admin/crm/companies', '/admin/crm/properties', '/admin/crm/leads/new', '/admin/crm/companies/new', '/admin/crm/contacts/new', '/admin/crm/properties/new']) {
+    for (const url of ['/admin/crm', '/admin/crm?preset=7d', '/admin/crm/reports?preset=custom&from=2026-01-01&to=2030-01-01', '/admin/crm/opportunities?view=board', '/admin/crm/opportunities', `/admin/crm/opportunities/${oppId}`, '/admin/crm/follow-ups?status=all&assignee=all', '/admin/crm/notifications', '/admin/crm/settings', '/admin/crm/contacts', '/admin/crm/companies', '/admin/crm/properties', '/admin/crm/leads/new', '/admin/crm/companies/new', '/admin/crm/contacts/new', '/admin/crm/properties/new']) {
       const res = await getPage(url);
       assert.equal(res.status, 200, url);
       const html = await res.text();
@@ -258,8 +258,17 @@ test('Internal CRM (system of record, no external CRM dependency)', async (t) =>
       assert.equal(/undefined|\[object Object\]|NaN/.test(html.replace(/<script[\s\S]*?<\/script>/g, '')), false, `no rendering artefacts on ${url}`);
     }
     const overviewHtml = await (await getPage('/admin/crm?preset=all')).text();
-    assert.ok(overviewHtml.includes('$18,500'));
-    assert.ok(overviewHtml.includes('not collected revenue'));
+    assert.ok(overviewHtml.includes('My open leads'));
+    assert.ok(overviewHtml.includes('Team summary'));
+    const reportsHtml = await (await getPage('/admin/crm/reports?preset=all')).text();
+    assert.ok(reportsHtml.includes('$18,500'));
+    assert.ok(reportsHtml.includes('not collected revenue'));
+    // Delivery history moved to Settings & Backups.
+    const queues = await getPage('/admin/crm/queues');
+    assert.equal(queues.status, 302);
+    assert.equal(queues.headers.get('location'), '/admin/settings?section=delivery#delivery-history');
+    const settingsHtml = await (await getPage('/admin/settings?section=delivery')).text();
+    assert.ok(settingsHtml.includes('id="delivery-history" open'));
 
     const csv = await getPage('/admin/api/crm/export/leads.csv');
     assert.equal(csv.status, 200);
@@ -379,7 +388,7 @@ test('Internal CRM (system of record, no external CRM dependency)', async (t) =>
 
     const legacy = await getPage('/admin/leads?tab=queues');
     assert.equal(legacy.status, 302);
-    assert.equal(legacy.headers.get('location'), '/admin/crm/queues');
+    assert.equal(legacy.headers.get('location'), '/admin/settings?section=delivery#delivery-history');
     const replay = await post('/admin/api/crm/replay/anything-1234', {});
     assert.equal(replay.status, 409, 'Freshsales replay is disabled while the internal CRM is the system of record');
     const xss = await post('/admin/api/crm/activities', { inquiry_id: leadId, activity_type: 'note', body: '<script>alert(1)</script>' });

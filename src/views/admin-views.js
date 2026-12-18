@@ -5,7 +5,9 @@ import path from 'node:path';
 import { ENV, isAdminMfaRequired, ROLES, ROOT_DIR } from '../config.js';
 import { escapeHtml } from '../lib/sanitize.js';
 import { formatPhoenixDateTime, utcIsoToPhoenixInput } from '../lib/time.js';
-import { getUserRoles, hasPermission, PERMISSIONS } from '../services/auth.js';
+import { CRM_GRANT_PRESETS, CRM_GRANTABLE_PERMISSIONS, getUserRoles, hasPermission, PERMISSIONS } from '../services/auth.js';
+import { crmAccess, describeCrmGrants } from '../services/crm-access.js';
+import { renderDeliveryHistory, renderMyWorkPanels } from './admin-crm-views.js';
 
 function computeAdminAssetVersion() {
   try {
@@ -488,7 +490,7 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
     { id: 'pages', href: '/admin/pages', label: 'Pages & Content', show: hasPermission(user, PERMISSIONS.VIEW_CONTENT) || hasPermission(user, PERMISSIONS.EDIT_CONTENT) },
     { id: 'projects', href: '/admin/projects', label: 'Projects & Media', show: hasPermission(user, PERMISSIONS.EDIT_PROJECTS) || hasPermission(user, PERMISSIONS.UPLOAD_PROJECT_MEDIA) || hasPermission(user, PERMISSIONS.PUBLISH_PROJECTS) },
     { id: 'campaigns', href: '/admin/campaigns', label: 'Seasonal Campaigns', show: hasPermission(user, PERMISSIONS.MANAGE_CAMPAIGNS) || hasPermission(user, PERMISSIONS.PUBLISH_CAMPAIGNS) },
-    { id: 'crm', href: '/admin/crm', label: 'CRM', show: hasPermission(user, PERMISSIONS.MANAGE_LEADS_CRM) },
+    { id: 'crm', href: '/admin/crm', label: 'CRM', show: crmAccess(user).any },
     { id: 'jobs', href: '/admin/jobs', label: 'Careers & Applications', show: hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
     { id: 'analytics', href: '/admin/analytics', label: 'Analytics & Reports', show: hasPermission(user, PERMISSIONS.VIEW_ANALYTICS) || hasPermission(user, PERMISSIONS.MANAGE_LEADS_CRM) || hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
     { id: 'reviews', href: '/admin/reviews', label: 'Reviews & Activity', show: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(user, PERMISSIONS.VIEW_AUDIT) },
@@ -562,7 +564,7 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
           <button type="button" id="admin-inline-alert-close" class="btn btn--secondary btn--compact" aria-label="Dismiss notification">Dismiss</button>
         </div>
       </div>
-      ${!isAdminMfaRequired()
+      ${!isAdminMfaRequired() && hasPermission(user, PERMISSIONS.MANAGE_USERS)
       ? `<div class="status-banner status-banner--warning" role="status"><strong>Temporary Auth Deviation:</strong> Staff MFA enforcement is currently disabled (<code>ADMIN_MFA_REQUIRED=false</code>). Re-enable <code>ADMIN_MFA_REQUIRED=true</code> in environment configuration for PRD compliance.</div>`
       : ''
     }
@@ -587,12 +589,8 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
 </html>`;
 }
 
-export function renderAdminOverview({ user, stats, quickActions = [], schedulerHealth, recentAudit, pendingReviews, expiringItems = [], rolePermissionMap = {}, contributorData = null }) {
+export function renderAdminOverview({ user, stats, quickActions = [], pendingReviews, expiringItems = [], contributorData = null, crmWork = null, crmAcc = null }) {
   const userRoles = getUserRoles(user);
-  const permLabelByKey = Object.fromEntries(PERMISSION_META.map((p) => [p.key, p.label]));
-  const effectivePerms = Array.from(
-    new Set(userRoles.flatMap((r) => rolePermissionMap[r] || []))
-  );
 
   if (contributorData) {
     const { kpis, recentProjects, tasks } = contributorData;
@@ -754,29 +752,14 @@ export function renderAdminOverview({ user, stats, quickActions = [], schedulerH
       </div>
     </div>
 
-    <details class="admin-accordion" style="margin-top:0.25rem;">
-      <summary>My Role Scope &amp; Workspace Permissions (Project Contributor)</summary>
-      <div class="grid-2" style="margin-top:0.5rem;">
-        <div>
-          <p style="font-size:0.88rem;margin:0 0 0.45rem;"><strong>Capabilities:</strong></p>
-          <ul style="margin:0;padding-left:1.15rem;font-size:0.84rem;color:var(--color-muted-stone);">
-            ${effectivePerms.map((p) => `<li>${escapeHtml(permLabelByKey[p] || p)}</li>`).join('')}
-          </ul>
-        </div>
-        <div>
-          <p style="font-size:0.88rem;margin:0 0 0.45rem;"><strong>Publishing Boundary:</strong></p>
-          <p class="muted" style="font-size:0.84rem;margin:0;">Project Contributors prepare drafts, upload metadata-stripped photos, and pair Before/After views. An Approver &amp; Publisher approves media rights and publishes completed projects live.</p>
-        </div>
-      </div>
-    </details>`;
+`;
   }
 
   return `
   ${quickActions.length > 0
       ? `<section class="admin-card" aria-label="Quick Actions for Your Role" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.85rem;">
           <div>
-            <h2 style="margin-bottom:0.2rem;font-size:1.05rem;">Quick Actions</h2>
-            <p class="muted" style="margin:0;font-size:0.84rem;">Signed in as <strong>${escapeHtml(userRoles.map(getRoleDisplayLabel).join(' + '))}</strong>. Start a task below.</p>
+            <h2 style="margin:0;font-size:1.05rem;">Quick actions</h2>
           </div>
           <div class="admin-action-group">
             ${quickActions
@@ -808,26 +791,26 @@ export function renderAdminOverview({ user, stats, quickActions = [], schedulerH
            <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${stats.unassignedApps}</span><span class="kpi-card__label">Applications Received</span><span class="kpi-card__hint">Isolated recruiting queue</span></div>`
       : ''
     }
-    ${stats.showLeads
-      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.newInquiries}</span><span class="kpi-card__label">Total Inquiries</span><span class="kpi-card__hint">Durable commercial ledger</span></div>
-           <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${stats.crmFailed}</span><span class="kpi-card__label">CRM Delivery Failures</span><span class="kpi-card__hint">Requires replay or review</span></div>`
-      : ''
-    }
     ${stats.showAnalytics
-      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.analyticsEvents || 0}</span><span class="kpi-card__label">First-Party Events</span><span class="kpi-card__hint">PII-scrubbed measurements</span></div>`
+      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.analyticsEvents || 0}</span><span class="kpi-card__label">Website Analytics Events</span><span class="kpi-card__hint">Anonymous visitor measurements</span></div>`
       : ''
     }
   </div>
 
-  <div class="${stats.showCampaigns || stats.showHiring ? 'grid-2' : ''}" style="align-items:start;">
-    <section class="admin-card">
-      <h2>Scheduler &amp; Delivery Health</h2>
-      <p><strong>Scheduler Status:</strong> <span class="badge ${schedulerHealth?.status === 'healthy' ? 'badge--live' : 'badge--warn'}">${escapeHtml(schedulerHealth?.status || 'ready')}</span></p>
-      <p><strong>Last Successful Sweep:</strong> ${escapeHtml(formatPhoenixDateTime(schedulerHealth?.last_success_at))}</p>
-      <p class="muted" style="font-size:0.84rem;margin-bottom:0;">Counts reflect live database records as of page load.</p>
-    </section>
+  ${crmWork && renderMyWorkPanels(crmWork, crmAcc)
+      ? `<section class="admin-card dashboard-crm" aria-labelledby="dash-crm-title">
+          <div class="admin-card__header"><h2 id="dash-crm-title">My CRM work</h2><a href="/admin/crm" class="btn btn--secondary btn--compact">Open CRM</a></div>
+          ${renderMyWorkPanels(crmWork, crmAcc)}
+        </section>`
+      : ''
+    }
 
-    ${stats.showCampaigns || stats.showHiring
+  ${stats.deliveryIssues > 0
+      ? `<div class="status-banner status-banner--warning" role="status"><strong>${escapeHtml(stats.deliveryIssues)} email notification(s) need review.</strong> Microsoft 365 email is optional and not configured; in-app notifications are unaffected. <a href="/admin/settings?section=delivery#delivery-history">View delivery history</a></div>`
+      : ''
+    }
+
+  ${stats.showCampaigns || stats.showHiring
       ? `<section class="admin-card">
             <h2>Expiring Schedules (Next 14 Days)</h2>
             ${expiringItems.length === 0
@@ -843,7 +826,6 @@ export function renderAdminOverview({ user, stats, quickActions = [], schedulerH
           </section>`
       : ''
     }
-  </div>
 
   ${pendingReviews.length > 0
       ? `<section class="admin-card">
@@ -877,47 +859,7 @@ export function renderAdminOverview({ user, stats, quickActions = [], schedulerH
       : ''
     }
 
-  ${recentAudit.length > 0
-      ? `<section class="admin-card">
-          <h2>Recent Non-Hiring Activity</h2>
-          <div class="admin-desktop-only">
-            <div class="table-scroll" tabindex="0" role="region" aria-label="Recent Non-Hiring Activity">
-              <table class="data-table">
-                <thead><tr><th scope="col">Time (Phoenix)</th><th scope="col">Actor</th><th scope="col">Domain</th><th scope="col">Action</th><th scope="col">Object</th></tr></thead>
-                <tbody>
-                  ${recentAudit
-        .map(
-          (a) => `<tr><td>${escapeHtml(formatPhoenixDateTime(a.created_at, false))}</td><td>${escapeHtml(a.actor_name)}</td><td><span class="badge">${escapeHtml(a.domain)}</span></td><td>${escapeHtml(a.action)}</td><td><code>${escapeHtml(a.object_type)}:${escapeHtml(a.object_id.slice(0, 12))}</code></td></tr>`
-        )
-        .join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-          <div class="admin-mobile-cards">
-            ${recentAudit
-        .map(
-          (a) => `<div class="admin-mobile-card">
-                  <div class="admin-mobile-card__top"><span class="admin-mobile-card__title">${escapeHtml(a.action)}</span><span class="badge">${escapeHtml(a.domain)}</span></div>
-                  <div class="admin-mobile-card__meta">${escapeHtml(a.actor_name)} &middot; <code>${escapeHtml(a.object_type)}:${escapeHtml(a.object_id.slice(0, 12))}</code><br>${escapeHtml(formatPhoenixDateTime(a.created_at, false))}</div>
-                </div>`
-        )
-        .join('')}
-          </div>
-        </section>`
-      : ''
-    }
-
-  <details class="admin-accordion">
-    <summary>My Role Scope &amp; Effective Permissions (${escapeHtml(userRoles.map(getRoleDisplayLabel).join(' + '))})</summary>
-    <p style="font-size:0.88rem;margin-bottom:0.65rem;">${stats.showHiring ? 'Authorized access to assigned recruiting records.' : 'Hiring records and applicant resumes remain restricted from your role.'}</p>
-    ${effectivePerms.length > 0
-      ? `<div class="perm-chip-list" aria-label="Effective permissions">
-            ${effectivePerms.map((p) => `<span class="perm-chip" title="${escapeHtml(p)}">${escapeHtml(permLabelByKey[p] || p)}</span>`).join('')}
-          </div>`
-      : ''
-    }
-  </details>`;
+`;
 }
 
 export function renderAdminPagesView({
@@ -3255,6 +3197,49 @@ export function renderAdminReviewsView({ pendingItems = [], logs = [], logsMeta 
   </section>`;
 }
 
+function crmGrantSummary(u) {
+  const info = describeCrmGrants({ ...u, active: 1 });
+  if (info.admin || !info.keys.length) return '';
+  const label = (k) => (CRM_GRANTABLE_PERMISSIONS.find((p) => p.key === k) || {}).label || k;
+  return `<small class="muted" style="display:block;margin-top:0.25rem;">CRM: ${escapeHtml(info.keys.map(label).join(', '))}</small>`;
+}
+
+// Per-user CRM permissions, granted on top of the user's existing role (no new roles).
+function renderCrmGrantPanel(target, csrfToken, canManageUsers) {
+  const info = describeCrmGrants({ ...target, active: 1 });
+  const head = '<h3 style="margin-top:0;">CRM access</h3>';
+  if (info.admin) {
+    return `<section class="panel panel--light crm-grant-panel" style="margin:1rem 0;">${head}<p class="muted" style="margin:0;font-size:0.86rem;">Platform Administrators have full CRM access through their role.</p></section>`;
+  }
+  if (!info.eligible) {
+    return `<section class="panel panel--light crm-grant-panel" style="margin:1rem 0;">${head}<p class="muted" style="margin:0;font-size:0.86rem;">Hiring Owner and Hiring Reviewer accounts cannot receive CRM permissions, so recruiting and customer data stay separate.</p></section>`;
+  }
+  const disabled = canManageUsers ? '' : ' disabled';
+  return `<section class="panel panel--light crm-grant-panel" style="margin:1rem 0;" aria-labelledby="crm-grant-title-${escapeHtml(target.user_id)}">
+    <h3 id="crm-grant-title-${escapeHtml(target.user_id)}" style="margin-top:0;">CRM access</h3>
+    <p class="muted" style="font-size:0.86rem;margin:0 0 0.75rem;">Adds CRM work to this person's existing role without changing it. By default they see their own leads and unassigned leads in their area. Changes apply on their next page load.</p>
+    <form method="POST" action="/admin/api/users/${escapeHtml(target.user_id)}/crm-permissions" class="js-ajax-form crm-form" data-success-msg="CRM permissions saved.">
+      <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
+      <div class="field"><label for="crm-preset-${escapeHtml(target.user_id)}">Quick setup</label>
+        <select id="crm-preset-${escapeHtml(target.user_id)}" name="preset"${disabled}>
+          <option value="">Use the checkboxes below</option>
+          ${Object.entries(CRM_GRANT_PRESETS).map(([k, p]) => `<option value="${escapeHtml(k)}">${escapeHtml(p.label)}</option>`).join('')}
+          <option value="none">Remove all CRM access</option>
+        </select>
+      </div>
+      <fieldset class="admin-fieldset"><legend>CRM permissions</legend>
+        <div class="crm-grant-grid">
+          ${CRM_GRANTABLE_PERMISSIONS.map(
+            (p) => `<label for="crm-g-${escapeHtml(target.user_id)}-${escapeHtml(p.key)}"><input type="checkbox" id="crm-g-${escapeHtml(target.user_id)}-${escapeHtml(p.key)}" name="crm_permissions" value="${escapeHtml(p.key)}" data-checkbox-array="true"${info.keys.includes(p.key) ? ' checked' : ''}${disabled}>
+              <span><strong>${escapeHtml(p.label)}</strong><br><small class="muted">${escapeHtml(p.help)}</small></span></label>`
+          ).join('')}
+        </div>
+      </fieldset>
+      <button type="submit" class="btn btn--primary btn--compact"${disabled}>Save CRM access</button>
+    </form>
+  </section>`;
+}
+
 export function renderAdminUsersView({
   tab = 'directory',
   actionMode = '',
@@ -3476,6 +3461,8 @@ export function renderAdminUsersView({
                     </div>
                   </div>
 
+                  ${renderCrmGrantPanel(selectedUser, csrfToken, canManageUsers)}
+
                   <details class="admin-accordion">
                     <summary>Effective Permissions (${effectivePerms.length}) &amp; Activity History (${userAuditLogs.length})</summary>
                     <h3 style="margin-top:0;">Effective Server-Side Permissions</h3>
@@ -3574,6 +3561,7 @@ export function renderAdminUsersView({
                                   <span class="badge badge--oxide">${escapeHtml(getRoleDisplayLabel(u.role))}</span>
                                   ${extra.map((er) => `<span class="badge">${escapeHtml(getRoleDisplayLabel(er))}</span>`).join('')}
                                 </div>
+                                  ${crmGrantSummary(u)}
                               </td>
                               <td>
                                 <div class="admin-action-group">
@@ -3736,38 +3724,21 @@ export function renderAdminUsersView({
 
 export function renderAdminSettingsView({
   settings,
-  users,
-  activeSessionsMap = {},
-  rolePermissionMap = {},
   backupRuns = [],
   retentionPolicies = [],
+  delivery = null,
+  system = null,
+  section = '',
   user,
   csrfToken,
 }) {
-  const canManageUsers = hasPermission(user, PERMISSIONS.MANAGE_USERS);
   const canManageSettings = hasPermission(user, PERMISSIONS.MANAGE_SETTINGS);
   const canManageBackups = hasPermission(user, PERMISSIONS.MANAGE_BACKUPS);
-  const allRoleNames = Object.values(ROLES);
-  const activeUsersCount = users.filter((u) => Boolean(u.active)).length;
-  const activeSessionsTotal = Object.values(activeSessionsMap).reduce((sum, n) => sum + Number(n || 0), 0);
+  const latest = backupRuns[0] || null;
+  const lastVerified = backupRuns.find((b) => b.status === 'verified') || null;
+  const backupTone = !latest ? 'badge--warn' : latest.status === 'verified' ? 'badge--live' : latest.status === 'corrupted' ? 'badge--err' : 'badge--warn';
 
   return `
-  ${canManageUsers
-      ? `<section class="admin-card">
-          <div class="admin-card__header">
-            <div>
-              <h2>Staff Access Summary</h2>
-              <p class="muted" style="margin:0;font-size:0.85rem;">${users.length} total accounts (${activeUsersCount} active) &middot; ${activeSessionsTotal} live session(s) across ${allRoleNames.length} staff roles.</p>
-            </div>
-            <div class="admin-action-group">
-              <a href="/admin/users" class="btn btn--primary">Open Users &amp; Roles</a>
-              <a href="/admin/mfa-setup" class="btn btn--secondary">My MFA Settings</a>
-            </div>
-          </div>
-        </section>`
-      : ''
-    }
-
   ${canManageSettings
       ? `<section class="admin-card">
           <div class="admin-card__header">
@@ -3797,18 +3768,32 @@ export function renderAdminSettingsView({
       : ''
     }
 
+
   ${canManageBackups
-      ? `<section class="admin-card">
+      ? `<section class="admin-card" aria-labelledby="backup-status-title">
           <div class="admin-card__header">
             <div>
-              <h2>Backups &amp; Data Export</h2>
-              <p class="muted" style="margin:0;font-size:0.85rem;">Portable JSON snapshot plus checksummed full backups with SHA-256 verification and re-evaluated restore.</p>
+              <h2 id="backup-status-title">Backups</h2>
+              <p class="muted" style="margin:0;font-size:0.85rem;">Company-owned copies of website content, media and records. Backups and their history are never deleted from this page.</p>
             </div>
-            <div class="admin-action-group">
-              <a href="/admin/api/backup/export.json" class="btn btn--secondary">Export JSON</a>
-              <button type="button" class="btn btn--primary js-action-btn" data-url="/admin/api/backups/create">Create Verified Backup</button>
-            </div>
+            <button type="button" class="btn btn--primary js-action-btn" data-url="/admin/api/backups/create">Create backup now</button>
           </div>
+          <dl class="lead-detail-dl crm-dl">
+            <div><dt>Last backup</dt><dd>${latest ? `${escapeHtml(formatPhoenixDateTime(latest.created_at, false))} <span class="badge ${backupTone}">${escapeHtml(latest.status)}</span>` : '<span class="badge badge--warn">None yet</span>'}</dd></div>
+            <div><dt>Last verified backup</dt><dd>${lastVerified ? escapeHtml(formatPhoenixDateTime(lastVerified.created_at, false)) : 'None yet'}</dd></div>
+            <div><dt>Backups on record</dt><dd>${escapeHtml(backupRuns.length)}${backupRuns.length >= 20 ? ' (latest 20 shown in history)' : ''}</dd></div>
+          </dl>
+        </section>`
+      : ''
+    }
+
+  <h2 class="admin-section-title" style="font-size:1rem;margin:1.5rem 0 0.75rem;">Advanced</h2>
+
+  ${canManageBackups
+      ? `<details class="admin-advanced" id="backup-history"${section === 'backups' ? ' open' : ''}>
+          <summary>Backup history, verification &amp; restore</summary>
+          <p class="muted" style="font-size:0.85rem;">Each backup is checked with a SHA-256 checksum. Restoring keeps newer inquiries and deletion records.</p>
+          <div class="admin-action-group" style="margin-bottom:0.75rem;"><a href="/admin/api/backup/export.json" class="btn btn--secondary btn--compact">Download JSON export</a></div>
           ${backupRuns.length > 0
         ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Full Backup Runs">
                    <table class="data-table" style="font-size:0.85rem;">
@@ -3835,18 +3820,12 @@ export function renderAdminSettingsView({
                  </div>`
         : '<div class="admin-empty-state">No full filesystem backups recorded yet.</div>'
       }
-        </section>`
-      : ''
-    }
-
-  ${canManageBackups
-      ? `<section class="admin-card">
-          <div class="admin-card__header">
-            <div>
-              <h2>Data Retention Schedule</h2>
-              <p class="muted" style="margin:0;font-size:0.85rem;">Policies marked <strong>Pending Client Approval</strong> never auto-delete data until approved.</p>
-            </div>
-            <button type="button" class="btn btn--secondary js-action-btn" data-url="/admin/api/retention/run" data-confirm-title="Run Retention Purge Sweep?" data-confirm="Execute deletion across explicitly approved retention categories only? Unapproved or legal-hold records remain protected.">Run Retention Sweep</button>
+        </details>
+        <details class="admin-advanced" id="retention"${section === 'retention' ? ' open' : ''}>
+          <summary>Data retention schedule</summary>
+          <div class="admin-card__header" style="margin-bottom:0.75rem;">
+            <p class="muted" style="margin:0;font-size:0.85rem;">Policies marked <strong>Pending Client Approval</strong> never delete data automatically.</p>
+            <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/retention/run" data-confirm-title="Run Retention Purge Sweep?" data-confirm="Execute deletion across explicitly approved retention categories only? Unapproved or legal-hold records remain protected.">Run retention sweep</button>
           </div>
           <div class="table-scroll" tabindex="0" role="region" aria-label="Retention Policies Table">
             <table class="data-table" style="font-size:0.84rem;">
@@ -3872,23 +3851,29 @@ export function renderAdminSettingsView({
               </tbody>
             </table>
           </div>
-        </section>`
+        </details>`
       : ''
     }
 
-  <details class="admin-accordion">
-    <summary>Role Access Overview (${allRoleNames.length} Roles)</summary>
-    <div class="table-scroll" tabindex="0" role="region" aria-label="Role Permission Matrix">
-      <table class="data-table" style="font-size:0.83rem;">
-        <thead><tr><th scope="col">Role</th><th scope="col">Granted Server-Side Permissions</th></tr></thead>
-        <tbody>
-          ${allRoleNames
-      .map(
-        (r) => `<tr><td><strong>${escapeHtml(getRoleDisplayLabel(r))}</strong></td><td><div class="perm-chip-list">${(rolePermissionMap[r] || []).map((p) => `<span class="perm-chip">${escapeHtml(p)}</span>`).join('')}</div></td></tr>`
-      )
-      .join('')}
-        </tbody>
-      </table>
-    </div>
-  </details>`;
+  ${delivery
+      ? `<details class="admin-advanced" id="delivery-history"${section === 'delivery' ? ' open' : ''}>
+          <summary>Delivery history (email notifications &amp; Freshsales)</summary>
+          ${renderDeliveryHistory(delivery)}
+        </details>`
+      : ''
+    }
+
+  ${system
+      ? `<details class="admin-advanced" id="system-status"${section === 'system' ? ' open' : ''}>
+          <summary>System status</summary>
+          <dl class="lead-detail-dl crm-dl">
+            <div><dt>Scheduled jobs</dt><dd><span class="badge ${system.schedulerStatus === 'healthy' ? 'badge--live' : 'badge--warn'}">${escapeHtml(system.schedulerStatus || 'ready')}</span> last run ${escapeHtml(formatPhoenixDateTime(system.schedulerLastSuccess))}</dd></div>
+            <div><dt>CRM</dt><dd>${system.externalCrm ? 'Freshsales delivery enabled' : 'Internal CRM (Freshsales disabled)'}</dd></div>
+            <div><dt>Email (Microsoft 365)</dt><dd>${system.mailConfigured ? 'Configured' : 'Not configured (optional)'}</dd></div>
+            <div><dt>Staff MFA</dt><dd>${system.mfaRequired ? 'Required' : '<span class="badge badge--warn">Not enforced</span>'} &middot; <a href="/admin/mfa-setup">My MFA settings</a></dd></div>
+          </dl>
+          <p class="muted" style="font-size:0.85rem;margin-bottom:0;">Staff accounts, roles and CRM access are managed in <a href="/admin/users">Users &amp; Roles</a>.</p>
+        </details>`
+      : ''
+    }`;
 }

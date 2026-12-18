@@ -30,6 +30,11 @@ const SNAPSHOT_TABLES = [
   'application_notes',
   'crm_delivery_queue',
   'notification_queue',
+  'crm_opportunities',
+  'crm_stage_history',
+  'crm_activities',
+  'crm_tasks',
+  'crm_notifications',
 ];
 
 const STORAGE_AREAS = ['originals', 'resumes', 'quarantine', 'publicMedia'];
@@ -306,7 +311,15 @@ export async function restoreFromBackup(db, { backupId, storagePaths, actor = nu
   } else {
     const { DatabaseSync } = await import('node:sqlite');
     const bakDb = new DatabaseSync(verify.dbPath, { readOnly: true });
-    readBakTable = (table) => bakDb.prepare(`SELECT * FROM ${table}`).all();
+    readBakTable = (table) => {
+      try {
+        return bakDb.prepare(`SELECT * FROM ${table}`).all();
+      } catch (err) {
+        // Backups taken before a table existed (e.g. pre-CRM backups) simply have nothing to restore for it.
+        if (/no such table/i.test(String(err?.message || ''))) return [];
+        throw err;
+      }
+    };
     closeBak = () => bakDb.close();
   }
 
@@ -401,6 +414,17 @@ export async function restoreFromBackup(db, { backupId, storagePaths, actor = nu
         if (alreadySentNotifs.has(n.notification_id)) n.status = 'sent';
         return n;
       });
+
+      // Internal CRM records (records linked to purged inquiries stay purged).
+      const notPurged = (r) => !r.inquiry_id || !purgedIds.has(r.inquiry_id);
+      await copyUpsert('crm_opportunities', 'opportunity_id', () => true, (o) => {
+        if (o.inquiry_id && purgedIds.has(o.inquiry_id)) o.inquiry_id = null;
+        return o;
+      });
+      await copyUpsert('crm_stage_history', 'history_id', (h) => !purgedIds.has(h.entity_id));
+      await copyUpsert('crm_activities', 'activity_id', notPurged);
+      await copyUpsert('crm_tasks', 'task_id', notPurged);
+      await copyUpsert('crm_notifications', 'notification_id');
     });
   } catch (err) {
     closeBak();

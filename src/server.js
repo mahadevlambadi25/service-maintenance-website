@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { buildStoragePaths, ENV, STORAGE_PATHS, validateSecurityConfig, isProductionEnvironment, isProductionDatabaseTarget, assertSafeDatabaseTarget } from './config.js';
+import { buildStoragePaths, ENV, STORAGE_PATHS, validateSecurityConfig, isProductionEnvironment, isProductionDatabaseTarget, assertSafeDatabaseTarget, getCrmProvider, isExternalCrmEnabled } from './config.js';
 import { getDb, logDbEvent } from './db/database.js';
 import { DEMO_USERS, seedDatabase } from './db/seed.js';
 import { randomToken } from './lib/crypto.js';
 import { handleAdminApi } from './routes/api-admin.js';
+import { handleCrmRoutes } from './routes/admin-crm.js';
 import { handlePublicApi } from './routes/api-public.js';
 import { handleAdminPages } from './routes/admin-pages.js';
 import { handlePublicRoute } from './routes/public.js';
@@ -85,7 +86,8 @@ export function createRequestHandler({ db, storagePaths = STORAGE_PATHS }) {
             storage: isS3StorageConfigured() ? 's3' : 'local',
             branch: ENV.NEON_BRANCH || 'local',
             integrations: {
-              freshsales: getFreshsalesStatus().mode,
+              crm: getCrmProvider(),
+              freshsales: isExternalCrmEnabled() ? getFreshsalesStatus().mode : 'disabled',
               m365_mail: getMailerStatus().configured ? 'configured' : 'unconfigured',
             },
           })
@@ -108,6 +110,7 @@ export function createRequestHandler({ db, storagePaths = STORAGE_PATHS }) {
       }
 
       if (await handlePublicApi(req, res, db, urlObj, storagePaths)) return;
+      if (await handleCrmRoutes(req, res, db, urlObj, nonce)) return;
       if (await handleAdminApi(req, res, db, urlObj, storagePaths)) return;
       if (await handleAdminPages(req, res, db, urlObj, nonce)) return;
       if (await handlePublicRoute(req, res, db, urlObj, nonce, storagePaths)) return;

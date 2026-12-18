@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { CONSENT_VERSION, ENV, PRIVACY_NOTICE_VERSION, SERVICE_FAMILIES, STORAGE_PATHS, UPLOAD_LIMITS } from '../config.js';
+import { CONSENT_VERSION, ENV, PRIVACY_NOTICE_VERSION, STORAGE_PATHS, UPLOAD_LIMITS, isExternalCrmEnabled } from '../config.js';
 import { generateUuid, sha256Hex, signHmac, verifyHmac } from '../lib/crypto.js';
 import { processPrivateDocumentUploadAsync } from '../lib/media-processor.js';
 import { parseRequestBody } from '../lib/multipart.js';
@@ -9,6 +9,7 @@ import { checkRateLimit } from '../services/auth.js';
 import { recordAnalyticsEvent } from '../services/analytics.js';
 import { processDeliveryQueues, scheduleBackgroundWork } from '../services/delivery-worker.js';
 import { createObjectStore } from '../services/object-store.js';
+import { isUniqueViolation, onLeadCreated, resolveCustomerRecords, resolveRouting } from '../services/crm.js';
 
 function createSignedUploadToken(payload) {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -72,15 +73,6 @@ function sendFormOutcome(req, res, status, data, headers = {}) {
   res.end(
     `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Submission Notice | Service Maintenance</title><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/main.css"></head><body><main class="section"><div class="container"><h1>Submission Notice</h1><p>${String(data.message || 'Please check your entries.').replace(/</g, '&lt;')}</p>${errList}<p>Use your browser Back button to keep your entries, or call <a href="tel:+14804239196">(480) 423-9196</a>.</p><p><a href="/contact/" class="btn btn--secondary">Contact options</a></p></div></main></body></html>`
   );
-}
-
-function resolveRouting(serviceFamily) {
-  const found = SERVICE_FAMILIES.find((s) => s.id === serviceFamily);
-  if (!found) return { queue: 'general_monitored', owner: 'Operations Administrator' };
-  if (found.queue === 'day_porter_sales') return { queue: 'day_porter_sales', owner: 'Day Porter Manager / Sales' };
-  if (found.queue === 'operations_admin') return { queue: 'operations_admin', owner: 'Operations Administrator' };
-  if (found.queue === 'sales_estimating') return { queue: 'sales_estimating', owner: 'Sales / Estimating Queue' };
-  return { queue: 'general_monitored', owner: 'Operations Administrator' };
 }
 
 export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORAGE_PATHS) {
@@ -404,8 +396,8 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
           `INSERT INTO inquiries (
             inquiry_id, idempotency_key, payload_hash, inquiry_kind, classification,
             account_id, contact_id, property_id, service_family, routing_queue,
-            assigned_owner, status, payload_json, attribution_json, sla_target_at, received_at, updated_at
-          ) VALUES (?, ?, ?, 'new_business', ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?)`
+            assigned_owner, status, payload_json, attribution_json, sla_target_at, received_at, updated_at, source, priority
+          ) VALUES (?, ?, ?, 'new_business', ?, ?, ?, ?, ?, ?, ?, 'received', ?, ?, ?, ?, ?, 'website_quote_form', ?)`
         ).run(
           inquiryId,
           idempotencyKey,
@@ -421,7 +413,8 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
           JSON.stringify(attribution),
           slaTarget,
           nowIso,
-          nowIso
+          nowIso,
+          validation.data.desired_timing === 'time-sensitive' ? 'high' : 'normal'
         );
 
         for (const pf of processedFiles) {
@@ -431,11 +424,16 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
           ).run(generateUuid(), inquiryId, pf.object_id, pf.storage_key, pf.original_name, pf.mime_type, pf.byte_size, pf.scan_state, nowIso);
         }
 
+        // Internal CRM record (timeline + in-app notifications) is written in the same transaction.
+        await onLeadCreated(tx, { inquiryId });
+
         if (classification === 'valid') {
-          await tx.prepare(
-            `INSERT INTO crm_delivery_queue (delivery_id, inquiry_id, target_system, status, attempts, max_attempts, next_attempt_at, created_at, updated_at)
-             VALUES (?, ?, 'freshsales', 'pending', 0, 3, ?, ?, ?)`
-          ).run(generateUuid(), inquiryId, nowIso, nowIso, nowIso);
+          if (isExternalCrmEnabled()) {
+            await tx.prepare(
+              `INSERT INTO crm_delivery_queue (delivery_id, inquiry_id, target_system, status, attempts, max_attempts, next_attempt_at, created_at, updated_at)
+               VALUES (?, ?, 'freshsales', 'pending', 0, 3, ?, ?, ?)`
+            ).run(generateUuid(), inquiryId, nowIso, nowIso, nowIso);
+          }
 
           await tx.prepare(
             `INSERT INTO notification_queue (notification_id, domain, reference_id, recipient_role, recipient_target, reply_to, subject, body_summary, status, attempts, next_attempt_at, created_at, updated_at)
@@ -446,7 +444,7 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
             routing.owner,
             validation.data.email || null,
             `New commercial inquiry (${validation.data.service_needed}) — ${inquiryId.slice(0, 8)}`,
-            `Inquiry ${inquiryId} for ${validation.data.property_city_or_zip} routed to ${routing.queue}. Review in Freshsales/Dashboard.`,
+            `Inquiry ${inquiryId} for ${validation.data.property_city_or_zip} routed to ${routing.queue}. Review in the Admin CRM.`,
             nowIso,
             nowIso,
             nowIso
@@ -469,6 +467,18 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
         }
       });
     } catch (err) {
+      if (isUniqueViolation(err)) {
+        const raced = await db.prepare('SELECT inquiry_id, payload_hash FROM inquiries WHERE idempotency_key = ?').get(idempotencyKey);
+        if (raced && raced.payload_hash === payloadHash) {
+          sendJson(res, 200, {
+            ok: true,
+            status: 'accepted_idempotent_replay',
+            inquiry_id: raced.inquiry_id,
+            redirect_url: `/thank-you/?ref=${encodeURIComponent(raced.inquiry_id)}&kind=new_business`,
+          });
+          return true;
+        }
+      }
       sendJson(res, 503, { ok: false, code: 'storage_unavailable', message: 'Unable to store request right now. Please call (480) 423-9196.' });
       return true;
     }
@@ -527,44 +537,52 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
 
     try {
       await db.transaction(async (tx) => {
-        let account = await tx.prepare('SELECT * FROM accounts WHERE LOWER(organization_name) = LOWER(?)').get(validation.data.company);
-        if (!account) {
-          account = { account_id: generateUuid() };
-          await tx.prepare('INSERT INTO accounts (account_id, organization_name, verified_ownership, created_at) VALUES (?, ?, 1, ?)').run(
-            account.account_id,
-            validation.data.company,
-            nowIso
-          );
-        }
-
-        const normPhone = normalizePhone(validation.data.telephone);
-        const contactId = generateUuid();
-        await tx.prepare(
-          `INSERT INTO contacts (contact_id, account_id, name, email, phone, preferred_method, consent_marketing, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
-        ).run(contactId, account.account_id, validation.data.name, validation.data.email || null, normPhone || null, validation.data.preferred_contact_method, nowIso);
-
-        const propId = generateUuid();
-        await tx.prepare(`INSERT INTO properties (property_id, account_id, site_label, city_or_zip, property_type, created_at) VALUES (?, ?, ?, ?, 'commercial', ?)`).run(
-          propId,
-          account.account_id,
-          validation.data.property,
-          validation.data.property,
-          nowIso
-        );
+        // Existing customer: reuse the company, the same contact (email/phone) and the same named property.
+        const rec = await resolveCustomerRecords(tx, {
+          company: validation.data.company,
+          verifiedOwnership: 1,
+          name: validation.data.name,
+          email: validation.data.email || '',
+          phone: validation.data.telephone,
+          preferredMethod: validation.data.preferred_contact_method,
+          siteLabel: validation.data.property,
+          cityOrZip: validation.data.property,
+          propertyType: 'commercial',
+          propertyMatch: 'label',
+          nowIso,
+        });
+        const account = rec.account;
+        const contactId = rec.contact.contact_id;
+        const propId = rec.property.property_id;
 
         await tx.prepare(
           `INSERT INTO inquiries (
             inquiry_id, idempotency_key, payload_hash, inquiry_kind, classification,
             account_id, contact_id, property_id, service_family, routing_queue,
-            assigned_owner, status, payload_json, attribution_json, received_at, updated_at
-          ) VALUES (?, ?, ?, 'existing_service', 'existing_service', ?, ?, ?, 'existing-service', 'service_operations', 'Operations Queue', 'received', ?, '{}', ?, ?)`
-        ).run(inquiryId, idempotencyKey, payloadHash, account.account_id, contactId, propId, JSON.stringify(validation.data), nowIso, nowIso);
+            assigned_owner, status, payload_json, attribution_json, received_at, updated_at, source, priority
+          ) VALUES (?, ?, ?, 'existing_service', 'existing_service', ?, ?, ?, 'existing-service', 'service_operations', 'Operations Queue', 'received', ?, '{}', ?, ?, 'website_service_request', ?)`
+        ).run(
+          inquiryId,
+          idempotencyKey,
+          payloadHash,
+          account.account_id,
+          contactId,
+          propId,
+          JSON.stringify(validation.data),
+          nowIso,
+          nowIso,
+          validation.data.urgency === 'time-sensitive' ? 'urgent' : validation.data.urgency === 'priority' ? 'high' : 'normal'
+        );
 
-        await tx.prepare(
-          `INSERT INTO crm_delivery_queue (delivery_id, inquiry_id, target_system, status, attempts, max_attempts, next_attempt_at, created_at, updated_at)
-           VALUES (?, ?, 'freshsales', 'pending', 0, 3, ?, ?, ?)`
-        ).run(generateUuid(), inquiryId, nowIso, nowIso, nowIso);
+        // Service requests go to Operations in the internal CRM; they never become sales opportunities automatically.
+        await onLeadCreated(tx, { inquiryId });
+
+        if (isExternalCrmEnabled()) {
+          await tx.prepare(
+            `INSERT INTO crm_delivery_queue (delivery_id, inquiry_id, target_system, status, attempts, max_attempts, next_attempt_at, created_at, updated_at)
+             VALUES (?, ?, 'freshsales', 'pending', 0, 3, ?, ?, ?)`
+          ).run(generateUuid(), inquiryId, nowIso, nowIso, nowIso);
+        }
 
         await tx.prepare(
           `INSERT INTO notification_queue (notification_id, domain, reference_id, recipient_role, recipient_target, reply_to, subject, body_summary, status, attempts, next_attempt_at, created_at, updated_at)
@@ -587,7 +605,19 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
           consent_mode: 'server_confirmed',
         });
       });
-    } catch {
+    } catch (err) {
+      if (isUniqueViolation(err)) {
+        const raced = await db.prepare('SELECT inquiry_id, payload_hash FROM inquiries WHERE idempotency_key = ?').get(idempotencyKey);
+        if (raced && raced.payload_hash === payloadHash) {
+          sendJson(res, 200, {
+            ok: true,
+            status: 'accepted_idempotent_replay',
+            inquiry_id: raced.inquiry_id,
+            redirect_url: `/thank-you/?ref=${encodeURIComponent(raced.inquiry_id)}&kind=existing_service`,
+          });
+          return true;
+        }
+      }
       sendJson(res, 503, { ok: false, code: 'storage_unavailable', message: 'Storage unavailable. Please call (480) 423-9196.' });
       return true;
     }

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { ENV, ROLES, STORAGE_PATHS, UPLOAD_LIMITS } from '../config.js';
+import { ENV, ROLES, STORAGE_PATHS, UPLOAD_LIMITS, isExternalCrmEnabled } from '../config.js';
 import { generateTotpSecret, generateUuid, hashPassword, randomToken } from '../lib/crypto.js';
 import { processPrivateDocumentUploadAsync, processProjectImageUploadAsync } from '../lib/media-processor.js';
 import { parseRequestBody } from '../lib/multipart.js';
@@ -61,6 +61,7 @@ import { bumpPublicCache, detectCampaignSlotConflicts, runScheduleEvaluation } f
 import { recordAnalyticsEvent } from '../services/analytics.js';
 import { createFullBackup, restoreFromBackup, verifyBackupIntegrity } from '../services/backup-service.js';
 import { setCrmFaultMode, syncDealMilestoneToFreshsales } from '../services/crm-adapter.js';
+import { logActivity, recordLeadMilestone } from '../services/crm.js';
 import { getMailerStatus, sendEmailViaMicrosoftGraph } from '../services/mailer.js';
 import { processDeliveryQueues } from '../services/delivery-worker.js';
 import { createObjectStore } from '../services/object-store.js';
@@ -2064,6 +2065,13 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 403, { ok: false, message: 'Forbidden' });
       return true;
     }
+    if (!isExternalCrmEnabled()) {
+      sendJson(res, 409, {
+        ok: false,
+        message: 'External CRM delivery is disabled: the internal Admin CRM is the system of record. Historical queue records are kept for reference only.',
+      });
+      return true;
+    }
     (await db.prepare(`UPDATE crm_delivery_queue SET status = 'pending', attempts = 0, next_attempt_at = ?, updated_at = ? WHERE delivery_id = ?`).run(
       nowIso,
       nowIso,
@@ -2108,7 +2116,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     }
 
     const allowedClassifications = ['valid', 'existing_service', 'spam', 'job', 'vendor', 'out_of_area', 'test'];
-    const allowedStatuses = ['received', 'qualified', 'proposal_sent', 'closed_won', 'disqualified'];
+    const allowedStatuses = ['received', 'contacted', 'qualified', 'proposal_sent', 'negotiation', 'closed_won', 'closed_lost', 'disqualified', 'resolved'];
     const nextClassification = String(fields.classification || existingInquiry.classification);
     const nextStatus = String(fields.status || existingInquiry.status);
 
@@ -2127,7 +2135,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       nextDealValue = parsedVal;
     }
 
-    (await db.prepare(`UPDATE inquiries SET classification = ?, status = ?, deal_value = ?, updated_at = ? WHERE inquiry_id = ?`).run(
+    (await db.prepare(`UPDATE inquiries SET classification = ?, status = ?, deal_value = ?, crm_version = crm_version + 1, updated_at = ? WHERE inquiry_id = ?`).run(
       nextClassification,
       nextStatus,
       nextDealValue,
@@ -2135,86 +2143,80 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       inqStatusMatch[1]
     ));
 
+    if (nextStatus !== existingInquiry.status) {
+      await db
+        .prepare(
+          `INSERT INTO crm_stage_history (history_id, entity_type, entity_id, from_stage, to_stage, actor_id, actor_name, note, created_at)
+           VALUES (?, 'lead', ?, ?, ?, ?, ?, NULL, ?)`
+        )
+        .run(generateUuid(), inqStatusMatch[1], existingInquiry.status, nextStatus, session.user_id, session.full_name, nowIso);
+    }
+    if (nextStatus !== existingInquiry.status || nextClassification !== existingInquiry.classification) {
+      await logActivity(db, {
+        subject: `Lead updated: status ${nextStatus}, classification ${nextClassification}`,
+        ctx: {
+          account_id: existingInquiry.account_id,
+          contact_id: existingInquiry.contact_id,
+          property_id: existingInquiry.property_id,
+          inquiry_id: existingInquiry.inquiry_id,
+        },
+        actor: session,
+      });
+    }
+
     let milestoneRecorded = null;
     let crmSync = null;
-    const milestoneMap = {
-      qualified: { eventName: 'qualified_lead', column: 'milestone_qualified_at' },
-      proposal_sent: { eventName: 'proposal_sent', column: 'milestone_proposal_at' },
-      closed_won: { eventName: 'closed_won', column: 'milestone_won_at' },
-    };
+    const milestoneStages = ['qualified', 'proposal_sent', 'closed_won'];
+    if (nextClassification === 'valid' && existingInquiry.inquiry_kind === 'new_business' && milestoneStages.includes(nextStatus)) {
+      milestoneRecorded = await recordLeadMilestone(db, { ...existingInquiry, classification: nextClassification }, nextStatus, nowIso);
 
-    const milestoneInfo = milestoneMap[nextStatus];
-    if (nextClassification === 'valid' && existingInquiry.inquiry_kind === 'new_business' && milestoneInfo) {
-      if (!existingInquiry[milestoneInfo.column]) {
-        let attr = {};
-        try {
-          attr = existingInquiry.attribution_json ? JSON.parse(existingInquiry.attribution_json) : {};
-        } catch {
-          attr = {};
-        }
-        const acq = attr.acquisition_utms && typeof attr.acquisition_utms === 'object' ? attr.acquisition_utms : attr;
-        await recordAnalyticsEvent(db, {
-          event_name: milestoneInfo.eventName,
-          page_type: 'crm_pipeline',
-          service_id: existingInquiry.service_family,
-          acquisition_utm_source: acq.utm_source || null,
-          acquisition_utm_medium: acq.utm_medium || null,
-          acquisition_utm_campaign: acq.utm_campaign || null,
-          acquisition_utm_content: acq.utm_content || null,
-          consent_mode: 'first_party_crm',
-        });
-        await db.prepare(`UPDATE inquiries SET ${milestoneInfo.column} = ?, updated_at = ? WHERE inquiry_id = ?`).run(
-          nowIso,
-          nowIso,
-          inqStatusMatch[1]
-        );
-        milestoneRecorded = milestoneInfo.eventName;
-      }
+      // Optional external Freshsales deal sync: only when CRM_PROVIDER=freshsales is deliberately enabled.
+      if (isExternalCrmEnabled()) {
+        const updatedInquiry = await db.prepare(`SELECT * FROM inquiries WHERE inquiry_id = ?`).get(inqStatusMatch[1]);
+        const account = await db.prepare(`SELECT * FROM accounts WHERE account_id = ?`).get(updatedInquiry.account_id);
+        const contact = await db.prepare(`SELECT * FROM contacts WHERE contact_id = ?`).get(updatedInquiry.contact_id);
+        const property = updatedInquiry.property_id
+          ? (await db.prepare(`SELECT * FROM properties WHERE property_id = ?`).get(updatedInquiry.property_id))
+          : null;
 
-      const updatedInquiry = await db.prepare(`SELECT * FROM inquiries WHERE inquiry_id = ?`).get(inqStatusMatch[1]);
-      const account = await db.prepare(`SELECT * FROM accounts WHERE account_id = ?`).get(updatedInquiry.account_id);
-      const contact = await db.prepare(`SELECT * FROM contacts WHERE contact_id = ?`).get(updatedInquiry.contact_id);
-      const property = updatedInquiry.property_id
-        ? (await db.prepare(`SELECT * FROM properties WHERE property_id = ?`).get(updatedInquiry.property_id))
-        : null;
-
-      crmSync = await syncDealMilestoneToFreshsales({
-        inquiry: updatedInquiry,
-        account,
-        contact,
-        property,
-        milestone: nextStatus,
-        dealValue: nextDealValue,
-      });
-
-      if (crmSync.ok) {
-        if (crmSync.crmDealId) {
-          (await db.prepare(`UPDATE inquiries SET crm_deal_id = ?, updated_at = ? WHERE inquiry_id = ?`).run(
-            crmSync.crmDealId,
-            nowIso,
-            inqStatusMatch[1]
-          ));
-        }
-        if (account && crmSync.crmAccountId) {
-          (await db.prepare(`UPDATE accounts SET crm_account_id = ? WHERE account_id = ?`).run(crmSync.crmAccountId, account.account_id));
-        }
-        if (contact && crmSync.crmContactId) {
-          (await db.prepare(`UPDATE contacts SET crm_contact_id = ? WHERE contact_id = ?`).run(crmSync.crmContactId, contact.contact_id));
-        }
-        if (crmSync.crmNoteId) {
-          (await db.prepare(`UPDATE inquiries SET crm_note_id = ? WHERE inquiry_id = ?`).run(crmSync.crmNoteId, inqStatusMatch[1]));
-        }
-        if (property && crmSync.crmPropertyNoteId) {
-          (await db.prepare(`UPDATE properties SET crm_property_note_id = ? WHERE property_id = ?`).run(
-            crmSync.crmPropertyNoteId,
-            property.property_id
-          ));
-        }
-      } else {
-        await recordAudit(db, session, 'crm', 'deal_sync_failed', 'inquiry', inqStatusMatch[1], {
+        crmSync = await syncDealMilestoneToFreshsales({
+          inquiry: updatedInquiry,
+          account,
+          contact,
+          property,
           milestone: nextStatus,
-          error: crmSync.error,
+          dealValue: nextDealValue,
         });
+
+        if (crmSync.ok) {
+          if (crmSync.crmDealId) {
+            (await db.prepare(`UPDATE inquiries SET crm_deal_id = ?, updated_at = ? WHERE inquiry_id = ?`).run(
+              crmSync.crmDealId,
+              nowIso,
+              inqStatusMatch[1]
+            ));
+          }
+          if (account && crmSync.crmAccountId) {
+            (await db.prepare(`UPDATE accounts SET crm_account_id = ? WHERE account_id = ?`).run(crmSync.crmAccountId, account.account_id));
+          }
+          if (contact && crmSync.crmContactId) {
+            (await db.prepare(`UPDATE contacts SET crm_contact_id = ? WHERE contact_id = ?`).run(crmSync.crmContactId, contact.contact_id));
+          }
+          if (crmSync.crmNoteId) {
+            (await db.prepare(`UPDATE inquiries SET crm_note_id = ? WHERE inquiry_id = ?`).run(crmSync.crmNoteId, inqStatusMatch[1]));
+          }
+          if (property && crmSync.crmPropertyNoteId) {
+            (await db.prepare(`UPDATE properties SET crm_property_note_id = ? WHERE property_id = ?`).run(
+              crmSync.crmPropertyNoteId,
+              property.property_id
+            ));
+          }
+        } else {
+          await recordAudit(db, session, 'crm', 'deal_sync_failed', 'inquiry', inqStatusMatch[1], {
+            milestone: nextStatus,
+            error: crmSync.error,
+          });
+        }
       }
     }
 

@@ -124,6 +124,20 @@ export function isExternalDeliveryDisabled(env = process.env) {
   return String(env.DISABLE_EXTERNAL_DELIVERY || '').trim().toLowerCase() === 'true';
 }
 
+/**
+ * CRM system of record. The internal Admin Panel CRM is the default and authoritative store.
+ * External Freshsales delivery is OFF unless CRM_PROVIDER=freshsales is set deliberately; the
+ * adapter, queue table and historical queue rows are preserved but no new rows are queued and
+ * existing rows are never replayed automatically while the internal CRM is active.
+ */
+export function getCrmProvider(env = process.env) {
+  return String(env.CRM_PROVIDER || '').trim().toLowerCase() === 'freshsales' ? 'freshsales' : 'internal';
+}
+
+export function isExternalCrmEnabled(env = process.env) {
+  return getCrmProvider(env) === 'freshsales';
+}
+
 export function isAdminMfaRequired(env = process.env) {
   const raw = String(env.ADMIN_MFA_REQUIRED ?? '').trim().toLowerCase();
   return raw === 'true' || raw === '1' || raw === 'yes';

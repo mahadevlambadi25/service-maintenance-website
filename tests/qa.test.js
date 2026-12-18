@@ -17,6 +17,10 @@ import { ROLE_PERMISSION_MAP, PERMISSIONS as P } from '../src/services/auth.js';
 import { runScheduleEvaluation } from '../src/services/campaign-engine.js';
 import { CATALOG_PAGE_IDS, LEGACY_SERVICE_MAP, SERVICE_CATEGORIES } from '../src/content/service-catalog.js';
 
+// This suite exercises the preserved, optional Freshsales adapter path, so it opts in explicitly.
+// The default (internal CRM, no external delivery) is covered by tests/crm.test.js.
+process.env.CRM_PROVIDER = 'freshsales';
+
 const DAY_MS = 86_400_000;
 const phoenixFromNow = (ms) => utcIsoToPhoenixInput(new Date(Date.now() + ms).toISOString());
 
@@ -41,7 +45,7 @@ const ADMIN_PAGE_GUARDS = {
   '/admin/campaigns': [P.MANAGE_CAMPAIGNS, P.PUBLISH_CAMPAIGNS],
   '/admin/projects': [P.EDIT_PROJECTS, P.UPLOAD_PROJECT_MEDIA, P.PUBLISH_PROJECTS],
   '/admin/jobs': [P.MANAGE_VACANCIES, P.REVIEW_APPLICATIONS],
-  '/admin/leads': [P.MANAGE_LEADS_CRM],
+  '/admin/crm': [P.MANAGE_LEADS_CRM], // internal CRM (legacy /admin/leads redirects here)
   '/admin/reviews': [P.APPROVE_CONTENT, P.PUBLISH_CONTENT, P.VIEW_AUDIT],
   '/admin/analytics': [P.VIEW_ANALYTICS, P.MANAGE_LEADS_CRM, P.MANAGE_VACANCIES, P.REVIEW_APPLICATIONS],
   '/admin/users': [P.MANAGE_USERS],

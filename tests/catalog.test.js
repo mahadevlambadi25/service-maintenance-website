@@ -166,7 +166,8 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
   });
 
   await t.test('FORMS + CRM: HOA property type and catalog/legacy ids stored as submitted; Freshsales payload shape', async () => {
-    const saved = { d: process.env.FRESHSALES_DOMAIN, k: process.env.FRESHSALES_API_KEY };
+    const saved = { d: process.env.FRESHSALES_DOMAIN, k: process.env.FRESHSALES_API_KEY, p: process.env.CRM_PROVIDER };
+    process.env.CRM_PROVIDER = 'freshsales'; // optional external adapter path (internal CRM is the default)
     process.env.FRESHSALES_DOMAIN = 'catalog-test.myfreshworks.com';
     process.env.FRESHSALES_API_KEY = 'fs-catalog-key';
     const calls = [];
@@ -242,6 +243,7 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
       setCrmFetch(null);
       if (saved.d === undefined) delete process.env.FRESHSALES_DOMAIN; else process.env.FRESHSALES_DOMAIN = saved.d;
       if (saved.k === undefined) delete process.env.FRESHSALES_API_KEY; else process.env.FRESHSALES_API_KEY = saved.k;
+      if (saved.p === undefined) delete process.env.CRM_PROVIDER; else process.env.CRM_PROVIDER = saved.p;
     }
   });
 

@@ -27,7 +27,7 @@ import {
 } from '../services/auth.js';
 import { getAnalyticsSummary } from '../services/analytics.js';
 import { detectCampaignSlotConflicts, resolveActiveCampaigns } from '../services/campaign-engine.js';
-import { getCrmFaultMode } from '../services/crm-adapter.js';
+import { countUnreadNotifications } from '../services/crm.js';
 import { getMailerStatus } from '../services/mailer.js';
 import * as AdminViews from '../views/admin-views.js';
 import { renderPublicLayout } from '../views/layout.js';
@@ -384,11 +384,15 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     return true;
   }
 
+  const crmUnread = hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)
+    ? await countUnreadNotifications(db, session.user_id).catch(() => 0)
+    : null;
   const renderShell = (opts) =>
     AdminViews.renderAdminShell({
       user: session,
       csrfToken: session.csrf_token,
       nonce,
+      crmUnread,
       ...opts,
     });
 
@@ -611,7 +615,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       quickActions.push({ label: 'Review Assigned Applicants', href: '/admin/jobs?tab=applications', primary: quickActions.length === 0 });
     }
     if (hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)) {
-      quickActions.push({ label: 'View Commercial Leads', href: '/admin/leads', primary: false });
+      quickActions.push({ label: 'Open CRM', href: '/admin/crm', primary: false });
     }
     if (hasPermission(session, PERMISSIONS.VIEW_ANALYTICS) && !hasPermission(session, PERMISSIONS.MANAGE_USERS)) {
       quickActions.push({ label: 'Open Performance Reports', href: '/admin/analytics', primary: quickActions.length === 0 });
@@ -1242,69 +1246,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     return true;
   }
 
-  // 8. Leads & CRM Operations (with search, filter, pagination & secure inquiry attachments)
-  if (pathname === '/admin/leads') {
-    if (!hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)) {
-      forbidden(res, session, session.csrf_token, nonce);
-      return true;
-    }
-    const q = String(urlObj.searchParams.get('q') || '').trim().toLowerCase();
-    const classFilter = String(urlObj.searchParams.get('classification') || '').trim();
-    const statusFilter = String(urlObj.searchParams.get('status') || '').trim();
-
-    const allInquiries = await db
-      .prepare(
-        `SELECT i.*, a.organization_name as org_name, p.city_or_zip as prop_loc
-         FROM inquiries i
-         JOIN accounts a ON a.account_id = i.account_id
-         LEFT JOIN properties p ON p.property_id = i.property_id
-         ORDER BY i.received_at DESC`
-      )
-      .all();
-
-    const filteredInquiries = allInquiries.filter((inq) => {
-      if (classFilter && inq.classification !== classFilter) return false;
-      if (statusFilter && inq.status !== statusFilter) return false;
-      if (q && !`${inq.inquiry_id} ${inq.org_name} ${inq.prop_loc || ''} ${inq.service_family}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-    const pagedInquiries = paginateRows(filteredInquiries, urlObj.searchParams.get('page') || '1', 20);
-
-    const inquiryAttachments = {};
-    for (const inq of pagedInquiries.items) {
-      inquiryAttachments[inq.inquiry_id] = await db
-        .prepare('SELECT attachment_id, inquiry_id, original_name, mime_type, byte_size, scan_state, created_at FROM inquiry_attachments WHERE inquiry_id = ?')
-        .all(inq.inquiry_id);
-    }
-
-    const crmQueue = await db.prepare('SELECT * FROM crm_delivery_queue ORDER BY created_at DESC LIMIT 50').all();
-    const notifications = await db.prepare(`SELECT * FROM notification_queue WHERE domain != 'hiring' ORDER BY created_at DESC LIMIT 50`).all();
-    const rawLeadsTab = String(urlObj.searchParams.get('tab') || '').trim();
-    const leadsTab = rawLeadsTab === 'queues' ? 'queues' : 'inquiries';
-
-    sendHtml(
-      res,
-      200,
-      renderShell({
-        title: 'Leads & CRM Queue',
-        subtitle: 'Monitor commercial inquiries, replay Freshsales/M365 deliveries, and download inquiry attachments.',
-        currentSection: 'leads',
-        bodyHtml: AdminViews.renderAdminLeadsView({
-          tab: leadsTab,
-          inquiries: pagedInquiries.items,
-          inquiriesMeta: pagedInquiries,
-          allInquiriesCount: allInquiries.length,
-          inquiryAttachments,
-          filters: { q, classification: classFilter, status: statusFilter },
-          crmQueue,
-          notifications,
-          crmFaultMode: getCrmFaultMode(),
-          csrfToken: session.csrf_token,
-        }),
-      })
-    );
-    return true;
-  }
+  // 8. Leads & CRM: served by src/routes/admin-crm.js (/admin/crm/*; /admin/leads redirects there).
 
   // 9. Reviews & Activity
   if (pathname === '/admin/reviews') {

@@ -19,6 +19,10 @@ import { setCustomS3Client } from '../src/services/object-store.js';
 import { S3Client } from '@aws-sdk/client-s3';
 import { utcIsoToPhoenixInput } from '../src/lib/time.js';
 
+// This suite exercises the preserved, optional Freshsales adapter path, so it opts in explicitly.
+// The default (internal CRM, no external delivery) is covered by tests/crm.test.js.
+process.env.CRM_PROVIDER = 'freshsales';
+
 // Phoenix "YYYY-MM-DDTHH:MM" relative to the real clock, so schedule tests never expire.
 const DAY_MS = 86_400_000;
 const phoenixInputFromNow = (offsetMs) => utcIsoToPhoenixInput(new Date(Date.now() + offsetMs).toISOString());
@@ -1169,8 +1173,9 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     assert.ok(projectsFilteredHtml.includes('id="prj-q"'));
 
     const leadsQueuesHtml = await (await fetch(`${baseUrl}/admin/leads?tab=queues`, { headers: { Cookie: admin.cookie } })).text();
-    assert.ok(leadsQueuesHtml.includes('Freshsales CRM Delivery Queue'));
-    assert.ok(leadsQueuesHtml.includes('M365 Notification Dispatch Queue'));
+    // /admin/leads now redirects to the internal CRM (/admin/crm/queues)
+    assert.ok(leadsQueuesHtml.includes('Freshsales delivery history'));
+    assert.ok(leadsQueuesHtml.includes('Email notification queue'));
   });
 
   await t.test('PHASE-3-JOBS: Vacancy edit, Phoenix schedule evaluation, applicant search/pagination & resume replace/delete', async () => {

@@ -469,13 +469,13 @@ export function renderAdminMfaSetupPage({
 </html>`;
 }
 
-export function renderAdminShell({ title, subtitle = '', user, csrfToken, currentSection, bodyHtml, nonce = '', flash = '' }) {
+export function renderAdminShell({ title, subtitle = '', user, csrfToken, currentSection, bodyHtml, nonce = '', flash = '', crmUnread = null }) {
   const navIcons = {
     overview: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>',
     pages: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
     projects: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
     campaigns: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2l3 6 6 .9-4.5 4.3 1.1 6.3L12 16.5 6.4 19.5l1.1-6.3L3 8.9 9 8z"/></svg>',
-    leads: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    crm: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     jobs: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>',
     analytics: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
     reviews: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
@@ -488,7 +488,7 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
     { id: 'pages', href: '/admin/pages', label: 'Pages & Content', show: hasPermission(user, PERMISSIONS.VIEW_CONTENT) || hasPermission(user, PERMISSIONS.EDIT_CONTENT) },
     { id: 'projects', href: '/admin/projects', label: 'Projects & Media', show: hasPermission(user, PERMISSIONS.EDIT_PROJECTS) || hasPermission(user, PERMISSIONS.UPLOAD_PROJECT_MEDIA) || hasPermission(user, PERMISSIONS.PUBLISH_PROJECTS) },
     { id: 'campaigns', href: '/admin/campaigns', label: 'Seasonal Campaigns', show: hasPermission(user, PERMISSIONS.MANAGE_CAMPAIGNS) || hasPermission(user, PERMISSIONS.PUBLISH_CAMPAIGNS) },
-    { id: 'leads', href: '/admin/leads', label: 'Leads & CRM Queue', show: hasPermission(user, PERMISSIONS.MANAGE_LEADS_CRM) },
+    { id: 'crm', href: '/admin/crm', label: 'CRM', show: hasPermission(user, PERMISSIONS.MANAGE_LEADS_CRM) },
     { id: 'jobs', href: '/admin/jobs', label: 'Careers & Applications', show: hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
     { id: 'analytics', href: '/admin/analytics', label: 'Analytics & Reports', show: hasPermission(user, PERMISSIONS.VIEW_ANALYTICS) || hasPermission(user, PERMISSIONS.MANAGE_LEADS_CRM) || hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
     { id: 'reviews', href: '/admin/reviews', label: 'Reviews & Activity', show: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(user, PERMISSIONS.VIEW_AUDIT) },
@@ -550,6 +550,9 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
           ${subtitle ? `<p class="admin-topbar__subtitle">${escapeHtml(subtitle)}</p>` : ''}
         </div>
         <div class="admin-topbar__meta">
+          ${crmUnread !== null && crmUnread !== undefined
+      ? `<a href="/admin/crm/notifications" class="admin-meta-pill admin-notif-pill" aria-label="CRM notifications: ${escapeHtml(crmUnread)} unread">Notifications${Number(crmUnread) > 0 ? ` <span class="badge badge--warn">${escapeHtml(crmUnread)}</span>` : ''}</a>`
+      : ''}
           <span class="admin-meta-pill">America/Phoenix &middot; ${escapeHtml(formatPhoenixDateTime(new Date(), false))}</span>
         </div>
       </header>
@@ -2982,292 +2985,6 @@ export function renderAdminJobsView({
       }
   </div>
   ` : ''}`;
-}
-
-export function renderAdminLeadsView({
-  tab = 'inquiries',
-  inquiries,
-  inquiriesMeta = null,
-  allInquiriesCount = 0,
-  inquiryAttachments = {},
-  filters = {},
-  crmQueue = [],
-  notifications = [],
-  crmFaultMode,
-  csrfToken,
-}) {
-  const queueAlertCount =
-    crmQueue.filter((q) => q.status === 'failed_review' || q.status === 'pending').length +
-    notifications.filter((n) => n.status !== 'sent').length;
-
-  const KIND_LABELS = {
-    new_business: 'New Proposal',
-    existing_service: 'Service Request',
-  };
-  const STAGE_LABELS = {
-    received: 'Received',
-    qualified: 'Qualified',
-    proposal_sent: 'Proposal Sent',
-    closed_won: 'Closed Won',
-    disqualified: 'Disqualified',
-  };
-  const CLASS_LABELS = {
-    valid: 'Valid Lead',
-    existing_service: 'Existing Service',
-    spam: 'Spam',
-    job: 'Job Inquiry',
-    vendor: 'Vendor',
-    out_of_area: 'Out of Area',
-    test: 'Test',
-  };
-  const formatSlug = (s) =>
-    String(s || '')
-      .replace(/[-_]+/g, ' ')
-      .replace(/\b\w/g, (c) => c.toUpperCase());
-
-  const parseLeadPayload = (inq) => {
-    try {
-      return JSON.parse(inq.payload_json || '{}');
-    } catch {
-      return {};
-    }
-  };
-
-  return `
-  <nav class="admin-tabs" aria-label="Leads & CRM sections">
-    <a href="/admin/leads?tab=inquiries" class="admin-tab${tab === 'inquiries' ? ' is-active' : ''}"${tab === 'inquiries' ? ' aria-current="page"' : ''}>Commercial Inquiries (${allInquiriesCount})</a>
-    <a href="/admin/leads?tab=queues" class="admin-tab${tab === 'queues' ? ' is-active' : ''}"${tab === 'queues' ? ' aria-current="page"' : ''}>CRM &amp; Email Queues ${queueAlertCount > 0 ? `<span class="badge badge--warn">${queueAlertCount}</span>` : ''}</a>
-  </nav>
-
-  ${tab === 'inquiries'
-      ? `<section class="admin-card">
-          <div class="admin-card__header">
-            <div>
-              <h2>Commercial Inquiries &amp; Operations Requests</h2>
-              <p class="muted" style="margin:0;font-size:0.86rem;">Review incoming proposals and service requests, inspect customer contact details, update pipeline stages, or download attachments.</p>
-            </div>
-            ${ENV.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'production'
-        ? `<div class="admin-action-group">
-                    <span class="badge ${crmFaultMode === 'none' ? 'badge--live' : 'badge--err'}">CRM Fault Sim: ${escapeHtml(crmFaultMode)}</span>
-                    <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/crm/fault-mode?mode=${crmFaultMode === 'none' ? 'outage_503' : 'none'}">${crmFaultMode === 'none' ? 'Simulate Outage' : 'Restore Normal'}</button>
-                  </div>`
-        : ''
-      }
-          </div>
-
-          <form method="GET" action="/admin/leads" class="admin-filter-bar">
-            <input type="hidden" name="tab" value="inquiries">
-            <div class="field" style="flex:1.4;min-width:13rem;"><label for="ld-q">Search company, location, or ID</label><input id="ld-q" name="q" type="search" placeholder="e.g. Phoenix, company name, or ID..." value="${escapeHtml(filters.q || '')}"></div>
-            <div class="field" style="min-width:11.5rem;"><label for="ld-cls">Classification</label>
-              <select id="ld-cls" name="classification">
-                <option value="">All classifications</option>
-                ${['valid', 'existing_service', 'spam', 'job', 'vendor', 'out_of_area', 'test'].map((c) => `<option value="${c}"${filters.classification === c ? ' selected' : ''}>${escapeHtml(CLASS_LABELS[c] || c)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field" style="min-width:10.5rem;"><label for="ld-st">Stage</label>
-              <select id="ld-st" name="status">
-                <option value="">All stages</option>
-                ${['received', 'qualified', 'proposal_sent', 'closed_won', 'disqualified'].map((s) => `<option value="${s}"${filters.status === s ? ' selected' : ''}>${escapeHtml(STAGE_LABELS[s] || s)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="admin-action-group">
-              <button type="submit" class="btn btn--primary btn--compact">Apply Filter</button>
-              ${filters.q || filters.classification || filters.status ? '<a href="/admin/leads?tab=inquiries" class="btn btn--secondary btn--compact">Clear</a>' : ''}
-            </div>
-          </form>
-
-          <div class="admin-desktop-only">
-            <div class="table-scroll" tabindex="0" role="region" aria-label="Commercial Inquiries Table">
-              <table class="data-table">
-                <thead><tr><th>Company &amp; Contact</th><th>Service &amp; Attachments</th><th>Stage &amp; Classification</th><th>Received</th><th>Pipeline Update</th></tr></thead>
-                <tbody>
-                  ${inquiries.length === 0
-        ? '<tr><td colspan="5" class="muted">No inquiries matching filter criteria.</td></tr>'
-        : inquiries
-          .map((inq) => {
-            const atts = inquiryAttachments[inq.inquiry_id] || [];
-            const payload = parseLeadPayload(inq);
-            const leadDetail = {
-              inquiry_id: inq.inquiry_id,
-              org_name: inq.org_name,
-              prop_loc: inq.prop_loc || payload.property_city_or_zip || payload.property || '',
-              kind: KIND_LABELS[inq.inquiry_kind] || formatSlug(inq.inquiry_kind),
-              service: formatSlug(inq.service_family),
-              classification: CLASS_LABELS[inq.classification] || inq.classification,
-              status: STAGE_LABELS[inq.status] || inq.status,
-              received_at: formatPhoenixDateTime(inq.received_at, false),
-              name: payload.name || '',
-              email: payload.email || '',
-              telephone: payload.telephone || '',
-              preferred_contact_method: payload.preferred_contact_method || '',
-              property_type: payload.property_type || '',
-              desired_timing: payload.desired_timing || '',
-              description: payload.description || '',
-            };
-            return `<tr>
-                              <td>
-                                <strong>${escapeHtml(inq.org_name)}</strong>
-                                ${payload.name ? `<div style="font-size:0.84rem;color:var(--color-carbon);margin-top:0.15rem;">${escapeHtml(payload.name)}</div>` : ''}
-                                <small class="muted"><code>${escapeHtml(inq.inquiry_id.slice(0, 8))}</code> &middot; ${escapeHtml(inq.prop_loc || '—')}</small>
-                                <div style="margin-top:0.45rem;">
-                                  <button type="button" class="btn btn--secondary btn--compact js-lead-detail-btn" data-lead="${escapeHtml(JSON.stringify(leadDetail))}" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.79rem;">View Details</button>
-                                </div>
-                              </td>
-                              <td>
-                                <span style="font-weight:600;">${escapeHtml(KIND_LABELS[inq.inquiry_kind] || formatSlug(inq.inquiry_kind))}</span><br>
-                                <small class="muted">${escapeHtml(formatSlug(inq.service_family))}</small>
-                                ${atts.length > 0
-                ? `<div style="margin-top:0.35rem;font-size:0.8rem;">${atts
-                  .map((att) =>
-                    att.scan_state === 'clean'
-                      ? `<a href="/admin/api/inquiries/${escapeHtml(inq.inquiry_id)}/attachments/${escapeHtml(att.attachment_id)}">Download: ${escapeHtml(att.original_name)}</a>`
-                      : `<span class="badge badge--err">${escapeHtml(att.original_name)} (${escapeHtml(att.scan_state)})</span>`
-                  )
-                  .join('<br>')}</div>`
-                : ''
-              }
-                              </td>
-                              <td>
-                                <div style="display:flex;flex-wrap:wrap;gap:0.3rem;">
-                                  <span class="badge">${escapeHtml(CLASS_LABELS[inq.classification] || inq.classification)}</span>
-                                  <span class="badge badge--live">${escapeHtml(STAGE_LABELS[inq.status] || inq.status)}</span>
-                                </div>
-                                ${inq.crm_deal_id ? `<small class="muted" style="display:block;margin-top:0.3rem;">Deal: ${escapeHtml(inq.crm_deal_id)}</small>` : ''}
-                              </td>
-                              <td style="white-space:nowrap;">${escapeHtml(formatPhoenixDateTime(inq.received_at, false))}</td>
-                              <td>
-                                <form method="POST" action="/admin/api/inquiries/${escapeHtml(inq.inquiry_id)}/status" class="js-ajax-form admin-lead-form">
-                                  <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-                                  <select name="classification" aria-label="Classification">
-                                    ${['valid', 'existing_service', 'spam', 'job', 'vendor', 'out_of_area', 'test'].map((c) => `<option value="${c}"${inq.classification === c ? ' selected' : ''}>${escapeHtml(CLASS_LABELS[c] || c)}</option>`).join('')}
-                                  </select>
-                                  <select name="status" aria-label="Pipeline status">
-                                    ${['received', 'qualified', 'proposal_sent', 'closed_won', 'disqualified'].map((s) => `<option value="${s}"${inq.status === s ? ' selected' : ''}>${escapeHtml(STAGE_LABELS[s] || s)}</option>`).join('')}
-                                  </select>
-                                  <input type="number" step="0.01" min="0" name="deal_value" aria-label="Deal value USD" placeholder="Value $" value="${inq.deal_value != null ? escapeHtml(inq.deal_value) : ''}">
-                                  <button type="submit" class="btn btn--primary btn--compact">Save</button>
-                                </form>
-                              </td>
-                            </tr>`;
-          })
-          .join('')
-      }
-                </tbody>
-              </table>
-            </div>
-          </div>
-          <div class="admin-mobile-cards">
-            ${inquiries.length === 0
-        ? '<div class="admin-empty-state">No inquiries matching filter criteria.</div>'
-        : inquiries
-          .map((inq) => {
-            const payload = parseLeadPayload(inq);
-            const leadDetail = {
-              inquiry_id: inq.inquiry_id,
-              org_name: inq.org_name,
-              prop_loc: inq.prop_loc || payload.property_city_or_zip || payload.property || '',
-              kind: KIND_LABELS[inq.inquiry_kind] || formatSlug(inq.inquiry_kind),
-              service: formatSlug(inq.service_family),
-              classification: CLASS_LABELS[inq.classification] || inq.classification,
-              status: STAGE_LABELS[inq.status] || inq.status,
-              received_at: formatPhoenixDateTime(inq.received_at, false),
-              name: payload.name || '',
-              email: payload.email || '',
-              telephone: payload.telephone || '',
-              preferred_contact_method: payload.preferred_contact_method || '',
-              property_type: payload.property_type || '',
-              desired_timing: payload.desired_timing || '',
-              description: payload.description || '',
-            };
-            return `<div class="admin-mobile-card">
-                        <div class="admin-mobile-card__top"><span class="admin-mobile-card__title">${escapeHtml(inq.org_name)}</span><span class="badge badge--live">${escapeHtml(STAGE_LABELS[inq.status] || inq.status)}</span></div>
-                        <div class="admin-mobile-card__meta">${payload.name ? `<strong>${escapeHtml(payload.name)}</strong> &middot; ` : ''}${escapeHtml(formatSlug(inq.service_family))} &middot; ${escapeHtml(inq.prop_loc || '—')}<br>${escapeHtml(formatPhoenixDateTime(inq.received_at, false))}</div>
-                        <div style="margin-bottom:0.5rem;">
-                          <button type="button" class="btn btn--secondary btn--compact js-lead-detail-btn" data-lead="${escapeHtml(JSON.stringify(leadDetail))}">View Details</button>
-                        </div>
-                        <form method="POST" action="/admin/api/inquiries/${escapeHtml(inq.inquiry_id)}/status" class="js-ajax-form admin-mobile-card__actions">
-                          <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-                          <select name="status" aria-label="Pipeline status" style="min-height:44px;flex:1;">
-                            ${['received', 'qualified', 'proposal_sent', 'closed_won', 'disqualified'].map((s) => `<option value="${s}"${inq.status === s ? ' selected' : ''}>${escapeHtml(STAGE_LABELS[s] || s)}</option>`).join('')}
-                          </select>
-                          <button type="submit" class="btn btn--primary btn--compact">Save</button>
-                        </form>
-                      </div>`;
-          })
-          .join('')
-      }
-          </div>
-          ${renderPaginationNav('/admin/leads', inquiriesMeta, { tab: 'inquiries', ...filters })}
-
-          <dialog id="admin-lead-dialog" aria-labelledby="lead-dialog-title">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;margin-bottom:0.85rem;">
-              <div>
-                <span class="eyebrow" id="lead-dialog-kind" style="margin-bottom:0.2rem;">Inquiry</span>
-                <h2 id="lead-dialog-title" style="margin:0;border:0;padding:0;font-size:1.35rem;">Inquiry Details</h2>
-              </div>
-              <button type="button" id="lead-dialog-close" class="btn btn--secondary btn--compact">Close</button>
-            </div>
-            <dl id="lead-dialog-dl" class="lead-detail-dl"></dl>
-          </dialog>
-        </section>`
-      : `<div class="grid-2" style="align-items:start;">
-          <section class="admin-card">
-            <h2>Freshsales CRM Delivery Queue</h2>
-            ${crmQueue.length === 0
-        ? '<div class="admin-empty-state">No CRM delivery records queued yet.</div>'
-        : `<div class="table-scroll" tabindex="0" role="region" aria-label="Freshsales CRM Delivery Queue">
-                    <table class="data-table" style="font-size:0.84rem;">
-                      <thead><tr><th>Inquiry</th><th>Status</th><th>Attempts</th><th>External ID / Error</th><th>Action</th></tr></thead>
-                      <tbody>
-                        ${crmQueue
-          .map(
-            (q) => `<tr>
-                              <td><code>${escapeHtml(q.inquiry_id.slice(0, 8))}</code></td>
-                              <td><span class="badge ${q.status === 'delivered' ? 'badge--live' : q.status === 'failed_review' ? 'badge--err' : 'badge--warn'}">${escapeHtml(q.status)}</span></td>
-                              <td>${escapeHtml(q.attempts)}</td>
-                              <td>${escapeHtml(q.external_record_id || q.last_error || 'Pending')}</td>
-                              <td>${q.status === 'failed_review' || q.status === 'pending'
-                ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/crm/replay/${escapeHtml(q.delivery_id)}">Replay</button>`
-                : '—'
-              }</td>
-                            </tr>`
-          )
-          .join('')}
-                      </tbody>
-                    </table>
-                  </div>`
-      }
-          </section>
-
-          <section class="admin-card">
-            <h2>M365 Notification Dispatch Queue</h2>
-            ${notifications.length === 0
-        ? '<div class="admin-empty-state">No notification dispatches recorded yet.</div>'
-        : `<div class="table-scroll" tabindex="0" role="region" aria-label="M365 Notification Dispatch Queue">
-                    <table class="data-table" style="font-size:0.84rem;">
-                      <thead><tr><th>Recipient</th><th>Status</th><th>Attempts</th><th>Provider ID / Error</th><th>Action</th></tr></thead>
-                      <tbody>
-                        ${notifications
-          .map(
-            (n) => `<tr>
-                              <td><strong>${escapeHtml(n.recipient_target)}</strong><br><small class="muted">${escapeHtml(n.domain)} &middot; ${escapeHtml(n.subject)}</small></td>
-                              <td><span class="badge ${n.status === 'sent' ? 'badge--live' : n.status === 'failed_review' ? 'badge--err' : 'badge--warn'}">${escapeHtml(n.status)}</span></td>
-                              <td>${escapeHtml(n.attempts)}</td>
-                              <td>${escapeHtml(n.provider_message_id || n.last_error || 'Pending')}</td>
-                              <td>${n.status !== 'sent'
-                ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/notifications/replay/${escapeHtml(n.notification_id)}">Replay</button>`
-                : '—'
-              }</td>
-                            </tr>`
-          )
-          .join('')}
-                      </tbody>
-                    </table>
-                  </div>`
-      }
-          </section>
-        </div>`
-    }`;
 }
 
 export function renderAdminAnalyticsView({ summary, user = null, range = summary.range || 'all' }) {

@@ -4,18 +4,24 @@ For staff who handle website inquiries. All times are America/Phoenix.
 
 ## 1. Where things are
 
-Admin Panel → **CRM** opens these tabs:
+Admin Panel → **CRM** opens these tabs. Each person sees only the tabs their CRM permissions allow, so a person who
+handles only service requests does not see the Pipeline, for example.
 
-| Tab | Contents |
-|---|---|
-| Overview | KPIs and recent activity |
-| Leads | Every website inquiry, plus leads entered by hand |
-| Contacts, Companies, Properties | Customer records |
-| Opportunities | Deals: list and pipeline board |
-| Follow-ups | All scheduled tasks |
-| Reports | Reports and CSV exports |
-| Notifications | Unread alerts; the count also shows in the top bar |
-| Delivery Queues | Email and historic Freshsales delivery records (read-only history) |
+| Tab | Contents | Needs |
+|---|---|---|
+| My work | Your open leads, unassigned leads you can pick up, your follow-ups for the next 7 days, your open deals (plus a team summary with *Reports*) | Any CRM permission |
+| Leads | Your leads and unassigned leads in your area (all leads in the area with *Team-wide view*) | *Sales* and/or *Service requests* |
+| Pipeline | Deals: board and list | *Sales* |
+| Customers | Companies, Contacts, Properties | *Customer records* |
+| Follow-ups | Scheduled tasks | *Follow-ups & activity* |
+| Reports | Figures for your area; CSV downloads only with *Export* | *CRM reports* |
+| Settings | Lost reasons and the unassigned-lead reminder | *CRM settings* |
+
+Notifications open from the **Notifications** button in the top bar. Delivery history (email and the old Freshsales
+records) is for administrators only, under Settings & Backups → Advanced.
+
+**Getting CRM access:** a Platform Administrator opens Users & Roles → Edit user → **CRM access**, picks a preset
+(Sales staff, Service coordinator or Team lead) or ticks individual permissions, and saves. Your role does not change.
 
 ## 2. How leads arrive
 
@@ -28,7 +34,7 @@ Admin Panel → **CRM** opens these tabs:
 | Careers application | Not in the CRM (stays in Careers) | Never |
 | Phone, email, referral or walk-in | Entered with **Leads → Add lead** | Only when staff qualify it |
 
-Each new lead notifies every CRM user and is marked **New**. Spam and test submissions are hidden from the default list
+A new **unassigned** lead notifies the people who work that area (sales or service). A lead that already has an owner notifies only that owner. New leads are marked **New**. Without *Assign leads*, use **Assign to me** to take an unassigned lead before working on it. Spam and test submissions are hidden from the default list
 (use the Classification filter to see them).
 
 ## 3. The 13-step lifecycle (verified end to end in tests and in the browser)

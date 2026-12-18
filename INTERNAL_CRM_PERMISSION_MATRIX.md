@@ -1,134 +1,105 @@
-# Internal CRM — Permission Matrix
+# Internal CRM — Permission Matrix (approved and implemented)
 
-**No roles or permissions have been changed on this branch.** The CRM reuses the existing `MANAGE_LEADS_CRM`
-permission, which only **Platform Administrator** holds today. The automated QA test confirms that the 7-role matrix is
-unchanged.
+**Status:** decisions D1–D7 approved by the client on 2026-12-18. Implemented on branch `feature/internal-crm`
+(commit `88b70b7`) and verified on the isolated staging database. **Not merged to main and not deployed to production.**
 
-## 1. Current access (as built)
+**No new roles.** The seven roles and their existing permissions (`ROLE_PERMISSION_MAP` in `src/services/auth.js`) are
+unchanged. CRM work is given to individual staff as **per-user CRM permissions** on top of their existing role.
 
-| Role | CRM pages | CRM writes | CRM exports |
-|---|---|---|---|
-| Platform Administrator | ✅ | ✅ | ✅ |
-| Content Editor | ❌ 403 | ❌ 403 | ❌ 403 |
-| Approver / Publisher | ❌ 403 | ❌ 403 | ❌ 403 |
-| Hiring Owner | ❌ 403 | ❌ 403 | ❌ 403 |
-| Hiring Reviewer | ❌ 403 | ❌ 403 | ❌ 403 |
-| Project Contributor | ❌ 403 | ❌ 403 | ❌ 403 |
-| Analyst | ❌ 403 | ❌ 403 | ❌ 403 |
+## 1. How it works
 
-Roles are defined in `ROLE_PERMISSION_MAP` in `src/services/auth.js`. Careers and hiring access are unchanged, and the CRM never shows recruitment data.
+- Each user has a list of CRM permissions (`users.crm_permissions_json`, default empty).
+- Only Platform Administrators can change it: **Users & Roles → Edit user → CRM access**. Each change is audit-logged
+  (`update_crm_permissions`).
+- Changes apply on the user's next page load; nobody needs to sign in again. The one exception: gaining *Export* or
+  *Settings* signs the user out everywhere, matching the existing rule for privilege grants.
+- `hasPermission` adds the grants **only for the nine CRM permissions**, so a grant can never give content, hiring,
+  user, settings or backup access.
+- **Hiring Owner and Hiring Reviewer cannot receive CRM permissions (D2).** The API refuses with 422, and any grant
+  stored before a role change is ignored.
+- Platform Administrators keep full CRM access through `MANAGE_LEADS_CRM`, exactly as before.
 
-Enforcement, all server-side:
+## 2. The nine CRM permissions
 
-- No session: 401 for the API, redirect to login for pages.
-- Session without `MANAGE_LEADS_CRM`: 403.
-- Every POST checks the CSRF token.
-- Record IDs are looked up server-side, and an unknown ID returns 404.
-- Notifications are scoped to their owner (another user's notification returns 404, an IDOR test).
-- Owner and assignee choices are limited to active users with CRM access.
-- Every write and export is audit-logged.
+| Permission | Allows | Without it |
+|---|---|---|
+| **Sales leads & pipeline** | New-business leads and opportunities in the user's scope | No sales leads, no Pipeline tab |
+| **Service requests** | Existing-customer service requests in the user's scope | No service requests |
+| **Customer records** | Create and edit companies, contacts and properties | No Customers tab; customer names appear as plain text |
+| **Follow-ups & activity** | Schedule follow-ups for themselves; Follow-ups tab | No Follow-ups tab; can still complete follow-ups assigned to them |
+| **Team-wide view** | Every lead, deal and team follow-up in their area | Own + unassigned leads only (D3) |
+| **Assign leads** | Assign or reassign leads, deal owners, account owners and follow-ups to others | Can only take an unassigned lead themselves ("Assign to me") |
+| **CRM reports** | Reports tab and team figures for their area (D4: never automatic) | No figures |
+| **Export customer data** | CSV exports (only for the record types they can already see) | No export buttons; export URLs return 403 |
+| **CRM settings** | Lost reasons and the unassigned-lead reminder (D7) | No Settings tab |
 
-## 2. Proposal: granular CRM permissions within the existing 7 roles (NOT implemented — awaiting approval)
+Presets in the grant screen; administrators can also tick individual boxes:
 
-**No new roles.** The 7 roles and their current permissions stay exactly as they are. Instead, a Platform
-Administrator can grant individual CRM permissions to individual existing users.
-
-### 2.1 Does the current architecture support this safely? Yes
-
-| Fact (verified in code) | Why it matters |
+| Preset | Permissions |
 |---|---|
-| Every permission check goes through one function, `hasPermission(user, perm)` in `src/services/auth.js` | One place to add per-user CRM grants, so every page and API is covered |
-| The session is joined to the `users` row on **every request** (no cached permissions) | A grant or revoke takes effect on the user's next click |
-| Users already support several roles (`extra_roles_json`, union of permissions) | Per-user CRM grants follow the same additive pattern |
-| The user-edit API is administrator-only, audit-logged, revokes sessions on privilege changes and protects the last administrator | Grants inherit these safeguards |
+| Sales staff | Sales + Customer records + Follow-ups |
+| Service coordinator | Service requests + Customer records + Follow-ups |
+| Team lead | Sales + Service + Customer records + Follow-ups + Team-wide view + Assign + Reports |
+| Remove all CRM access | none |
 
-Proposed implementation:
-- One additive column, `users.crm_permissions_json` (default empty).
-- `hasPermission` unions it **only for the 8 CRM permissions below**, so a grant can never give content, hiring, user, settings or backup access.
-- Grants are edited only by Platform Administrators, in Users & Roles.
-- Every change is audit-logged.
+Exports and settings are not part of any preset; they are always granted separately.
 
-### 2.2 Proposed CRM permissions (kept separate, as requested)
+## 3. Matrix using only the existing seven roles
 
-| # | Permission | Allows | Does not allow |
+| Role | CRM by default | May receive CRM permissions? |
+|---|---|---|
+| Platform Administrator | Full (unchanged) | n/a (already full) |
+| Content Editor | None | Yes |
+| Approver and Publisher | None | Yes |
+| Hiring Owner | None | **No** (D2) |
+| Hiring Reviewer | None | **No** (D2) |
+| Project Contributor | None | Yes |
+| Analyst | None. CRM reports are **not** automatic (D4) | Yes. Recommended base role for CRM-only staff (D5) |
+
+**D5 check, Analyst boundaries (verified):**
+- The Analyst role grants only `view_analytics`.
+- The Analytics page shows aggregated, anonymous website figures with no customer names.
+- An Analyst without CRM permissions gets 403 on every CRM page and export.
+
+## 4. Record-level rules (enforced on the server)
+
+| Question | Admin | With *Team-wide view* | Default (no team view) |
 |---|---|---|---|
-| 1 | **CRM — Sales** | New-business leads and the sales pipeline: view, update status, create opportunities, move stages | Service requests |
-| 2 | **CRM — Service requests** | Existing-customer service requests: view, update status, resolve | Leads or the pipeline (service requests never become opportunities) |
-| 3 | **CRM — Customer records** | Create and edit companies, contacts and properties | Seeing leads outside the user's area (linked records stay read-only) |
-| 4 | **CRM — Follow-ups** | Schedule, complete and cancel follow-ups, and log calls, emails and notes on records the user can see | Anything on records the user cannot see |
-| 5 | **CRM — Assign leads** | Assign or reassign leads to other CRM users in the same area (team lead) | Without it, a user can only take unassigned leads themselves ("Assign to me") |
-| 6 | **CRM — Reports** | Reports and dashboard figures for the user's own area (sales and/or service) | Customer CSV exports |
-| 7 | **CRM — Export customer data** | CSV exports containing personal data (audit-logged) | — |
-| 8 | **CRM — Settings** | Lost-reason list, unassigned-lead reminder time | — |
+| Which leads are visible? | All | All leads in the user's area(s) | Leads they own + unassigned leads in their area(s) (D3) |
+| Edit a lead (status, classification, priority, notes) | Yes | Any visible lead | Only leads they own; an unassigned lead must be taken first |
+| Assign | Anyone | With *Assign leads* | Only "Assign to me" on an unassigned lead |
+| See or edit a deal | All | All deals | Deals they own, or deals on a lead they own |
+| Follow-ups listed | All | Own + team follow-ups in their area | Assigned to them, or unassigned and created by them |
+| Customer records | All | With *Customer records* | With *Customer records*; linked leads and deals are filtered to what they can see |
 
-Platform Administrator keeps every CRM permission through the existing `MANAGE_LEADS_CRM`, so nothing changes for administrators.
+- A record outside the user's scope returns **404**, on detail pages and on every API call, so a user cannot even
+  confirm that it exists.
+- Owners and assignees must be able to work in that area; a service-only person cannot own a sales lead.
+- Activity on customer records that mentions a lead or deal the viewer cannot see is hidden.
 
-Suggested presets in the grant screen (administrators can still tick individual boxes):
-- **Sales staff:** 1 + 3 + 4 + 6
-- **Service coordinator:** 2 + 3 + 4 + 6
-- **Team lead:** add 5
-
-### 2.3 Proposed matrix using only the existing 7 roles
-
-"Grantable" means an administrator *may* tick CRM permissions for a person who holds that role. The role itself
-gives no CRM access.
-
-| Role | CRM by default | CRM grants allowed? | Proposed note |
-|---|---|---|---|
-| Platform Administrator | All 8 (unchanged) | n/a | Only role that can grant CRM permissions, export by default and change CRM settings |
-| Content Editor | None | Grantable (1–6) | e.g. a marketing person who also handles inbound quotes |
-| Approver and Publisher | None | Grantable (1–6) | e.g. office manager |
-| Hiring Owner | None | **Client decision** | Allowed technically; recruitment data stays separate. Recommended: allow only if the person really does sales or operations |
-| Hiring Reviewer | None | **Client decision** | Same as above |
-| Project Contributor | None | Grantable (1–4) | e.g. field supervisor handling service requests |
-| Analyst | None | Grantable (6, optionally 1–4) | **Optional default change:** CRM summary figures (counts, conversion, pipeline totals, no customer names, no exports) |
-
-What each area sees:
-
-| Question | Admin | Has *Sales* | Has *Service requests* | Has *Reports* only |
-|---|---|---|---|---|
-| Which leads can they view? | All | All new-business leads (see decision D3) | All service requests | None (figures only) |
-| Create or edit leads | Yes | New business | Service requests | No |
-| Who can assign leads? | Anyone to anyone | Self; others only with *Assign leads* | Self; others only with *Assign leads* | No |
-| Manage opportunities | Yes | Yes | No | No |
-| Manage service requests | Yes | No | Yes | No |
-| Reports | All | Sales figures (with *Reports*) | Service figures (with *Reports*) | Their granted area |
-| Exports | Yes | Only with *Export* | Only with *Export* | Only with *Export* |
-| CRM settings | Yes | Only with *Settings* | Only with *Settings* | No |
-| Delivery queues / backups / users | Yes | No | No | No |
-
-### 2.4 Notification routing that follows from this
+## 5. Notification routing (D6)
 
 | Event | Recipients |
 |---|---|
-| New-business inquiry | Users with *Sales* (and administrators) |
-| Service request | Users with *Service requests* (and administrators) |
-| Lead assigned | The assigned owner only |
-| Follow-up due or overdue | The person the follow-up is assigned to |
-| Lead unassigned for the reminder period | Users in that area with *Assign leads*, otherwise administrators |
+| New unassigned inquiry or service request | Everyone with that area (sales or service). If nobody has it: Platform Administrators |
+| Lead created already assigned / lead reassigned | The new owner only |
+| Deal stage change or deal owner change | The deal owner only (not when they made the change themselves) |
+| Follow-up assigned | The assignee |
+| Lead still unassigned after the reminder period (default 4 hours, D7) | People in that area with *Assign leads*. If nobody: Platform Administrators |
 | Email or system delivery failure | Platform Administrators only |
 
-### 2.5 Limitations
+Microsoft 365 email remains optional; in-app notifications work without it.
 
-1. **Every account still needs one of the 7 roles as its main role.** The role list has no "sales" role, so someone who *only* does sales or service work needs a low-privilege base role.
-   - Recommended base: **Analyst**, which adds website analytics only (aggregated, no personal data).
-   - The alternative, "no role", would change the role model, so it is not proposed.
-2. With per-user grants, two people with the same role can have different CRM access. To keep this visible:
-   - Users & Roles shows each person's CRM permissions next to their role;
-   - the audit log records every grant.
-3. Record visibility is area-based (sales vs service), not per-person, unless decision D3 chooses "own leads only".
-4. Separate areas are only as strict as the grants: anyone given both *Sales* and *Service requests* sees both.
+## 6. Navigation is permission-based
 
-### 2.6 Changes that need client approval
+- Sidebar **CRM** appears only for users with at least one CRM permission.
+- CRM tabs are filtered per user: My work · Leads · Pipeline · Customers · Follow-ups · Reports · Settings.
 
-| ID | Decision | Recommendation |
-|---|---|---|
-| D1 | Introduce per-user CRM permissions (§2.1, §2.2): an authorization change | Approve |
-| D2 | Which roles may receive CRM grants (§2.3), especially the two hiring roles | Allow all except the hiring roles unless needed |
-| D3 | Sales/service users see **all** leads in their area, or **only their own + unassigned** | All in area (small team, avoids missed leads) |
-| D4 | Analyst default: CRM summary figures without personal data | Approve |
-| D5 | Base role for sales-only or service-only staff | Analyst |
-| D6 | Notification routing (§2.4) | Approve |
-| D7 | Lost-reason list and the 4-hour reminder become editable under *CRM — Settings* | Approve (current values kept as defaults) |
+## 7. Limitations
 
-Nothing in §2 is implemented. After approval it takes about one working day, including tests for every role and grant combination.
+1. Every account still needs one of the seven roles. CRM-only staff use **Analyst** as their base role (D5).
+2. Two people with the same role can have different CRM access. Users & Roles shows each person's CRM permissions in the
+   staff directory, and the audit log records every change.
+3. Someone given both *Sales* and *Service requests* sees both areas.
+4. Customer records (companies, contacts, properties) are shared across areas for anyone with *Customer records*. Only
+   the leads, deals and activity linked to them are filtered.

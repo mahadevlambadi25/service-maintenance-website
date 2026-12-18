@@ -1,0 +1,387 @@
+{
+ "roles": [
+  {
+   "role": "Platform Administrator",
+   "email": "admin@smiaz.local",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Pages & Content",
+     "href": "/admin/pages"
+    },
+    {
+     "label": "CRM",
+     "href": "/admin/crm"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    },
+    {
+     "label": "Reviews & Activity",
+     "href": "/admin/reviews"
+    },
+    {
+     "label": "Users & Roles",
+     "href": "/admin/users"
+    },
+    {
+     "label": "Settings & Backups",
+     "href": "/admin/settings"
+    }
+   ],
+   "access": {
+    "/admin/": 200,
+    "/admin/pages": 200,
+    "/admin/projects": 403,
+    "/admin/campaigns": 403,
+    "/admin/crm": 200,
+    "/admin/crm/leads": 200,
+    "/admin/crm/opportunities": 200,
+    "/admin/crm/contacts": 200,
+    "/admin/crm/companies": 200,
+    "/admin/crm/properties": 200,
+    "/admin/crm/follow-ups": 200,
+    "/admin/crm/reports": 200,
+    "/admin/crm/notifications": 200,
+    "/admin/crm/queues": 200,
+    "/admin/crm/leads/449b13ec-9d99-41dd-9f02-70aa8e8cc32a": 200,
+    "/admin/jobs": 403,
+    "/admin/analytics": 200,
+    "/admin/reviews": 200,
+    "/admin/users": 200,
+    "/admin/settings": 200,
+    "/admin/api/crm/export/leads.csv": 200
+   },
+   "problems": [],
+   "dashboard": {
+    "h1": "Dashboard Overview",
+    "cards": 5,
+    "sections": [
+     "Quick Actions",
+     "Scheduler & Delivery Health",
+     "Recent Non-Hiring Activity"
+    ]
+   }
+  },
+  {
+   "role": "Content Editor",
+   "email": "editor@smiaz.local",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Pages & Content",
+     "href": "/admin/pages"
+    },
+    {
+     "label": "Projects & Media",
+     "href": "/admin/projects"
+    },
+    {
+     "label": "Seasonal Campaigns",
+     "href": "/admin/campaigns"
+    }
+   ],
+   "access": {
+    "/admin/": 200,
+    "/admin/pages": 200,
+    "/admin/projects": 200,
+    "/admin/campaigns": 200,
+    "/admin/crm": 403,
+    "/admin/crm/leads": 403,
+    "/admin/crm/opportunities": 403,
+    "/admin/crm/contacts": 403,
+    "/admin/crm/companies": 403,
+    "/admin/crm/properties": 403,
+    "/admin/crm/follow-ups": 403,
+    "/admin/crm/reports": 403,
+    "/admin/crm/notifications": 403,
+    "/admin/crm/queues": 403,
+    "/admin/crm/leads/449b13ec-9d99-41dd-9f02-70aa8e8cc32a": 403,
+    "/admin/jobs": 403,
+    "/admin/analytics": 403,
+    "/admin/reviews": 403,
+    "/admin/users": 403,
+    "/admin/settings": 403,
+    "/admin/api/crm/export/leads.csv": 403
+   },
+   "problems": [],
+   "dashboard": {
+    "h1": "Dashboard Overview",
+    "cards": 4,
+    "sections": [
+     "Quick Actions",
+     "Scheduler & Delivery Health",
+     "Expiring Schedules (Next 14 Days)"
+    ]
+   }
+  },
+  {
+   "role": "Approver and Publisher",
+   "email": "publisher@smiaz.local",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Pages & Content",
+     "href": "/admin/pages"
+    },
+    {
+     "label": "Projects & Media",
+     "href": "/admin/projects"
+    },
+    {
+     "label": "Seasonal Campaigns",
+     "href": "/admin/campaigns"
+    },
+    {
+     "label": "Reviews & Activity",
+     "href": "/admin/reviews"
+    }
+   ],
+   "access": {
+    "/admin/": 200,
+    "/admin/pages": 200,
+    "/admin/projects": 200,
+    "/admin/campaigns": 200,
+    "/admin/crm": 403,
+    "/admin/crm/leads": 403,
+    "/admin/crm/opportunities": 403,
+    "/admin/crm/contacts": 403,
+    "/admin/crm/companies": 403,
+    "/admin/crm/properties": 403,
+    "/admin/crm/follow-ups": 403,
+    "/admin/crm/reports": 403,
+    "/admin/crm/notifications": 403,
+    "/admin/crm/queues": 403,
+    "/admin/crm/leads/449b13ec-9d99-41dd-9f02-70aa8e8cc32a": 403,
+    "/admin/jobs": 403,
+    "/admin/analytics": 403,
+    "/admin/reviews": 200,
+    "/admin/users": 403,
+    "/admin/settings": 403,
+    "/admin/api/crm/export/leads.csv": 403
+   },
+   "problems": [],
+   "dashboard": {
+    "h1": "Dashboard Overview",
+    "cards": 4,
+    "sections": [
+     "Quick Actions",
+     "Scheduler & Delivery Health",
+     "Expiring Schedules (Next 14 Days)",
+     "Recent Non-Hiring Activity"
+    ]
+   }
+  },
+  {
+   "role": "Hiring Owner",
+   "email": "hiring@smiaz.local",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Careers & Applications",
+     "href": "/admin/jobs"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    }
+   ],
+   "access": {
+    "/admin/": 200,
+    "/admin/pages": 403,
+    "/admin/projects": 403,
+    "/admin/campaigns": 403,
+    "/admin/crm": 403,
+    "/admin/crm/leads": 403,
+    "/admin/crm/opportunities": 403,
+    "/admin/crm/contacts": 403,
+    "/admin/crm/companies": 403,
+    "/admin/crm/properties": 403,
+    "/admin/crm/follow-ups": 403,
+    "/admin/crm/reports": 403,
+    "/admin/crm/notifications": 403,
+    "/admin/crm/queues": 403,
+    "/admin/crm/leads/449b13ec-9d99-41dd-9f02-70aa8e8cc32a": 403,
+    "/admin/jobs": 200,
+    "/admin/analytics": 200,
+    "/admin/reviews": 403,
+    "/admin/users": 403,
+    "/admin/settings": 403,
+    "/admin/api/crm/export/leads.csv": 403
+   },
+   "problems": [],
+   "dashboard": {
+    "h1": "Dashboard Overview",
+    "cards": 2,
+    "sections": [
+     "Quick Actions",
+     "Scheduler & Delivery Health",
+     "Expiring Schedules (Next 14 Days)"
+    ]
+   }
+  },
+  {
+   "role": "Hiring Reviewer",
+   "email": "reviewer@smiaz.local",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Careers & Applications",
+     "href": "/admin/jobs"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    }
+   ],
+   "access": {
+    "/admin/": 200,
+    "/admin/pages": 403,
+    "/admin/projects": 403,
+    "/admin/campaigns": 403,
+    "/admin/crm": 403,
+    "/admin/crm/leads": 403,
+    "/admin/crm/opportunities": 403,
+    "/admin/crm/contacts": 403,
+    "/admin/crm/companies": 403,
+    "/admin/crm/properties": 403,
+    "/admin/crm/follow-ups": 403,
+    "/admin/crm/reports": 403,
+    "/admin/crm/notifications": 403,
+    "/admin/crm/queues": 403,
+    "/admin/crm/leads/449b13ec-9d99-41dd-9f02-70aa8e8cc32a": 403,
+    "/admin/jobs": 200,
+    "/admin/analytics": 200,
+    "/admin/reviews": 403,
+    "/admin/users": 403,
+    "/admin/settings": 403,
+    "/admin/api/crm/export/leads.csv": 403
+   },
+   "problems": [],
+   "dashboard": {
+    "h1": "Dashboard Overview",
+    "cards": 2,
+    "sections": [
+     "Quick Actions",
+     "Scheduler & Delivery Health",
+     "Expiring Schedules (Next 14 Days)"
+    ]
+   }
+  },
+  {
+   "role": "Project Contributor",
+   "email": "projects@smiaz.local",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Projects & Media",
+     "href": "/admin/projects"
+    }
+   ],
+   "access": {
+    "/admin/": 200,
+    "/admin/pages": 403,
+    "/admin/projects": 200,
+    "/admin/campaigns": 403,
+    "/admin/crm": 403,
+    "/admin/crm/leads": 403,
+    "/admin/crm/opportunities": 403,
+    "/admin/crm/contacts": 403,
+    "/admin/crm/companies": 403,
+    "/admin/crm/properties": 403,
+    "/admin/crm/follow-ups": 403,
+    "/admin/crm/reports": 403,
+    "/admin/crm/notifications": 403,
+    "/admin/crm/queues": 403,
+    "/admin/crm/leads/449b13ec-9d99-41dd-9f02-70aa8e8cc32a": 403,
+    "/admin/jobs": 403,
+    "/admin/analytics": 403,
+    "/admin/reviews": 403,
+    "/admin/users": 403,
+    "/admin/settings": 403,
+    "/admin/api/crm/export/leads.csv": 403
+   },
+   "problems": [],
+   "dashboard": {
+    "h1": "Project Contributor Workspace",
+    "cards": 4,
+    "sections": [
+     "My Recent Projects",
+     "My Tasks & Next Actions"
+    ]
+   }
+  },
+  {
+   "role": "Analyst",
+   "email": "analyst@smiaz.local",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    }
+   ],
+   "access": {
+    "/admin/": 200,
+    "/admin/pages": 403,
+    "/admin/projects": 403,
+    "/admin/campaigns": 403,
+    "/admin/crm": 403,
+    "/admin/crm/leads": 403,
+    "/admin/crm/opportunities": 403,
+    "/admin/crm/contacts": 403,
+    "/admin/crm/companies": 403,
+    "/admin/crm/properties": 403,
+    "/admin/crm/follow-ups": 403,
+    "/admin/crm/reports": 403,
+    "/admin/crm/notifications": 403,
+    "/admin/crm/queues": 403,
+    "/admin/crm/leads/449b13ec-9d99-41dd-9f02-70aa8e8cc32a": 403,
+    "/admin/jobs": 403,
+    "/admin/analytics": 200,
+    "/admin/reviews": 403,
+    "/admin/users": 403,
+    "/admin/settings": 403,
+    "/admin/api/crm/export/leads.csv": 403
+   },
+   "problems": [],
+   "dashboard": {
+    "h1": "Dashboard Overview",
+    "cards": 1,
+    "sections": [
+     "Quick Actions",
+     "Scheduler & Delivery Health"
+    ]
+   }
+  }
+ ]
+}

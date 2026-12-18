@@ -7,7 +7,7 @@ Branch: `feature/internal-crm` · Status: **on staging, NOT merged, NOT in produ
 | Item | Value |
 |---|---|
 | Code | GitHub branch `feature/internal-crm` |
-| Staging | Vercel preview `service-maintenance-website-kep4k261i-mahadev13.vercel.app` (Vercel login or bypass required) |
+| Staging | Vercel preview `service-maintenance-website-6n4j14hsv-mahadev13.vercel.app` (commit `88b70b7`; Vercel login or bypass required) |
 | Staging database | Neon branch `staging-preview` (isolated copy; `DISABLE_EXTERNAL_DELIVERY=true`) |
 | Production | Unchanged. Still `main` at `1b55d42`, deployment `3xel0q7pw` |
 
@@ -35,7 +35,7 @@ Source: read-only audit of 2026-12-17 (`INTEGRATION_READINESS_AUDIT.md`).
 | Record | Count | What happens with the internal CRM |
 |---|---|---|
 | Placeholder Freshsales IDs `fs_sandbox_*` | 1 account, 1 contact, 1 inquiry note, 1 property note | Kept and unused. The lead page labels them as placeholders, and they are never sent anywhere |
-| `crm_delivery_queue`: delivered (sandbox) | 1 | Kept; visible under CRM → Delivery Queues as history |
+| `crm_delivery_queue`: delivered (sandbox) | 1 | Kept; visible to administrators under Settings & Backups → Advanced → Delivery history |
 | `crm_delivery_queue`: failed_review ("credentials not configured") | 1 | Kept. Never retried: the worker skips the CRM queue and replay is blocked |
 | `notification_queue`: failed_review | 3 | Unchanged. They do not raise CRM alerts, because "not configured" failures are excluded |
 
@@ -47,10 +47,10 @@ Their source is derived from the form type, and their priority defaults to Norma
 1. **Recovery point:** create a Neon branch `prod-pre-internal-crm-<date>` from production.
    The project is at its 10-branch limit, so one old recovery branch must be removed first, **with your approval**.
 2. Merge `feature/internal-crm` into `main`. Vercel deploys production automatically.
-3. On the first request, the startup migration adds the 5 tables and 18 columns. The change is additive only: nothing is rewritten or deleted.
+3. On the first request, the startup migration adds the 6 CRM tables (including `crm_settings`) and 19 columns (including `users.crm_permissions_json`). The change is additive only: nothing is rewritten or deleted. Nobody except Platform Administrators gets CRM access until an administrator grants it in Users & Roles.
 4. Smoke test, without submitting real inquiries:
    - `/api/health` shows `crm: internal`;
-   - CRM pages return 200 for an administrator and 403 for other roles;
+   - CRM pages return 200 for an administrator and 403 for other roles without CRM permissions;
    - the `crm_delivery_queue` count is unchanged.
 5. Brief staff with `INTERNAL_CRM_WORKFLOW.md`.
 
@@ -67,20 +67,21 @@ Estimated downtime: none.
 
 The new tables are deliberately **not** dropped on rollback, so no CRM history is lost.
 
-## 6. Decisions needed from the client
+## 6. Decisions
 
-1. **Who uses the CRM?** Today only Platform Administrators. Recommended: a new "Sales / CRM User" role (option B in the permission matrix).
-2. **Placeholder `fs_sandbox_*` IDs:** keep them (harmless with the internal CRM) or clear them in an audited transaction?
-3. **ROC licence numbers:** the Properties page shows 334982 / 340441 / 349261; the rest of the site shows 334827 / 328349 / 328350. Which is correct?
-4. **Freshsales code:** keep it disabled (current) or remove it permanently?
-5. **Notification recipients:** every CRM user gets new-lead alerts today. Should Sales see only new business, and Operations only service requests?
-6. **Microsoft 365 email:** stay in-app only, or configure email notifications later?
-7. **Lost reasons:** Price / budget, Timing / postponed, Chose another provider, Scope not a fit, No response, Not qualified, Other. Is this list right?
-8. **Unassigned-lead reminder:** sent after 4 hours. Is that the right threshold?
-9. **Production release approval** (§4), including which old recovery branch may be deleted to make room.
+Decided on 2026-12-18 and implemented (see `INTERNAL_CRM_PERMISSION_MATRIX.md`):
+- **D1–D7:** per-user CRM permissions within the seven existing roles; no hiring-role grants; own + unassigned leads by default; no automatic CRM reports for Analysts; Analyst as the base role for CRM-only staff; responsibility-based notification routing; configurable lost reasons and reminder (defaults kept).
+- Freshsales stays disabled (code kept), Microsoft 365 stays optional, placeholder IDs are kept, and ROC numbers are unchanged.
+
+Still open:
+1. **Placeholder `fs_sandbox_*` IDs:** keep (current) or clear them in an audited transaction later?
+2. **ROC licence numbers:** the Properties page shows 334982 / 340441 / 349261; the rest of the site shows 334827 / 328349 / 328350. Which is correct? (Not changed.)
+3. **Who gets CRM access at launch:** which staff accounts, and which preset each one gets.
+4. **Production release approval** (§4), including which old recovery branch may be deleted to make room.
 
 ## 7. Maintenance notes
 
 - CRM logic lives in `src/services/crm.js`; pages and API in `src/routes/admin-crm.js`; screens in `src/views/admin-crm-views.js`.
 - Run `npm run test:crm` for the CRM suite; `npm test` runs everything.
-- Backups and restores include the CRM tables. Retention purges also remove a purged lead's CRM history and notifications.
+- Authorization rules live in `src/services/crm-access.js`; per-user grants are defined in `src/services/auth.js` (`CRM_GRANTABLE_PERMISSIONS`, `CRM_GRANT_PRESETS`).
+- Backups and restores include the CRM tables, including `crm_settings`. Retention purges also remove a purged lead's CRM history and notifications.

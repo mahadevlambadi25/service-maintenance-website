@@ -26,7 +26,7 @@ unchanged. CRM work is given to individual staff as **per-user CRM permissions**
 | **Sales leads & pipeline** | New-business leads and opportunities in the user's scope | No sales leads, no Pipeline tab |
 | **Service requests** | Existing-customer service requests in the user's scope | No service requests |
 | **Customer records** | Create and edit companies, contacts and properties | No Customers tab; customer names appear as plain text |
-| **Follow-ups & activity** | Schedule follow-ups for themselves; Follow-ups tab | No Follow-ups tab; can still complete follow-ups assigned to them |
+| **Follow-ups & activity** | Schedule follow-ups for themselves; log calls, emails and notes; Follow-ups tab | No Follow-ups tab and no "Log an activity" form; can still complete follow-ups assigned to them |
 | **Team-wide view** | Every lead, deal and team follow-up in their area | Own + unassigned leads only (D3) |
 | **Assign leads** | Assign or reassign leads, deal owners, account owners and follow-ups to others | Can only take an unassigned lead themselves ("Assign to me") |
 | **CRM reports** | Reports tab and team figures for their area (D4: never automatic) | No figures |
@@ -43,6 +43,10 @@ Presets in the grant screen; administrators can also tick individual boxes:
 | Remove all CRM access | none |
 
 Exports and settings are not part of any preset; they are always granted separately.
+
+**Team-wide view, Assign leads and CRM reports work within an area**, so the grant screen refuses them unless Sales leads & pipeline or Service requests is also ticked (final audit, 18 Dec 2026). Any older account in that state sees an explanation instead of empty pages.
+
+When a user's role changes to Platform Administrator, Hiring Owner or Hiring Reviewer, their stored CRM permissions are cleared (and recorded in the audit log), so they cannot silently return after a later role change.
 
 ## 3. Matrix using only the existing seven roles
 

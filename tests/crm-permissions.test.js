@@ -11,7 +11,9 @@ import { isAdminMfaRequired, ROLES } from '../src/config.js';
 import { randomToken } from '../src/lib/crypto.js';
 import { createAppServer } from '../src/server.js';
 import { SESSION_COOKIE_NAME } from '../src/services/auth.js';
-import { getCrmSettings, generateDueNotifications, resetDueSweepThrottle } from '../src/services/crm.js';
+import { getCrmSettings, generateDueNotifications, listCompanies, resetDueSweepThrottle } from '../src/services/crm.js';
+import { crmAccess } from '../src/services/crm-access.js';
+import { crmScopes } from '../src/routes/admin-crm.js';
 
 delete process.env.CRM_PROVIDER;
 
@@ -322,5 +324,64 @@ test('CRM granular permissions (existing seven roles only)', async (t) => {
     assert.ok(settings.includes('id="backup-history"'));
     assert.equal(settings.includes('Role Access Overview'), false, 'moved to Users & Roles');
     assert.equal(settings.includes('Staff Access Summary'), false);
+  });
+
+  await t.test('final audit regressions: board owner filter, activity grant, attachments, counts, role changes, settings', async () => {
+    const F = {};
+    for (const id of ['usr-anna', 'usr-cal', 'usr-lee']) F[id] = await sessionFor(id);
+    // Pipeline board owner filter keeps the record scope (was a 500 for every non-admin).
+    const benLead = await newLead('new_business', 'usr-ben');
+    const benOpp = await post(`/admin/api/crm/leads/${benLead}/opportunity`, { name: 'Ben Private Deal QA', owner_user_id: 'usr-ben' }, admin);
+    assert.equal(benOpp.status, 200);
+    for (const q of ['owner=me', 'owner=unassigned', 'owner=usr-ben']) {
+      const r = await get(`/admin/crm/opportunities?${q}`, F['usr-anna']);
+      assert.equal(r.status, 200, q);
+      assert.equal((await r.text()).includes('Ben Private Deal QA'), false, `scope kept with ${q}`);
+    }
+    const leeBoard = await get('/admin/crm/opportunities?owner=usr-ben', F['usr-lee']);
+    assert.equal(leeBoard.status, 200);
+    assert.ok((await leeBoard.text()).includes('Ben Private Deal QA'), 'team lead sees the filtered owner');
+    // Logging calls/emails/notes needs crm_followups.
+    const calLead = await newLead('new_business', 'usr-cal');
+    assert.equal((await post('/admin/api/crm/activities', { inquiry_id: calLead, activity_type: 'note', summary: 'x' }, F['usr-cal'])).status, 403);
+    assert.equal((await html(`/admin/crm/leads/${calLead}`, F['usr-cal'])).includes('Log an activity'), false);
+    // Attachments follow lead visibility (granted staff are no longer blocked; out-of-scope leads are 404).
+    const boLead = await newLead('existing_service', 'usr-bo');
+    assert.equal((await get(`/admin/api/inquiries/${boLead}/attachments/none`, F['usr-anna'])).status, 404);
+    assert.equal((await get(`/admin/api/inquiries/${calLead}/attachments/none`, F['usr-anna'])).status, 404, 'other owner');
+    const annaLead = await newLead('new_business', 'usr-anna');
+    assert.equal((await get(`/admin/api/inquiries/${annaLead}/attachments/none`, F['usr-anna'])).status, 403, 'passes auth, attachment missing');
+    // Customer list counts only include visible leads.
+    const boAcc = (await db.prepare('SELECT account_id FROM inquiries WHERE inquiry_id = ?').get(boLead)).account_id;
+    if (boAcc) {
+      const anna = await db.prepare('SELECT * FROM users WHERE user_id = ?').get('usr-anna');
+      const name = (await db.prepare('SELECT organization_name FROM accounts WHERE account_id = ?').get(boAcc)).organization_name;
+      const scoped = await listCompanies(db, { q: name, scope: crmScopes(crmAccess(anna)) });
+      const row = scoped.items.find((c) => c.account_id === boAcc);
+      assert.equal(Number(row.inquiry_count), 0, 'service lead not counted for sales staff');
+      const all = await listCompanies(db, { q: name });
+      assert.ok(Number(all.items.find((c) => c.account_id === boAcc).inquiry_count) >= 1);
+    }
+    // Stored grants are cleared when a role change makes the user ineligible; they cannot revive later.
+    await addUser('usr-hx', 'Hx Former Sales', ROLES.ANALYST, [...LEAD, 'crm_export']);
+    const toHiring = await post('/admin/api/users/usr-hx', { role: ROLES.HIRING_OWNER, active: true }, admin);
+    assert.equal(toHiring.status, 200);
+    assert.equal((await db.prepare('SELECT crm_permissions_json FROM users WHERE user_id = ?').get('usr-hx')).crm_permissions_json, '[]');
+    assert.equal((await post('/admin/api/users/usr-hx', { role: ROLES.ANALYST, active: true }, admin)).status, 200);
+    const hx = await sessionFor('usr-hx');
+    assert.equal((await get('/admin/api/crm/export/leads.csv', hx)).status, 403, 'no revived export grant');
+    assert.equal((await get('/admin/crm', hx)).status, 403);
+    // Area-based grants need an area; reports-only accounts would only ever see empty pages.
+    assert.equal((await post('/admin/api/users/usr-plain/crm-permissions', { crm_permissions: ['crm_reports'] }, admin)).status, 422);
+    assert.equal((await post('/admin/api/users/usr-plain/crm-permissions', { crm_permissions: ['crm_customers', 'crm_assign'] }, admin)).status, 422);
+    assert.equal((await post('/admin/api/users/usr-plain/crm-permissions', { crm_permissions: ['crm_service', 'crm_reports'] }, admin)).status, 200);
+    const rita = await sessionFor('usr-rita');
+    assert.ok((await html('/admin/crm/reports', rita)).includes('No reporting area yet'), 'legacy reports-only account gets an explanation');
+    // Partial settings requests never blank other business fields (e.g. ROC licence numbers).
+    const before = await db.prepare('SELECT * FROM business_settings WHERE id = 1').get();
+    assert.equal((await post('/admin/api/settings', { trading_name: before.trading_name }, admin)).status, 200);
+    const after = await db.prepare('SELECT * FROM business_settings WHERE id = 1').get();
+    assert.equal(after.roc_numbers, before.roc_numbers);
+    assert.equal(after.insurance_statement, before.insurance_statement);
   });
 });

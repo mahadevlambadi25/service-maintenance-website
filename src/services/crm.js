@@ -819,9 +819,9 @@ export async function getPipelineBoard(db, { owner = '', leadScope = null, oppSc
     ownerSql += ` AND ${oppScope.sql}`;
     params.push(...oppScope.params);
   }
-  if (owner === 'unassigned') ownerSql = ' AND o.owner_user_id IS NULL';
+  if (owner === 'unassigned') ownerSql += ' AND o.owner_user_id IS NULL';
   else if (owner) {
-    ownerSql = ' AND o.owner_user_id = ?';
+    ownerSql += ' AND o.owner_user_id = ?';
     params.push(owner);
   }
   const opps = await db.prepare(`${OPP_SELECT} WHERE 1 = 1${ownerSql} ORDER BY o.updated_at DESC`).all(...params);
@@ -831,9 +831,9 @@ export async function getPipelineBoard(db, { owner = '', leadScope = null, oppSc
     leadOwnerSql += ` AND ${leadScope.sql}`;
     leadParams.push(...leadScope.params);
   }
-  if (owner === 'unassigned') leadOwnerSql = ' AND i.owner_user_id IS NULL';
+  if (owner === 'unassigned') leadOwnerSql += ' AND i.owner_user_id IS NULL';
   else if (owner) {
-    leadOwnerSql = ' AND i.owner_user_id = ?';
+    leadOwnerSql += ' AND i.owner_user_id = ?';
     leadParams.push(owner);
   }
   const leads = await db
@@ -1258,7 +1258,14 @@ export async function setTaskStatus(db, actor, taskId, nextStatus, note = '') {
 // ------------------------------------------------------------------
 // Companies, contacts, properties
 // ------------------------------------------------------------------
-export async function listCompanies(db, { q = '', owner = '' } = {}, { page = 1, pageSize = 20 } = {}) {
+// Related-record counts on customer lists only include leads/deals the viewer can see (scope = crmScopes(acc), null = all).
+function countScopes(scope) {
+  const lead = scope?.lead ? { sql: ` AND ${scope.lead.sql}`, params: scope.lead.params } : { sql: '', params: [] };
+  const opp = scope?.opportunity ? { sql: ` AND ${scope.opportunity.sql}`, params: scope.opportunity.params } : { sql: '', params: [] };
+  return { lead, opp };
+}
+
+export async function listCompanies(db, { q = '', owner = '', scope = null } = {}, { page = 1, pageSize = 20 } = {}) {
   const where = [];
   const params = [];
   if (q) {
@@ -1275,17 +1282,18 @@ export async function listCompanies(db, { q = '', owner = '' } = {}, { page = 1,
   const total = Number((await db.prepare(`SELECT COUNT(*) AS c FROM accounts a ${whereSql}`).get(...params))?.c || 0);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const current = Math.max(1, Math.min(totalPages, Number(page) || 1));
+  const cs = countScopes(scope);
   const items = await db
     .prepare(
       `SELECT a.*, u.full_name AS owner_name,
         (SELECT COUNT(*) FROM contacts c WHERE c.account_id = a.account_id) AS contact_count,
         (SELECT COUNT(*) FROM properties p WHERE p.account_id = a.account_id) AS property_count,
-        (SELECT COUNT(*) FROM inquiries i WHERE i.account_id = a.account_id) AS inquiry_count,
-        (SELECT COUNT(*) FROM crm_opportunities o WHERE o.account_id = a.account_id AND o.stage IN ('qualified', 'proposal_sent', 'negotiation')) AS open_opp_count
+        (SELECT COUNT(*) FROM inquiries i WHERE i.account_id = a.account_id${cs.lead.sql}) AS inquiry_count,
+        (SELECT COUNT(*) FROM crm_opportunities o LEFT JOIN inquiries i ON i.inquiry_id = o.inquiry_id WHERE o.account_id = a.account_id AND o.stage IN ('qualified', 'proposal_sent', 'negotiation')${cs.opp.sql}) AS open_opp_count
        FROM accounts a LEFT JOIN users u ON u.user_id = a.owner_user_id
        ${whereSql} ORDER BY LOWER(a.organization_name) LIMIT ? OFFSET ?`
     )
-    .all(...params, pageSize, (current - 1) * pageSize);
+    .all(...cs.lead.params, ...cs.opp.params, ...params, pageSize, (current - 1) * pageSize);
   return { items, page: current, pageSize, total, totalPages };
 }
 
@@ -1360,7 +1368,7 @@ export async function saveCompany(db, actor, accountId, fields) {
   return { ok: true, account_id: accountId, ownerChanged, message: 'Company saved.' };
 }
 
-export async function listContacts(db, { q = '', account_id = '' } = {}, { page = 1, pageSize = 20 } = {}) {
+export async function listContacts(db, { q = '', account_id = '', scope = null } = {}, { page = 1, pageSize = 20 } = {}) {
   const where = [];
   const params = [];
   if (q) {
@@ -1378,15 +1386,16 @@ export async function listContacts(db, { q = '', account_id = '' } = {}, { page 
   );
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const current = Math.max(1, Math.min(totalPages, Number(page) || 1));
+  const cs = countScopes(scope);
   const items = await db
     .prepare(
       `SELECT c.*, a.organization_name AS org_name,
-        (SELECT COUNT(*) FROM inquiries i WHERE i.contact_id = c.contact_id) AS inquiry_count,
-        (SELECT COUNT(*) FROM crm_opportunities o WHERE o.contact_id = c.contact_id) AS opp_count
+        (SELECT COUNT(*) FROM inquiries i WHERE i.contact_id = c.contact_id${cs.lead.sql}) AS inquiry_count,
+        (SELECT COUNT(*) FROM crm_opportunities o LEFT JOIN inquiries i ON i.inquiry_id = o.inquiry_id WHERE o.contact_id = c.contact_id${cs.opp.sql}) AS opp_count
        FROM contacts c LEFT JOIN accounts a ON a.account_id = c.account_id
        ${whereSql} ORDER BY LOWER(c.name) LIMIT ? OFFSET ?`
     )
-    .all(...params, pageSize, (current - 1) * pageSize);
+    .all(...cs.lead.params, ...cs.opp.params, ...params, pageSize, (current - 1) * pageSize);
   return { items, page: current, pageSize, total, totalPages };
 }
 
@@ -1464,7 +1473,7 @@ export async function saveContact(db, actor, contactId, fields) {
   return { ok: true, contact_id: contactId, message: 'Contact saved.' };
 }
 
-export async function listProperties(db, { q = '', account_id = '', property_type = '' } = {}, { page = 1, pageSize = 20 } = {}) {
+export async function listProperties(db, { q = '', account_id = '', property_type = '', scope = null } = {}, { page = 1, pageSize = 20 } = {}) {
   const where = [];
   const params = [];
   if (q) {
@@ -1486,16 +1495,17 @@ export async function listProperties(db, { q = '', account_id = '', property_typ
   );
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const current = Math.max(1, Math.min(totalPages, Number(page) || 1));
+  const cs = countScopes(scope);
   const items = await db
     .prepare(
       `SELECT p.*, a.organization_name AS org_name, pc.name AS primary_contact_name,
-        (SELECT COUNT(*) FROM inquiries i WHERE i.property_id = p.property_id) AS inquiry_count
+        (SELECT COUNT(*) FROM inquiries i WHERE i.property_id = p.property_id${cs.lead.sql}) AS inquiry_count
        FROM properties p
        LEFT JOIN accounts a ON a.account_id = p.account_id
        LEFT JOIN contacts pc ON pc.contact_id = p.primary_contact_id
        ${whereSql} ORDER BY LOWER(COALESCE(a.organization_name, '')), LOWER(p.site_label) LIMIT ? OFFSET ?`
     )
-    .all(...params, pageSize, (current - 1) * pageSize);
+    .all(...cs.lead.params, ...params, pageSize, (current - 1) * pageSize);
   return { items, page: current, pageSize, total, totalPages };
 }
 

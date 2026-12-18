@@ -56,9 +56,9 @@ export const CRM_GRANTABLE_PERMISSIONS = [
   { key: 'crm_service', label: 'Service requests', help: 'Existing-customer service requests.' },
   { key: 'crm_customers', label: 'Customer records', help: 'Create and edit companies, contacts and properties.' },
   { key: 'crm_followups', label: 'Follow-ups & activity', help: 'Schedule follow-ups and log calls, emails and notes.' },
-  { key: 'crm_team', label: 'Team-wide view', help: "See every lead in their area, not only their own and unassigned ones." },
-  { key: 'crm_assign', label: 'Assign leads', help: 'Assign or reassign leads and follow-ups to other people.' },
-  { key: 'crm_reports', label: 'CRM reports', help: 'Reports and figures for their area (no customer exports).' },
+  { key: 'crm_team', label: 'Team-wide view', help: "See every lead in their area, not only their own and unassigned ones. Needs Sales or Service." },
+  { key: 'crm_assign', label: 'Assign leads', help: 'Assign or reassign leads and follow-ups to other people. Needs Sales or Service.' },
+  { key: 'crm_reports', label: 'CRM reports', help: 'Reports and figures for their area (no customer exports). Needs Sales or Service.' },
   { key: 'crm_export', label: 'Export customer data', help: 'Download CSV files containing personal data.' },
   { key: 'crm_settings', label: 'CRM settings', help: 'Edit lost reasons and the unassigned-lead reminder.' },
 ];

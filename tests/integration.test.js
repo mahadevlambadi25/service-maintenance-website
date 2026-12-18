@@ -2500,7 +2500,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
       assert.equal(editorDashRes.status, 200);
       const editorDashHtml = await editorDashRes.text();
       // Configuration warnings are shown to administrators only.
-      assert.equal(editorDashHtml.includes('ADMIN_MFA_REQUIRED=false'), false);
+      assert.equal(editorDashHtml.includes('Two-step sign-in is switched off'), false);
       const editorCsrf = editorDashHtml.match(/data-csrf="([^"]+)"/)[1];
 
       const rbacDenyRes = await fetch(`${baseUrl}/admin/settings`, { headers: { Cookie: pwSessionCookie } });
@@ -2649,7 +2649,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     // 5. Settings page uses plain-language business headings
     const admin = await loginAs(baseUrl, 'admin@smiaz.local');
     const settingsHtml = await (await fetch(`${baseUrl}/admin/settings`, { headers: { Cookie: admin.cookie } })).text();
-    assert.ok(settingsHtml.includes('Company Contact &amp; Credential Profile'));
+    assert.ok(settingsHtml.includes('Business details'));
     assert.equal(settingsHtml.includes('Canonical Business Settings'), false);
   });
 

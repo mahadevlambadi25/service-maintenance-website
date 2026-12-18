@@ -592,6 +592,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
         ? Number((await db.prepare(`SELECT COUNT(*) as c FROM notification_queue WHERE status = 'failed_review' AND domain <> 'hiring'`).get()).c || 0)
         : 0,
       analyticsEvents: showAnalytics ? (await db.prepare(`SELECT COUNT(*) as c FROM analytics_events`).get()).c : 0,
+      mailConfigured: crmAcc.admin ? getMailerStatus().configured : true,
     };
 
     const quickActions = [];

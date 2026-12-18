@@ -161,7 +161,7 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
   if (pathname === '/admin/crm') {
     const work = await Crm.getMyWork(db, acc);
     let metrics = null;
-    if (acc.reports) {
+    if (acc.reports && (acc.admin || acc.areas.length)) {
       const range = Crm.resolveDateRange({ preset: qp('preset') || '30d', from: qp('from'), to: qp('to') });
       metrics = await Crm.getDashboardMetrics(db, range, { kinds: scopes ? scopes.kinds : null });
     }
@@ -245,7 +245,7 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
 
   if (pathname === '/admin/crm/companies') {
     const filters = { q: qp('q'), owner: qp('owner') };
-    const result = await Crm.listCompanies(db, filters, { page, pageSize: 20 });
+    const result = await Crm.listCompanies(db, { ...filters, scope: scopes }, { page, pageSize: 20 });
     shell('CRM Customers', 'Companies, contacts and properties.', V.renderCompaniesList({ result, filters, users: await Crm.listCrmUsers(db), ...common }));
     return true;
   }
@@ -263,7 +263,7 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
 
   if (pathname === '/admin/crm/contacts') {
     const filters = { q: qp('q') };
-    const result = await Crm.listContacts(db, filters, { page, pageSize: 20 });
+    const result = await Crm.listContacts(db, { ...filters, scope: scopes }, { page, pageSize: 20 });
     shell('CRM Customers', 'Companies, contacts and properties.', V.renderContactsList({ result, filters, ...common }));
     return true;
   }
@@ -281,7 +281,7 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
 
   if (pathname === '/admin/crm/properties') {
     const filters = { q: qp('q'), property_type: qp('property_type') };
-    const result = await Crm.listProperties(db, filters, { page, pageSize: 20 });
+    const result = await Crm.listProperties(db, { ...filters, scope: scopes }, { page, pageSize: 20 });
     shell('CRM Customers', 'Companies, contacts and properties.', V.renderPropertiesList({ result, filters, ...common }));
     return true;
   }
@@ -323,6 +323,10 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
     if (!acc.reports) return denied('CRM reports'), true;
     const range = Crm.resolveDateRange({ preset: qp('preset') || 'all', from: qp('from'), to: qp('to') });
     const owner = qp('owner');
+    if (!acc.admin && !acc.areas.length) {
+      shell('CRM Reports', 'Sales and follow-up reporting.', `${V.renderCrmTabs('reports', { acc })}<section class="admin-card"><h2>No reporting area yet</h2><p>CRM reports show figures for the areas you work in. Ask a Platform Administrator to add <strong>Sales leads &amp; pipeline</strong> or <strong>Service requests</strong> to your CRM access.</p></section>`);
+      return true;
+    }
     const reports = await Crm.getReports(db, { range, owner, kinds: scopes ? scopes.kinds : null });
     shell('CRM Reports', 'Sales and follow-up reporting.', V.renderReports({ reports, users: await Crm.listCrmUsers(db), owner, ...common }));
     return true;
@@ -332,6 +336,26 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
   if (pathname === '/admin/crm/notifications') {
     const filter = qp('filter') === 'unread' ? 'unread' : 'all';
     const result = await Crm.listNotifications(db, me, { filter, page, pageSize: 25 });
+    // A notification can outlive the user's access (lead reassigned, grant revoked): drop the dead link.
+    if (!acc.admin) {
+      for (const item of result.items) {
+        const lm = String(item.link || '').match(/^\/admin\/crm\/(leads|opportunities)\/([A-Za-z0-9-]+)/);
+        if (!lm) continue;
+        let visible = false;
+        if (lm[1] === 'leads') {
+          visible = canViewLead(acc, await db.prepare('SELECT inquiry_id, inquiry_kind, owner_user_id FROM inquiries WHERE inquiry_id = ?').get(lm[2]));
+        } else {
+          const o = await db
+            .prepare('SELECT o.opportunity_id, o.owner_user_id, o.inquiry_id, i.owner_user_id AS lead_owner_user_id FROM crm_opportunities o LEFT JOIN inquiries i ON i.inquiry_id = o.inquiry_id WHERE o.opportunity_id = ?')
+            .get(lm[2]);
+          visible = Boolean(o) && canViewOpportunity(acc, o);
+        }
+        if (!visible) {
+          item.link = null;
+          item.body = 'This record is now handled by someone else.';
+        }
+      }
+    }
     shell('Notifications', '', V.renderNotifications({ result, filter, ...common }));
     return true;
   }
@@ -482,6 +506,7 @@ async function handleCrmApi(req, res, db, urlObj, pathname, session, acc) {
     return respond(res, r), true;
   }
   if (pathname === '/admin/api/crm/activities') {
+    if (!acc.followups) return forbid('Logging calls, emails and notes is not part of your CRM permissions.');
     const rel = await authorizeRelated(db, acc, fields);
     if (!rel.ok) return sendJson(res, rel.status, { ok: false, message: rel.message }), true;
     const r = await Crm.addActivity(db, session, fields);

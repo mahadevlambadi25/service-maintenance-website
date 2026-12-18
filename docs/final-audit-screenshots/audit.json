@@ -1,0 +1,2177 @@
+{
+ "roles": [
+  {
+   "role": "Platform Administrator",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Pages & Content",
+     "href": "/admin/pages"
+    },
+    {
+     "label": "CRM",
+     "href": "/admin/crm"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    },
+    {
+     "label": "Reviews & Activity",
+     "href": "/admin/reviews"
+    },
+    {
+     "label": "Users & Roles",
+     "href": "/admin/users"
+    },
+    {
+     "label": "Settings & Backups",
+     "href": "/admin/settings"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Dashboard Overview"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages",
+     "finalUrl": "/admin/pages",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/crm",
+     "finalUrl": "/admin/crm",
+     "h1": [
+      "CRM"
+     ],
+     "cards": 10,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics",
+     "finalUrl": "/admin/analytics",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/reviews",
+     "finalUrl": "/admin/reviews",
+     "h1": [
+      "Reviews & Activity"
+     ],
+     "cards": 2,
+     "issues": []
+    },
+    {
+     "href": "/admin/users",
+     "finalUrl": "/admin/users",
+     "h1": [
+      "Users & Roles"
+     ],
+     "cards": 5,
+     "issues": []
+    },
+    {
+     "href": "/admin/settings",
+     "finalUrl": "/admin/settings",
+     "h1": [
+      "Settings & Backups"
+     ],
+     "cards": 4,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/notifications",
+     "finalUrl": "/admin/crm/notifications",
+     "h1": [
+      "Notifications"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/settings?section=delivery#delivery-history",
+     "finalUrl": "/admin/settings?section=delivery",
+     "h1": [
+      "Settings & Backups"
+     ],
+     "cards": 4,
+     "issues": []
+    },
+    {
+     "href": "/admin/users?tab=directory&action=create#create-staff-panel",
+     "finalUrl": "/admin/users?tab=directory&action=create",
+     "h1": [
+      "Users & Roles"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads/0f7a09f9-cfeb-4641-8682-682a0f638488",
+     "finalUrl": "/admin/crm/leads/0f7a09f9-cfeb-4641-8682-682a0f638488",
+     "h1": [
+      "Lead L-0F7A09F9"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities/d99b47d7-54b7-4057-b61d-d87ea2563d9d",
+     "finalUrl": "/admin/crm/opportunities/d99b47d7-54b7-4057-b61d-d87ea2563d9d",
+     "h1": [
+      "Opportunity O-D99B47D7"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=pages",
+     "finalUrl": "/admin/pages?tab=pages",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/pages?tab=articles",
+     "finalUrl": "/admin/pages?tab=articles",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=claims",
+     "finalUrl": "/admin/pages?tab=claims",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=redirects",
+     "finalUrl": "/admin/pages?tab=redirects",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=pages&id=pg-home#page-editor-section",
+     "finalUrl": "/admin/pages?tab=pages&id=pg-home",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/preview?path=%2F&rev=1&viewport=desktop",
+     "finalUrl": "/admin/preview?path=%2F&rev=1&viewport=desktop",
+     "h1": [
+      "Commercial maintenance. Carefully managed."
+     ],
+     "cards": 0,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads",
+     "finalUrl": "/admin/crm/leads",
+     "h1": [
+      "CRM Leads"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities",
+     "finalUrl": "/admin/crm/opportunities",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies",
+     "finalUrl": "/admin/crm/companies",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/follow-ups",
+     "finalUrl": "/admin/crm/follow-ups",
+     "h1": [
+      "CRM Follow-ups"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/reports",
+     "finalUrl": "/admin/crm/reports",
+     "h1": [
+      "CRM Reports"
+     ],
+     "cards": 8,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/settings",
+     "finalUrl": "/admin/crm/settings",
+     "h1": [
+      "CRM Settings"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads/new",
+     "finalUrl": "/admin/crm/leads/new",
+     "h1": [
+      "Add Lead"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/follow-ups?status=overdue&assignee=all",
+     "finalUrl": "/admin/crm/follow-ups?status=overdue&assignee=all",
+     "h1": [
+      "CRM Follow-ups"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics?range=7d",
+     "finalUrl": "/admin/analytics?range=7d",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/users?tab=directory",
+     "finalUrl": "/admin/users?tab=directory",
+     "h1": [
+      "Users & Roles"
+     ],
+     "cards": 5,
+     "issues": []
+    },
+    {
+     "href": "/admin/users?tab=roles",
+     "finalUrl": "/admin/users?tab=roles",
+     "h1": [
+      "Users & Roles"
+     ],
+     "cards": 12,
+     "issues": []
+    },
+    {
+     "href": "/admin/mfa-setup",
+     "finalUrl": "/admin/mfa-setup",
+     "h1": [
+      "Google Authenticator Setup & Recovery"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/users?tab=directory&user=usr-qa-sales#user-details-panel",
+     "finalUrl": "/admin/users?tab=directory&user=usr-qa-sales",
+     "h1": [
+      "Users & Roles"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies/8cfeea3b-3d4e-41b2-9c70-3a7a0d9a19cd",
+     "finalUrl": "/admin/crm/companies/8cfeea3b-3d4e-41b2-9c70-3a7a0d9a19cd",
+     "h1": [
+      "Sonoran Retail Partners"
+     ],
+     "cards": 10,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts/14df5933-aaac-4001-a64a-539b87c5389a",
+     "finalUrl": "/admin/crm/contacts/14df5933-aaac-4001-a64a-539b87c5389a",
+     "h1": [
+      "Dana Whitfield"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties/9b645abc-5c09-44ae-bc51-e5376bcde086",
+     "finalUrl": "/admin/crm/properties/9b645abc-5c09-44ae-bc51-e5376bcde086",
+     "h1": [
+      "Mesa, AZ 85201"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=articles&article=art-turnover-planning",
+     "finalUrl": "/admin/pages?tab=articles&article=art-turnover-planning",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=claims&claim=clm-roots-1989",
+     "finalUrl": "/admin/pages?tab=claims&claim=clm-roots-1989",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities?view=board",
+     "finalUrl": "/admin/crm/opportunities?view=board",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities?view=list",
+     "finalUrl": "/admin/crm/opportunities?view=list",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts",
+     "finalUrl": "/admin/crm/contacts",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties",
+     "finalUrl": "/admin/crm/properties",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies/new",
+     "finalUrl": "/admin/crm/companies/new",
+     "h1": [
+      "Add Company"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/users?tab=roles&roleDetail=Platform%20Administrator#role-detail-inspector",
+     "finalUrl": "/admin/users?tab=roles&roleDetail=Platform%20Administrator",
+     "h1": [
+      "Users & Roles"
+     ],
+     "cards": 12,
+     "issues": []
+    },
+    {
+     "href": "/admin/login",
+     "finalUrl": "/admin/login",
+     "h1": [
+      "Staff Dashboard Sign In"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts/new?account_id=8cfeea3b-3d4e-41b2-9c70-3a7a0d9a19cd",
+     "finalUrl": "/admin/crm/contacts/new?account_id=8cfeea3b-3d4e-41b2-9c70-3a7a0d9a19cd",
+     "h1": [
+      "Add Contact"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties/new?account_id=8cfeea3b-3d4e-41b2-9c70-3a7a0d9a19cd",
+     "finalUrl": "/admin/crm/properties/new?account_id=8cfeea3b-3d4e-41b2-9c70-3a7a0d9a19cd",
+     "h1": [
+      "Add Property"
+     ],
+     "cards": 1,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  },
+  {
+   "role": "Content Editor",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Pages & Content",
+     "href": "/admin/pages"
+    },
+    {
+     "label": "Projects & Media",
+     "href": "/admin/projects"
+    },
+    {
+     "label": "Seasonal Campaigns",
+     "href": "/admin/campaigns"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Dashboard Overview"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages",
+     "finalUrl": "/admin/pages",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/projects",
+     "finalUrl": "/admin/projects",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 5,
+     "issues": []
+    },
+    {
+     "href": "/admin/campaigns",
+     "finalUrl": "/admin/campaigns",
+     "h1": [
+      "Seasonal Campaigns & Highlights"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=pages",
+     "finalUrl": "/admin/pages?tab=pages",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/pages?tab=articles",
+     "finalUrl": "/admin/pages?tab=articles",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=claims",
+     "finalUrl": "/admin/pages?tab=claims",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=redirects",
+     "finalUrl": "/admin/pages?tab=redirects",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=pages&id=pg-home#page-editor-section",
+     "finalUrl": "/admin/pages?tab=pages&id=pg-home",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/preview?path=%2F&rev=1&viewport=desktop",
+     "finalUrl": "/admin/preview?path=%2F&rev=1&viewport=desktop",
+     "h1": [
+      "Commercial maintenance. Carefully managed."
+     ],
+     "cards": 0,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=media",
+     "finalUrl": "/admin/projects?view=media",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 2,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=create",
+     "finalUrl": "/admin/projects?view=create",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=edit&id=proj-private-test-01",
+     "finalUrl": "/admin/projects?view=edit&id=proj-private-test-01",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 7,
+     "issues": [
+      "forms w/o submit: /admin/api/projects/proj-private-test-01"
+     ]
+    },
+    {
+     "href": "/admin/projects?view=edit&tab=photos&id=proj-private-test-01",
+     "finalUrl": "/admin/projects?view=edit&tab=photos&id=proj-private-test-01",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 7,
+     "issues": [
+      "forms w/o submit: /admin/api/projects/proj-private-test-01"
+     ]
+    },
+    {
+     "href": "/admin/campaigns?view=list",
+     "finalUrl": "/admin/campaigns?view=list",
+     "h1": [
+      "Seasonal Campaigns & Highlights"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/campaigns?view=calendar&month=Dec%2018%2C",
+     "finalUrl": "/admin/campaigns?view=calendar&month=Dec%2018%2C",
+     "h1": [
+      "Seasonal Campaigns & Highlights"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=articles&article=art-turnover-planning",
+     "finalUrl": "/admin/pages?tab=articles&article=art-turnover-planning",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=claims&claim=clm-roots-1989",
+     "finalUrl": "/admin/pages?tab=claims&claim=clm-roots-1989",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  },
+  {
+   "role": "Approver and Publisher",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Pages & Content",
+     "href": "/admin/pages"
+    },
+    {
+     "label": "Projects & Media",
+     "href": "/admin/projects"
+    },
+    {
+     "label": "Seasonal Campaigns",
+     "href": "/admin/campaigns"
+    },
+    {
+     "label": "Reviews & Activity",
+     "href": "/admin/reviews"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Dashboard Overview"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages",
+     "finalUrl": "/admin/pages",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/projects",
+     "finalUrl": "/admin/projects",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 5,
+     "issues": []
+    },
+    {
+     "href": "/admin/campaigns",
+     "finalUrl": "/admin/campaigns",
+     "h1": [
+      "Seasonal Campaigns & Highlights"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/reviews",
+     "finalUrl": "/admin/reviews",
+     "h1": [
+      "Reviews & Activity"
+     ],
+     "cards": 2,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=pages",
+     "finalUrl": "/admin/pages?tab=pages",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/pages?tab=articles",
+     "finalUrl": "/admin/pages?tab=articles",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=claims",
+     "finalUrl": "/admin/pages?tab=claims",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=redirects",
+     "finalUrl": "/admin/pages?tab=redirects",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=pages&id=pg-home#page-editor-section",
+     "finalUrl": "/admin/pages?tab=pages&id=pg-home",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/preview?path=%2F&rev=1&viewport=desktop",
+     "finalUrl": "/admin/preview?path=%2F&rev=1&viewport=desktop",
+     "h1": [
+      "Commercial maintenance. Carefully managed."
+     ],
+     "cards": 0,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=media",
+     "finalUrl": "/admin/projects?view=media",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 2,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=create",
+     "finalUrl": "/admin/projects?view=create",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=edit&id=proj-private-test-01",
+     "finalUrl": "/admin/projects?view=edit&id=proj-private-test-01",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 7,
+     "issues": [
+      "forms w/o submit: /admin/api/projects/proj-private-test-01"
+     ]
+    },
+    {
+     "href": "/admin/projects?view=edit&tab=photos&id=proj-private-test-01",
+     "finalUrl": "/admin/projects?view=edit&tab=photos&id=proj-private-test-01",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 7,
+     "issues": [
+      "forms w/o submit: /admin/api/projects/proj-private-test-01"
+     ]
+    },
+    {
+     "href": "/admin/campaigns?view=list",
+     "finalUrl": "/admin/campaigns?view=list",
+     "h1": [
+      "Seasonal Campaigns & Highlights"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/campaigns?view=calendar&month=Dec%2018%2C",
+     "finalUrl": "/admin/campaigns?view=calendar&month=Dec%2018%2C",
+     "h1": [
+      "Seasonal Campaigns & Highlights"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?claim=clm-roc-licenses",
+     "finalUrl": "/admin/pages?claim=clm-roc-licenses",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=articles&article=art-turnover-planning",
+     "finalUrl": "/admin/pages?tab=articles&article=art-turnover-planning",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=claims&claim=clm-roots-1989",
+     "finalUrl": "/admin/pages?tab=claims&claim=clm-roots-1989",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  },
+  {
+   "role": "Hiring Owner",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Careers & Applications",
+     "href": "/admin/jobs"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Dashboard Overview"
+     ],
+     "cards": 4,
+     "issues": []
+    },
+    {
+     "href": "/admin/jobs",
+     "finalUrl": "/admin/jobs",
+     "h1": [
+      "Careers & Protected Applications"
+     ],
+     "cards": 5,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics",
+     "finalUrl": "/admin/analytics",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 7,
+     "issues": []
+    },
+    {
+     "href": "/admin/jobs?tab=vacancies",
+     "finalUrl": "/admin/jobs?tab=vacancies",
+     "h1": [
+      "Careers & Protected Applications"
+     ],
+     "cards": 5,
+     "issues": []
+    },
+    {
+     "href": "/admin/jobs?tab=applications",
+     "finalUrl": "/admin/jobs?tab=applications",
+     "h1": [
+      "Careers & Protected Applications"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics?range=7d",
+     "finalUrl": "/admin/analytics?range=7d",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 7,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  },
+  {
+   "role": "Hiring Reviewer",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Careers & Applications",
+     "href": "/admin/jobs"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Dashboard Overview"
+     ],
+     "cards": 4,
+     "issues": []
+    },
+    {
+     "href": "/admin/jobs",
+     "finalUrl": "/admin/jobs",
+     "h1": [
+      "Careers & Protected Applications"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics",
+     "finalUrl": "/admin/analytics",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 7,
+     "issues": []
+    },
+    {
+     "href": "/admin/jobs?tab=applications",
+     "finalUrl": "/admin/jobs?tab=applications",
+     "h1": [
+      "Careers & Protected Applications"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/jobs?tab=vacancies",
+     "finalUrl": "/admin/jobs?tab=vacancies",
+     "h1": [
+      "Careers & Protected Applications"
+     ],
+     "cards": 5,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics?range=7d",
+     "finalUrl": "/admin/analytics?range=7d",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 7,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  },
+  {
+   "role": "Project Contributor",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Projects & Media",
+     "href": "/admin/projects"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Project Contributor Workspace"
+     ],
+     "cards": 7,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects",
+     "finalUrl": "/admin/projects",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 5,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=media",
+     "finalUrl": "/admin/projects?view=media",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 2,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=create",
+     "finalUrl": "/admin/projects?view=create",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=edit&id=proj-private-test-01",
+     "finalUrl": "/admin/projects?view=edit&id=proj-private-test-01",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 7,
+     "issues": [
+      "forms w/o submit: /admin/api/projects/proj-private-test-01"
+     ]
+    },
+    {
+     "href": "/admin/projects?view=edit&tab=photos&id=proj-private-test-01",
+     "finalUrl": "/admin/projects?view=edit&tab=photos&id=proj-private-test-01",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 7,
+     "issues": [
+      "forms w/o submit: /admin/api/projects/proj-private-test-01"
+     ]
+    },
+    {
+     "href": "/admin/preview?project=private-test-warehouse-scrim&viewport=desktop",
+     "finalUrl": "/admin/preview?project=private-test-warehouse-scrim&viewport=desktop",
+     "h1": [
+      "[PRIVATE STAGING TEST] Industrial Bay Scrim & Concrete Spall Repair"
+     ],
+     "cards": 0,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  },
+  {
+   "role": "Analyst",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Dashboard Overview"
+     ],
+     "cards": 2,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics",
+     "finalUrl": "/admin/analytics",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics?range=7d",
+     "finalUrl": "/admin/analytics?range=7d",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 6,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  },
+  {
+   "role": "Analyst + Sales staff",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "CRM",
+     "href": "/admin/crm"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Dashboard Overview"
+     ],
+     "cards": 7,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm",
+     "finalUrl": "/admin/crm",
+     "h1": [
+      "CRM"
+     ],
+     "cards": 4,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics",
+     "finalUrl": "/admin/analytics",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/notifications",
+     "finalUrl": "/admin/crm/notifications",
+     "h1": [
+      "Notifications"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads/0b7cd881-bf94-429c-819e-2615d77b756f",
+     "finalUrl": "/admin/crm/leads/0b7cd881-bf94-429c-819e-2615d77b756f",
+     "h1": [
+      "Lead L-0B7CD881"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads",
+     "finalUrl": "/admin/crm/leads",
+     "h1": [
+      "CRM Leads"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities",
+     "finalUrl": "/admin/crm/opportunities",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies",
+     "finalUrl": "/admin/crm/companies",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/follow-ups",
+     "finalUrl": "/admin/crm/follow-ups",
+     "h1": [
+      "CRM Follow-ups"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads/new",
+     "finalUrl": "/admin/crm/leads/new",
+     "h1": [
+      "Add Lead"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics?range=7d",
+     "finalUrl": "/admin/analytics?range=7d",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies/281c2172-0d20-42c2-87e4-1a5211bd1e00",
+     "finalUrl": "/admin/crm/companies/281c2172-0d20-42c2-87e4-1a5211bd1e00",
+     "h1": [
+      "Desert Logistics LLC"
+     ],
+     "cards": 10,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts/4eb54448-1e69-4886-bfbc-6725721f5c2c",
+     "finalUrl": "/admin/crm/contacts/4eb54448-1e69-4886-bfbc-6725721f5c2c",
+     "h1": [
+      "Lee Park"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties/a0468ad5-6628-402e-b2b5-30c602c8ffbd",
+     "finalUrl": "/admin/crm/properties/a0468ad5-6628-402e-b2b5-30c602c8ffbd",
+     "h1": [
+      "Phoenix 85043"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities/1d054ba2-6921-4967-8e0e-cbb8e9f6ac34",
+     "finalUrl": "/admin/crm/opportunities/1d054ba2-6921-4967-8e0e-cbb8e9f6ac34",
+     "h1": [
+      "Opportunity O-1D054BA2"
+     ],
+     "cards": 4,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities?view=board",
+     "finalUrl": "/admin/crm/opportunities?view=board",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities?view=list",
+     "finalUrl": "/admin/crm/opportunities?view=list",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts",
+     "finalUrl": "/admin/crm/contacts",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties",
+     "finalUrl": "/admin/crm/properties",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies/new",
+     "finalUrl": "/admin/crm/companies/new",
+     "h1": [
+      "Add Company"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts/new?account_id=281c2172-0d20-42c2-87e4-1a5211bd1e00",
+     "finalUrl": "/admin/crm/contacts/new?account_id=281c2172-0d20-42c2-87e4-1a5211bd1e00",
+     "h1": [
+      "Add Contact"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties/new?account_id=281c2172-0d20-42c2-87e4-1a5211bd1e00",
+     "finalUrl": "/admin/crm/properties/new?account_id=281c2172-0d20-42c2-87e4-1a5211bd1e00",
+     "h1": [
+      "Add Property"
+     ],
+     "cards": 1,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  },
+  {
+   "role": "Content Editor + Service coordinator",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "Pages & Content",
+     "href": "/admin/pages"
+    },
+    {
+     "label": "Projects & Media",
+     "href": "/admin/projects"
+    },
+    {
+     "label": "Seasonal Campaigns",
+     "href": "/admin/campaigns"
+    },
+    {
+     "label": "CRM",
+     "href": "/admin/crm"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Dashboard Overview"
+     ],
+     "cards": 10,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages",
+     "finalUrl": "/admin/pages",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/projects",
+     "finalUrl": "/admin/projects",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 5,
+     "issues": []
+    },
+    {
+     "href": "/admin/campaigns",
+     "finalUrl": "/admin/campaigns",
+     "h1": [
+      "Seasonal Campaigns & Highlights"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm",
+     "finalUrl": "/admin/crm",
+     "h1": [
+      "CRM"
+     ],
+     "cards": 3,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/notifications",
+     "finalUrl": "/admin/crm/notifications",
+     "h1": [
+      "Notifications"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads/2966c297-582b-4da2-a207-778f2a127f53",
+     "finalUrl": "/admin/crm/leads/2966c297-582b-4da2-a207-778f2a127f53",
+     "h1": [
+      "Lead L-2966C297"
+     ],
+     "cards": 5,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=pages",
+     "finalUrl": "/admin/pages?tab=pages",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/pages?tab=articles",
+     "finalUrl": "/admin/pages?tab=articles",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=claims",
+     "finalUrl": "/admin/pages?tab=claims",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=redirects",
+     "finalUrl": "/admin/pages?tab=redirects",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=pages&id=pg-home#page-editor-section",
+     "finalUrl": "/admin/pages?tab=pages&id=pg-home",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 13,
+     "issues": [
+      "forms w/o submit: "
+     ]
+    },
+    {
+     "href": "/admin/preview?path=%2F&rev=1&viewport=desktop",
+     "finalUrl": "/admin/preview?path=%2F&rev=1&viewport=desktop",
+     "h1": [
+      "Commercial maintenance. Carefully managed."
+     ],
+     "cards": 0,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=media",
+     "finalUrl": "/admin/projects?view=media",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 2,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=create",
+     "finalUrl": "/admin/projects?view=create",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/projects?view=edit&id=proj-private-test-01",
+     "finalUrl": "/admin/projects?view=edit&id=proj-private-test-01",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 7,
+     "issues": [
+      "forms w/o submit: /admin/api/projects/proj-private-test-01"
+     ]
+    },
+    {
+     "href": "/admin/projects?view=edit&tab=photos&id=proj-private-test-01",
+     "finalUrl": "/admin/projects?view=edit&tab=photos&id=proj-private-test-01",
+     "h1": [
+      "Projects & Media"
+     ],
+     "cards": 7,
+     "issues": [
+      "forms w/o submit: /admin/api/projects/proj-private-test-01"
+     ]
+    },
+    {
+     "href": "/admin/campaigns?view=list",
+     "finalUrl": "/admin/campaigns?view=list",
+     "h1": [
+      "Seasonal Campaigns & Highlights"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/campaigns?view=calendar&month=Dec%2018%2C",
+     "finalUrl": "/admin/campaigns?view=calendar&month=Dec%2018%2C",
+     "h1": [
+      "Seasonal Campaigns & Highlights"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads",
+     "finalUrl": "/admin/crm/leads",
+     "h1": [
+      "CRM Leads"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies",
+     "finalUrl": "/admin/crm/companies",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/follow-ups",
+     "finalUrl": "/admin/crm/follow-ups",
+     "h1": [
+      "CRM Follow-ups"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads/new",
+     "finalUrl": "/admin/crm/leads/new",
+     "h1": [
+      "Add Lead"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies/59b10048-9b02-4d75-b23b-84dda702355e",
+     "finalUrl": "/admin/crm/companies/59b10048-9b02-4d75-b23b-84dda702355e",
+     "h1": [
+      "Camelback Office Holdings"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts/9830e791-4ebb-4890-90b8-de6ceae0ed96",
+     "finalUrl": "/admin/crm/contacts/9830e791-4ebb-4890-90b8-de6ceae0ed96",
+     "h1": [
+      "Rita Gomez"
+     ],
+     "cards": 8,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties/1ed2d8ad-d607-48b9-a1fd-ad4ad4dc7a18",
+     "finalUrl": "/admin/crm/properties/1ed2d8ad-d607-48b9-a1fd-ad4ad4dc7a18",
+     "h1": [
+      "Camelback Tower"
+     ],
+     "cards": 8,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=articles&article=art-turnover-planning",
+     "finalUrl": "/admin/pages?tab=articles&article=art-turnover-planning",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/pages?tab=claims&claim=clm-roots-1989",
+     "finalUrl": "/admin/pages?tab=claims&claim=clm-roots-1989",
+     "h1": [
+      "Pages & Content"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts",
+     "finalUrl": "/admin/crm/contacts",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties",
+     "finalUrl": "/admin/crm/properties",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies/new",
+     "finalUrl": "/admin/crm/companies/new",
+     "h1": [
+      "Add Company"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts/new?account_id=59b10048-9b02-4d75-b23b-84dda702355e",
+     "finalUrl": "/admin/crm/contacts/new?account_id=59b10048-9b02-4d75-b23b-84dda702355e",
+     "h1": [
+      "Add Contact"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties/new?account_id=59b10048-9b02-4d75-b23b-84dda702355e",
+     "finalUrl": "/admin/crm/properties/new?account_id=59b10048-9b02-4d75-b23b-84dda702355e",
+     "h1": [
+      "Add Property"
+     ],
+     "cards": 1,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  },
+  {
+   "role": "Analyst + Team lead",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "CRM",
+     "href": "/admin/crm"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Dashboard Overview"
+     ],
+     "cards": 7,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm",
+     "finalUrl": "/admin/crm",
+     "h1": [
+      "CRM"
+     ],
+     "cards": 10,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics",
+     "finalUrl": "/admin/analytics",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/notifications",
+     "finalUrl": "/admin/crm/notifications",
+     "h1": [
+      "Notifications"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads/dc21f021-1517-4eb0-89ba-e11205f0c196",
+     "finalUrl": "/admin/crm/leads/dc21f021-1517-4eb0-89ba-e11205f0c196",
+     "h1": [
+      "Lead L-DC21F021"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads",
+     "finalUrl": "/admin/crm/leads",
+     "h1": [
+      "CRM Leads"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities",
+     "finalUrl": "/admin/crm/opportunities",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies",
+     "finalUrl": "/admin/crm/companies",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/follow-ups",
+     "finalUrl": "/admin/crm/follow-ups",
+     "h1": [
+      "CRM Follow-ups"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/reports",
+     "finalUrl": "/admin/crm/reports",
+     "h1": [
+      "CRM Reports"
+     ],
+     "cards": 7,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads/new",
+     "finalUrl": "/admin/crm/leads/new",
+     "h1": [
+      "Add Lead"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/follow-ups?status=overdue&assignee=all",
+     "finalUrl": "/admin/crm/follow-ups?status=overdue&assignee=all",
+     "h1": [
+      "CRM Follow-ups"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics?range=7d",
+     "finalUrl": "/admin/analytics?range=7d",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies/367b7f75-734b-4975-a7a6-7571247039f3",
+     "finalUrl": "/admin/crm/companies/367b7f75-734b-4975-a7a6-7571247039f3",
+     "h1": [
+      "Gilbert Commons HOA"
+     ],
+     "cards": 10,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts/63316b75-5f82-40cb-ab1e-865695424915",
+     "finalUrl": "/admin/crm/contacts/63316b75-5f82-40cb-ab1e-865695424915",
+     "h1": [
+      "Marisol Vega"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties/d6651fb0-aee5-430e-91f6-8daac10b89e5",
+     "finalUrl": "/admin/crm/properties/d6651fb0-aee5-430e-91f6-8daac10b89e5",
+     "h1": [
+      "Gilbert"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities?view=board",
+     "finalUrl": "/admin/crm/opportunities?view=board",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities?view=list",
+     "finalUrl": "/admin/crm/opportunities?view=list",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities/1d054ba2-6921-4967-8e0e-cbb8e9f6ac34",
+     "finalUrl": "/admin/crm/opportunities/1d054ba2-6921-4967-8e0e-cbb8e9f6ac34",
+     "h1": [
+      "Opportunity O-1D054BA2"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts",
+     "finalUrl": "/admin/crm/contacts",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties",
+     "finalUrl": "/admin/crm/properties",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies/new",
+     "finalUrl": "/admin/crm/companies/new",
+     "h1": [
+      "Add Company"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts/new?account_id=367b7f75-734b-4975-a7a6-7571247039f3",
+     "finalUrl": "/admin/crm/contacts/new?account_id=367b7f75-734b-4975-a7a6-7571247039f3",
+     "h1": [
+      "Add Contact"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties/new?account_id=367b7f75-734b-4975-a7a6-7571247039f3",
+     "finalUrl": "/admin/crm/properties/new?account_id=367b7f75-734b-4975-a7a6-7571247039f3",
+     "h1": [
+      "Add Property"
+     ],
+     "cards": 1,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  },
+  {
+   "role": "Analyst + Sales, reports & export",
+   "loggedIn": true,
+   "nav": [
+    {
+     "label": "Dashboard",
+     "href": "/admin/"
+    },
+    {
+     "label": "CRM",
+     "href": "/admin/crm"
+    },
+    {
+     "label": "Analytics & Reports",
+     "href": "/admin/analytics"
+    }
+   ],
+   "pages": [
+    {
+     "href": "/admin/",
+     "finalUrl": "/admin/",
+     "h1": [
+      "Dashboard Overview"
+     ],
+     "cards": 7,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm",
+     "finalUrl": "/admin/crm",
+     "h1": [
+      "CRM"
+     ],
+     "cards": 10,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics",
+     "finalUrl": "/admin/analytics",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/notifications",
+     "finalUrl": "/admin/crm/notifications",
+     "h1": [
+      "Notifications"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads/dc21f021-1517-4eb0-89ba-e11205f0c196",
+     "finalUrl": "/admin/crm/leads/dc21f021-1517-4eb0-89ba-e11205f0c196",
+     "h1": [
+      "Lead L-DC21F021"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads",
+     "finalUrl": "/admin/crm/leads",
+     "h1": [
+      "CRM Leads"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities",
+     "finalUrl": "/admin/crm/opportunities",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies",
+     "finalUrl": "/admin/crm/companies",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/follow-ups",
+     "finalUrl": "/admin/crm/follow-ups",
+     "h1": [
+      "CRM Follow-ups"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/reports",
+     "finalUrl": "/admin/crm/reports",
+     "h1": [
+      "CRM Reports"
+     ],
+     "cards": 8,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/leads/new",
+     "finalUrl": "/admin/crm/leads/new",
+     "h1": [
+      "Add Lead"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/follow-ups?status=overdue",
+     "finalUrl": "/admin/crm/follow-ups?status=overdue",
+     "h1": [
+      "CRM Follow-ups"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/analytics?range=7d",
+     "finalUrl": "/admin/analytics?range=7d",
+     "h1": [
+      "Analytics & Reports"
+     ],
+     "cards": 6,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies/367b7f75-734b-4975-a7a6-7571247039f3",
+     "finalUrl": "/admin/crm/companies/367b7f75-734b-4975-a7a6-7571247039f3",
+     "h1": [
+      "Gilbert Commons HOA"
+     ],
+     "cards": 10,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts/63316b75-5f82-40cb-ab1e-865695424915",
+     "finalUrl": "/admin/crm/contacts/63316b75-5f82-40cb-ab1e-865695424915",
+     "h1": [
+      "Marisol Vega"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties/d6651fb0-aee5-430e-91f6-8daac10b89e5",
+     "finalUrl": "/admin/crm/properties/d6651fb0-aee5-430e-91f6-8daac10b89e5",
+     "h1": [
+      "Gilbert"
+     ],
+     "cards": 9,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities?view=board",
+     "finalUrl": "/admin/crm/opportunities?view=board",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/opportunities?view=list",
+     "finalUrl": "/admin/crm/opportunities?view=list",
+     "h1": [
+      "CRM Pipeline"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts",
+     "finalUrl": "/admin/crm/contacts",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties",
+     "finalUrl": "/admin/crm/properties",
+     "h1": [
+      "CRM Customers"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/companies/new",
+     "finalUrl": "/admin/crm/companies/new",
+     "h1": [
+      "Add Company"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/contacts/new?account_id=367b7f75-734b-4975-a7a6-7571247039f3",
+     "finalUrl": "/admin/crm/contacts/new?account_id=367b7f75-734b-4975-a7a6-7571247039f3",
+     "h1": [
+      "Add Contact"
+     ],
+     "cards": 1,
+     "issues": []
+    },
+    {
+     "href": "/admin/crm/properties/new?account_id=367b7f75-734b-4975-a7a6-7571247039f3",
+     "finalUrl": "/admin/crm/properties/new?account_id=367b7f75-734b-4975-a7a6-7571247039f3",
+     "h1": [
+      "Add Property"
+     ],
+     "cards": 1,
+     "issues": []
+    }
+   ],
+   "problems": [],
+   "brokenLinks": []
+  }
+ ]
+}

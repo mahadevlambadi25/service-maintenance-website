@@ -565,7 +565,7 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
         </div>
       </div>
       ${!isAdminMfaRequired() && hasPermission(user, PERMISSIONS.MANAGE_USERS)
-      ? `<div class="status-banner status-banner--warning" role="status"><strong>Temporary Auth Deviation:</strong> Staff MFA enforcement is currently disabled (<code>ADMIN_MFA_REQUIRED=false</code>). Re-enable <code>ADMIN_MFA_REQUIRED=true</code> in environment configuration for PRD compliance.</div>`
+      ? `<div class="status-banner status-banner--warning" role="status"><strong>Two-step sign-in is switched off.</strong> Staff can currently sign in with a password only. Turn two-step sign-in (MFA) back on before go-live (setting <code>ADMIN_MFA_REQUIRED=true</code>).</div>`
       : ''
     }
       ${flash ? `<div class="status-banner status-banner--success" role="status">${escapeHtml(flash)}</div>` : ''}
@@ -574,7 +574,7 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
   </div>
 
   <dialog id="admin-confirm-dialog" aria-labelledby="admin-confirm-title">
-    <h1 id="admin-confirm-title" style="margin-top:0;font-size:1.35rem;">Confirm Action</h1>
+    <h2 id="admin-confirm-title" style="margin-top:0;font-size:1.35rem;">Confirm Action</h2>
     <p id="admin-confirm-message" style="margin-bottom:0.75rem;"></p>
     <div id="admin-confirm-details" class="panel panel--light" style="margin-bottom:1rem;font-size:0.88rem;" hidden></div>
     <div style="display:flex;justify-content:flex-end;gap:0.65rem;flex-wrap:wrap;">
@@ -756,6 +756,10 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
   }
 
   return `
+  ${stats.deliveryIssues > 0
+      ? `<div class="status-banner status-banner--warning" role="status"><strong>${escapeHtml(stats.deliveryIssues)} email ${Number(stats.deliveryIssues) === 1 ? 'notification was' : 'notifications were'} not sent.</strong> ${stats.mailConfigured ? 'Please check the delivery history.' : 'Email sending (Microsoft 365) is optional and not set up yet. Staff still see every notification inside the Admin Panel.'} <a href="/admin/settings?section=delivery#delivery-history">View delivery history</a></div>`
+      : ''
+    }
   ${quickActions.length > 0
       ? `<section class="admin-card" aria-label="Quick Actions for Your Role" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.85rem;">
           <div>
@@ -805,10 +809,6 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
       : ''
     }
 
-  ${stats.deliveryIssues > 0
-      ? `<div class="status-banner status-banner--warning" role="status"><strong>${escapeHtml(stats.deliveryIssues)} email notification(s) need review.</strong> Microsoft 365 email is optional and not configured; in-app notifications are unaffected. <a href="/admin/settings?section=delivery#delivery-history">View delivery history</a></div>`
-      : ''
-    }
 
   ${stats.showCampaigns || stats.showHiring
       ? `<section class="admin-card">
@@ -1898,7 +1898,7 @@ export function renderAdminProjectsView({
         </div>
 
         <div class="dropzone-box" data-dropzone-for="${escapeHtml(idPrefix)}-files" tabindex="0" role="button" aria-label="Choose or drop photos to upload">
-          <input type="file" id="${escapeHtml(idPrefix)}-files" name="photos" multiple accept="image/jpeg,image/png,image/webp,image/heic,.jpg,.jpeg,.png,.webp,.heic" class="dropzone-input">
+          <input type="file" id="${escapeHtml(idPrefix)}-files" name="photos" aria-label="Choose photos to upload" multiple accept="image/jpeg,image/png,image/webp,image/heic,.jpg,.jpeg,.png,.webp,.heic" class="dropzone-input">
           <div class="dropzone-box__content">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <strong>Drag &amp; drop photos here, or click to browse</strong>
@@ -3743,7 +3743,7 @@ export function renderAdminSettingsView({
       ? `<section class="admin-card">
           <div class="admin-card__header">
             <div>
-              <h2>Company Contact &amp; Credential Profile</h2>
+              <h2>Business details</h2>
               <p class="muted" style="margin:0;font-size:0.85rem;">Shared across public headers, footers, structured schema, and procurement credentials.</p>
             </div>
           </div>

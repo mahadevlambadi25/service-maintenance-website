@@ -157,8 +157,8 @@ function renderActivityForm(csrf, relation) {
       <div class="crm-form-grid">
         ${field(`act-type-${e(id)}`, 'Type', `<select id="act-type-${e(id)}" name="activity_type">${MANUAL_ACTIVITY_TYPES.map((t) => opt(t, ACTIVITY_TYPES[t], 'note')).join('')}</select>`)}
         ${field(`act-when-${e(id)}`, 'When (America/Phoenix)', `<input id="act-when-${e(id)}" name="occurred_at" type="datetime-local">`, 'Leave blank for now.')}
-        ${field(`act-subj-${e(id)}`, 'Subject', `<input id="act-subj-${e(id)}" name="subject" maxlength="200" placeholder="e.g. Discussed scope by phone">`)}
       </div>
+      ${field(`act-subj-${e(id)}`, 'Subject', `<input id="act-subj-${e(id)}" name="subject" maxlength="200" placeholder="e.g. Discussed scope by phone">`)}
       ${field(`act-body-${e(id)}`, 'Details', `<textarea id="act-body-${e(id)}" name="body" rows="3" maxlength="4000" required></textarea>`)}
       <button type="submit" class="btn btn--primary btn--compact">Save activity</button>
     </form>
@@ -329,18 +329,17 @@ export function renderCrmOverview({ work, metrics, acc }) {
   const a = A(acc);
   const actions = [
     a.areas.length ? '<a href="/admin/crm/leads/new" class="btn btn--primary btn--compact">Add lead</a>' : '',
-    a.sales ? '<a href="/admin/crm/opportunities" class="btn btn--secondary btn--compact">Open pipeline</a>' : '',
   ].filter(Boolean);
   let kpiHtml = '';
   if (metrics) {
     const m = metrics;
     const salesScope = a.admin || a.sales;
     const kpis = [
-      { label: 'New inquiries', value: m.totalInquiries, hint: `${m.newBusinessInquiries} new business · ${m.serviceRequests} service requests`, href: '/admin/crm/leads', cta: 'Leads' },
-      { label: 'Unassigned leads', value: m.unassignedLeads, hint: 'Open leads without an owner (now)', href: '/admin/crm/leads?owner=unassigned', cta: 'Assign', accent: m.unassignedLeads > 0 },
-      { label: 'Overdue follow-ups', value: m.overdueFollowUps, hint: `${m.openFollowUps} open in total (now)`, href: '/admin/crm/follow-ups?status=overdue&assignee=all', cta: 'Follow up', accent: m.overdueFollowUps > 0 },
+      { label: 'New inquiries', value: m.totalInquiries, hint: `${m.newBusinessInquiries} new business · ${m.serviceRequests} service requests`, href: a.areas.length ? '/admin/crm/leads' : '', cta: 'Leads' },
+      { label: 'Unassigned leads', value: m.unassignedLeads, hint: 'Open leads without an owner (now)', href: a.areas.length ? '/admin/crm/leads?owner=unassigned' : '', cta: a.admin || a.assign ? 'Assign' : 'View', accent: m.unassignedLeads > 0 },
+      { label: 'Overdue follow-ups', value: m.overdueFollowUps, hint: `${m.openFollowUps} open in total (now)`, href: a.followups ? `/admin/crm/follow-ups?status=overdue${a.admin || a.team ? '&assignee=all' : ''}` : '', cta: 'Follow up', accent: m.overdueFollowUps > 0 },
       salesScope && { label: 'Open pipeline (estimated)', value: money(m.pipelineValue), hint: `${m.openOpportunities} open opportunities`, href: '/admin/crm/opportunities', cta: 'Pipeline' },
-      salesScope && { label: 'Won / lost deals', value: `${m.wonDeals} / ${m.lostDeals}`, hint: `Closed in this period · conversion ${m.conversionRate === null ? '—' : `${m.conversionRate}%`}`, href: '/admin/crm/reports', cta: 'Reports' },
+      salesScope && { label: 'Won / lost deals', value: `${m.wonDeals} / ${m.lostDeals}`, hint: `Closed in this period · conversion ${m.conversionRate === null ? '—' : `${m.conversionRate}%`}`, href: a.admin || a.reports ? '/admin/crm/reports' : '', cta: 'Reports' },
     ].filter(Boolean);
     kpiHtml = `<section class="admin-card crm-team-summary"><div class="admin-card__header"><h2>Team summary</h2><a href="/admin/crm/reports" class="kpi-card__link">Full reports &rarr;</a></div>
       ${dateRangeForm('/admin/crm', m.range)}
@@ -349,14 +348,14 @@ export function renderCrmOverview({ work, metrics, acc }) {
           (k) => `<article class="kpi-card kpi-card--saas${k.accent ? ' kpi-card--accent' : ''}">
           <div class="kpi-card__head"><span class="kpi-card__label">${e(k.label)}</span></div>
           <span class="kpi-card__num">${e(k.value)}</span>
-          <div class="kpi-card__foot"><span class="kpi-card__hint">${e(k.hint)}</span><a href="${e(k.href)}" class="kpi-card__link">${e(k.cta)} &rarr;</a></div>
+          <div class="kpi-card__foot"><span class="kpi-card__hint">${e(k.hint)}</span>${k.href ? `<a href="${e(k.href)}" class="kpi-card__link">${e(k.cta)} &rarr;</a>` : ""}</div>
         </article>`
         )
         .join('')}</div></section>`;
   }
   return `${renderCrmTabs('overview', { acc })}
   ${actions.length ? `<div class="admin-action-group crm-page-actions">${actions.join('')}</div>` : ''}
-  ${renderMyWorkPanels(work, acc)}
+  ${renderMyWorkPanels(work, acc) || (kpiHtml ? '' : '<section class="admin-card"><p class="muted">Nothing to show here yet. Your CRM access does not include an area (Sales leads or Service requests); ask a Platform Administrator if you need one.</p></section>')}
   ${kpiHtml}`;
 }
 
@@ -479,7 +478,7 @@ export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrm
         <div class="admin-card__header">
           <div>
             <h2>${e(displayRef('L', l.inquiry_id))} &middot; ${e(l.org_name || 'Unknown company')}</h2>
-            <div class="crm-badges">${statusBadge(opportunity ? opportunity.stage : l.status)} ${priorityBadge(l.priority)} <span class="badge">${e(KIND_LABELS[kind] || kind)}</span> <span class="badge">${e(TEAM_LABELS[leadTeam(l)])}</span> <span class="badge">${e(CLASSIFICATIONS[l.classification] || l.classification)}</span></div>
+            <div class="crm-badges">${statusBadge(opportunity ? opportunity.stage : l.status)} <span class="badge ${PRIORITY_BADGE[l.priority] || ''}">${e(PRIORITIES[l.priority] || 'Normal')} priority</span> <span class="badge">${e(KIND_LABELS[kind] || kind)}</span> <span class="badge" title="Routing queue">Queue: ${e(String(TEAM_LABELS[leadTeam(l)] || "").replace(/ Queue$/, ""))}</span>${l.classification && l.classification !== 'valid' ? ` <span class="badge badge--warn">${e(CLASSIFICATIONS[l.classification] || l.classification)}</span>` : ''}</div>
           </div>
         </div>
         <dl class="lead-detail-dl crm-dl">
@@ -547,7 +546,9 @@ export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrm
       ${kind === 'new_business' && (opportunity || canCreateOpp || a.sales) ? `<section class="admin-card"><h2>Opportunity</h2>
         ${
           opportunity
-            ? `<p>${p.oppLink ? `<a href="/admin/crm/opportunities/${e(opportunity.opportunity_id)}"><strong>${e(opportunity.name)}</strong></a>` : `<strong>${e(opportunity.name)}</strong>`}<br>${statusBadge(opportunity.stage)} &middot; ${e(money(opportunity.estimated_value))}</p>`
+            ? p.oppLink
+              ? `<p><a href="/admin/crm/opportunities/${e(opportunity.opportunity_id)}"><strong>${e(opportunity.name)}</strong></a><br>${statusBadge(opportunity.stage)} &middot; ${e(money(opportunity.estimated_value))}</p>`
+              : `<p class="muted crm-sub">A deal already exists for this lead and is handled by its deal owner.</p>`
             : canCreateOpp
               ? `<form method="POST" action="/admin/api/crm/leads/${e(l.inquiry_id)}/opportunity" class="js-ajax-form crm-form" data-success-msg="Opportunity created." data-confirm="Create a sales opportunity for this lead? The lead will be marked Qualified." data-confirm-title="Qualify lead" data-confirm-label="Create opportunity">
                   ${csrfInput(csrf)}
@@ -568,7 +569,7 @@ export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrm
       </section>` : ''}
       <section class="admin-card"><h2>Follow-ups</h2>${renderTaskListCompact(tasks, acc)}</section>
       ${p.edit ? renderTaskForm(csrf, ['inquiry_id', l.inquiry_id], users, currentUserId, acc) : ''}
-      ${p.edit ? renderActivityForm(csrf, ['inquiry_id', l.inquiry_id]) : ''}
+      ${p.edit && A(acc).followups ? renderActivityForm(csrf, ['inquiry_id', l.inquiry_id]) : ''}
       ${
         a.admin && (deliveryRows.length || legacyIds.length)
           ? `<section class="admin-card"><h2>External CRM history</h2>
@@ -692,7 +693,7 @@ export function renderOpportunityDetail({ data, csrf, users, currentUserId, lost
       </section>` : `<section class="admin-card"><p class="muted crm-sub">Only the deal owner or a team lead can update this opportunity.</p></section>`}
       <section class="admin-card"><h2>Follow-ups</h2>${renderTaskListCompact(tasks, acc)}</section>
       ${p.edit ? renderTaskForm(csrf, ['opportunity_id', o.opportunity_id], users, currentUserId, acc) : ''}
-      ${p.edit ? renderActivityForm(csrf, ['opportunity_id', o.opportunity_id]) : ''}
+      ${p.edit && A(acc).followups ? renderActivityForm(csrf, ['opportunity_id', o.opportunity_id]) : ''}
     </div>
   </div>`;
 }
@@ -775,7 +776,7 @@ export function renderCompanyDetail({ data, csrf, users, currentUserId, acc }) {
       <section class="admin-card"><h2>Company details</h2>${companyForm({ csrf, company: c, users, acc })}</section>
       <section class="admin-card"><h2>Open follow-ups</h2>${renderTaskListCompact(tasks, acc)}</section>
       ${renderTaskForm(csrf, ['account_id', c.account_id], users, currentUserId, acc)}
-      ${renderActivityForm(csrf, ['account_id', c.account_id])}
+      ${A(acc).followups ? renderActivityForm(csrf, ['account_id', c.account_id]) : ''}
     </div>
   </div>`;
 }
@@ -852,7 +853,7 @@ export function renderContactDetail({ data, csrf, users, companies, currentUserI
       <section class="admin-card"><h2>Contact details</h2>${contactForm({ csrf, contact: c, companies })}</section>
       <section class="admin-card"><h2>Open follow-ups</h2>${renderTaskListCompact(tasks, acc)}</section>
       ${renderTaskForm(csrf, ['contact_id', c.contact_id], users, currentUserId, acc)}
-      ${renderActivityForm(csrf, ['contact_id', c.contact_id])}
+      ${A(acc).followups ? renderActivityForm(csrf, ['contact_id', c.contact_id]) : ''}
     </div>
   </div>`;
 }
@@ -938,7 +939,7 @@ export function renderPropertyDetail({ data, csrf, users, companies, companyCont
       <section class="admin-card"><h2>Property details</h2>${propertyForm({ csrf, property: p, companies, contacts: companyContacts })}</section>
       <section class="admin-card"><h2>Open follow-ups</h2>${renderTaskListCompact(tasks, acc)}</section>
       ${renderTaskForm(csrf, ['property_id', p.property_id], users, currentUserId, acc)}
-      ${renderActivityForm(csrf, ['property_id', p.property_id])}
+      ${A(acc).followups ? renderActivityForm(csrf, ['property_id', p.property_id]) : ''}
     </div>
   </div>`;
 }

@@ -6,6 +6,7 @@ import { parseRequestBody } from '../lib/multipart.js';
 import { buildSafeCsv, isSafeUrl, sanitizeRichHtml } from '../lib/sanitize.js';
 import { isValidEmail } from '../lib/validation.js';
 import { phoenixLocalToUtcIso } from '../lib/time.js';
+import { canViewLead, crmAccess } from '../services/crm-access.js';
 import { ALL_SERVICE_ID_OPTIONS, ALL_SERVICE_PAGE_OPTIONS } from '../content/service-catalog.js';
 
 // ---- Catalog-driven service associations ----
@@ -105,6 +106,12 @@ function sendJson(res, status, data) {
 function verifyCsrf(session, req, fields) {
   const token = req.headers['x-csrf-token'] || fields?.csrf_token;
   return Boolean(token && token === session.csrf_token);
+}
+
+/** Active Platform Administrators other than excludeId, counting the role whether it is primary or additional. */
+async function countOtherActiveAdmins(db, excludeId) {
+  const rows = await db.prepare('SELECT user_id, role, extra_roles_json FROM users WHERE active = 1 AND user_id != ?').all(excludeId);
+  return rows.filter((u) => getUserRoles(u).includes(ROLES.PLATFORM_ADMIN)).length;
 }
 
 export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAGE_PATHS) {
@@ -253,13 +260,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
 
   const inquiryAttachmentMatch = pathname.match(/^\/admin\/api\/inquiries\/([a-zA-Z0-9-]+)\/attachments\/([a-zA-Z0-9-]+)$/);
   if (inquiryAttachmentMatch && req.method === 'GET') {
-    if (!hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)) {
+    // Same record rules as the CRM lead page: admins, or CRM staff who can see this lead.
+    const attAcc = crmAccess(session);
+    if (!attAcc.any) {
       sendJson(res, 403, { ok: false, message: 'Forbidden: Lead & CRM permission required.' });
       return true;
     }
     const [, inquiryId, attId] = inquiryAttachmentMatch;
-    const inquiry = await db.prepare('SELECT inquiry_id FROM inquiries WHERE inquiry_id = ?').get(inquiryId);
-    if (!inquiry) {
+    const inquiry = await db.prepare('SELECT inquiry_id, inquiry_kind, owner_user_id FROM inquiries WHERE inquiry_id = ?').get(inquiryId);
+    if (!inquiry || !canViewLead(attAcc, inquiry)) {
       sendJson(res, 404, { ok: false, message: 'Inquiry not found.' });
       return true;
     }
@@ -2239,24 +2248,22 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 403, { ok: false, message: 'Forbidden' });
       return true;
     }
+    // Only fields present in the request are changed; omitted fields (e.g. a partial request) keep their current value
+    // so business details such as the ROC licence numbers can never be blanked by accident.
+    const SETTINGS_KEYS = ['trading_name', 'legal_entity', 'phone_display', 'hours_display', 'address_display', 'roc_numbers', 'insurance_statement'];
+    const currentSettings = (await db.prepare('SELECT * FROM business_settings WHERE id = 1').get()) || {};
+    const nextSettings = Object.fromEntries(
+      SETTINGS_KEYS.map((k) => [k, fields[k] === undefined || fields[k] === null ? currentSettings[k] ?? null : String(fields[k]).trim()])
+    );
+    const changedSettings = SETTINGS_KEYS.filter((k) => String(nextSettings[k] ?? '') !== String(currentSettings[k] ?? ''));
     (await db.prepare(
       `UPDATE business_settings SET
         trading_name = ?, legal_entity = ?, phone_display = ?, hours_display = ?,
         address_display = ?, roc_numbers = ?, insurance_statement = ?, updated_at = ?, updated_by = ?
        WHERE id = 1`
-    ).run(
-      fields.trading_name,
-      fields.legal_entity,
-      fields.phone_display,
-      fields.hours_display,
-      fields.address_display,
-      fields.roc_numbers,
-      fields.insurance_statement,
-      nowIso,
-      session.full_name
-    ));
+    ).run(...SETTINGS_KEYS.map((k) => nextSettings[k]), nowIso, session.full_name));
     await bumpPublicCache(db);
-    await recordAudit(db, session, 'settings', 'update_business_settings', 'business_settings', '1');
+    await recordAudit(db, session, 'settings', 'update_business_settings', 'business_settings', '1', { changed_fields: changedSettings });
     sendJson(res, 200, { ok: true });
     return true;
   }
@@ -2602,6 +2609,13 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     if (preset === 'none') next = [];
     else if (CRM_GRANT_PRESETS[preset]) next = normalizeCrmGrants(CRM_GRANT_PRESETS[preset].keys);
     else next = normalizeCrmGrants(fields.crm_permissions ?? []);
+    // Area-based permissions do nothing without an area (Sales leads or Service requests): refuse them rather than
+    // create an account that sees empty pages.
+    const needsArea = next.filter((k) => k === 'crm_reports' || k === 'crm_team' || k === 'crm_assign');
+    if (needsArea.length && !next.includes('crm_sales') && !next.includes('crm_service')) {
+      sendJson(res, 422, { ok: false, message: 'CRM reports, Team-wide view and Assign leads work within an area. Also tick Sales leads & pipeline or Service requests.' });
+      return true;
+    }
     const prev = getCrmGrants(targetUser);
     const added = next.filter((k) => !prev.includes(k));
     const removed = prev.filter((k) => !next.includes(k));
@@ -2642,10 +2656,8 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         sendJson(res, 422, { ok: false, message: 'Cannot deactivate your own active administrator session.' });
         return true;
       }
-      if (targetUser.role === ROLES.PLATFORM_ADMIN) {
-        const otherAdmins = (await db
-          .prepare(`SELECT COUNT(*) as c FROM users WHERE active = 1 AND role = ? AND user_id != ?`)
-          .get(ROLES.PLATFORM_ADMIN, targetId)).c;
+      if (getUserRoles(targetUser).includes(ROLES.PLATFORM_ADMIN)) {
+        const otherAdmins = await countOtherActiveAdmins(db, targetId);
         if (otherAdmins < 1) {
           sendJson(res, 422, { ok: false, message: 'Cannot deactivate the last active Platform Administrator.' });
           return true;
@@ -2705,10 +2717,11 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
 
-    if (targetUser.role === ROLES.PLATFORM_ADMIN && (nextActive === 0 || nextRole !== ROLES.PLATFORM_ADMIN)) {
-      const otherAdmins = (await db
-        .prepare(`SELECT COUNT(*) as c FROM users WHERE active = 1 AND role = ? AND user_id != ?`)
-        .get(ROLES.PLATFORM_ADMIN, targetId)).c;
+    if (
+      getUserRoles(targetUser).includes(ROLES.PLATFORM_ADMIN) &&
+      (nextActive === 0 || (nextRole !== ROLES.PLATFORM_ADMIN && !filteredExtra.includes(ROLES.PLATFORM_ADMIN)))
+    ) {
+      const otherAdmins = await countOtherActiveAdmins(db, targetId);
       if (otherAdmins < 1) {
         sendJson(res, 422, { ok: false, message: 'Cannot remove or deactivate the last active Platform Administrator.' });
         return true;
@@ -2730,9 +2743,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     const adminPrivilegeGranted = addedRoles.includes(ROLES.PLATFORM_ADMIN);
 
     const nextPasswordHash = hasNewPass ? hashPassword(String(fields.new_password)) : targetUser.password_hash;
+    // CRM grants only apply to eligible, non-admin users. Clear stored grants when the new roles make the user
+    // ineligible (hiring role) or an administrator, so they cannot silently come back after a later role change.
+    const prevCrmGrants = (() => { try { return JSON.parse(targetUser.crm_permissions_json || '[]'); } catch { return []; } })();
+    const crmGrantsCleared =
+      prevCrmGrants.length > 0 &&
+      (nextRoles.includes(ROLES.PLATFORM_ADMIN) || nextRoles.includes(ROLES.HIRING_OWNER) || nextRoles.includes(ROLES.HIRING_REVIEWER));
     await db.prepare(
-      `UPDATE users SET full_name = ?, role = ?, extra_roles_json = ?, active = ?, password_hash = ?, updated_at = ? WHERE user_id = ?`
-    ).run(nextFullName || targetUser.full_name, nextRole, nextExtraRolesJson, nextActive, nextPasswordHash, nowIso, targetId);
+      `UPDATE users SET full_name = ?, role = ?, extra_roles_json = ?, active = ?, password_hash = ?, crm_permissions_json = ?, updated_at = ? WHERE user_id = ?`
+    ).run(nextFullName || targetUser.full_name, nextRole, nextExtraRolesJson, nextActive, nextPasswordHash, crmGrantsCleared ? '[]' : (targetUser.crm_permissions_json || '[]'), nowIso, targetId);
 
     const roleOrAccessChanged =
       nextRole !== targetUser.role ||
@@ -2755,8 +2774,9 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       self_modified: targetId === session.user_id,
       active: Boolean(nextActive),
       sessions_revoked: roleOrAccessChanged,
+      crm_permissions_cleared: crmGrantsCleared ? prevCrmGrants : undefined,
     });
-    sendJson(res, 200, { ok: true, sessions_revoked: roleOrAccessChanged, roles: nextRoles });
+    sendJson(res, 200, { ok: true, sessions_revoked: roleOrAccessChanged, roles: nextRoles, crm_permissions_cleared: crmGrantsCleared });
     return true;
   }
 

@@ -52,7 +52,7 @@ rollback mechanics, Freshsales notes and pending management decisions.
   They can never be re-created after deletion. Production startup logs a warning if active demo accounts exist.
 - First Platform Administrator on a new production database:
   `NEW_ADMIN_PASSWORD=... npm run admin:create -- --email you@company.com --name "Full Name" --password-env NEW_ADMIN_PASSWORD --confirm-create`
-  (password never printed; prints a single-use MFA enrollment link).
+  (password never printed). Without `--password-env` it prints a single-use password reset link instead. Staff sign in with email and password; see [AUTHENTICATION.md](AUTHENTICATION.md).
 - `db:migrate` also applies idempotent content corrections (removal of landscaping service claims), logged in `audit_log`.
 
 ## Architecture & Module Map
@@ -66,7 +66,7 @@ rollback mechanics, Freshsales notes and pending management decisions.
   6. PII-Scrubbed Analytics (`analytics_events`)
 - **Master Service Catalog (`src/content/service-catalog.js`, `src/services/catalog-state.js`)**: single source for the 15 categories, recurring programs, legacy-id mapping and launch state.
 - **Security & RBAC (`src/services/auth.js`, `src/lib/crypto.js`, `src/server.js`)**:
-  - Per-request CSP nonces, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, COOP/CORP, Fetch Metadata filtering, CSRF tokens, scrypt password hashing, and RFC 6238 TOTP MFA.
+  - Per-request CSP nonces, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, COOP/CORP, Fetch Metadata filtering, CSRF tokens, scrypt password hashing, per-IP sign-in rate limiting and per-account lockout (email and password only; no two-step verification, by client decision; see [AUTHENTICATION.md](AUTHENTICATION.md)).
   - 7 server-enforced RBAC roles (`Platform Administrator`, `Content Editor`, `Approver and Publisher`, `Hiring Owner`, `Hiring Reviewer`, `Project Contributor`, `Analyst`).
 - **Media & Document Pipeline (`src/lib/media-processor.js`)**:
   - Magic-byte file signature verification (never trusts browser MIME types).
@@ -77,7 +77,7 @@ rollback mechanics, Freshsales notes and pending management decisions.
   - `NODE_ENV=production`
   - `PORT`, `HOST`, `BASE_URL`
   - `SESSION_SECRET` (strong random 32+ char secret)
-  - `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_BRANCH`, `CRON_SECRET`, `MFA_ENCRYPTION_KEY`, `ADMIN_MFA_REQUIRED`
+  - `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `NEON_BRANCH`, `CRON_SECRET` (`MFA_ENCRYPTION_KEY` and `ADMIN_MFA_REQUIRED` are no longer read and can be removed from Vercel after release)
   - Object storage: `S3_BUCKET`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`
   - CRM (pending): `FRESHSALES_DOMAIN`, `FRESHSALES_API_KEY`, `FRESHSALES_DEAL_STAGE_QUALIFIED` / `_PROPOSAL` / `_WON` — when omitted, production stores leads and marks CRM delivery "not configured" for admin review; local development uses a sandbox adapter that makes no network calls
   - Email (pending): `MS_GRAPH_TENANT_ID`, `MS_GRAPH_CLIENT_ID`, `MS_GRAPH_CLIENT_SECRET`, `M365_SENDER`

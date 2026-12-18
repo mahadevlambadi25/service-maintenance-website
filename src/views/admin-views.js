@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { ALL_SERVICE_ID_OPTIONS, ALL_SERVICE_PAGE_OPTIONS, serviceLabel } from '../content/service-catalog.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ENV, isAdminMfaRequired, ROLES, ROOT_DIR } from '../config.js';
+import { ENV, ROLES, ROOT_DIR } from '../config.js';
 import { escapeHtml } from '../lib/sanitize.js';
 import { formatPhoenixDateTime, utcIsoToPhoenixInput } from '../lib/time.js';
 import { CRM_GRANT_PRESETS, CRM_GRANTABLE_PERMISSIONS, getUserRoles, hasPermission, PERMISSIONS } from '../services/auth.js';
@@ -48,7 +48,7 @@ const ROLE_GUIDE = {
     purpose: 'Keeps staff access, company contact details, backups, and commercial lead queues running reliably.',
     canDo: [
       'Create and edit staff accounts, assign roles, and revoke active sessions',
-      'Issue Google Authenticator MFA setup or recovery links',
+      'Issue single-use account setup and password reset links',
       'Update company phone, hours, address, and ROC credentials',
       'Inspect and replay failed CRM or email notifications, run backups, and manage data retention',
     ],
@@ -256,219 +256,95 @@ export function renderPaginationNav(basePath, meta, extraParams = {}) {
   </nav>`;
 }
 
-export function renderAdminLoginPage({ error = '', requireMfa = false, mfaRequired = isAdminMfaRequired(), email = '', nonce = '' }) {
+function renderAuthPage({ title, nonce, body }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Staff Dashboard Sign In | Service Maintenance</title>
+  <title>${escapeHtml(title)} | Service Maintenance</title>
   <meta name="robots" content="noindex, nofollow">
   <link rel="icon" type="image/svg+xml" href="/assets/brand-mark.svg">
   <link rel="stylesheet" href="/css/tokens.css?v=${ADMIN_ASSET_VERSION}">
   <link rel="stylesheet" href="/css/main.css?v=${ADMIN_ASSET_VERSION}">
   <link rel="stylesheet" href="/css/admin.css?v=${ADMIN_ASSET_VERSION}">
 </head>
-<body>
-  <main id="main-content" class="section">
-    <div class="container" style="max-width:34rem;">
-      <span class="eyebrow">Protected Operations Workspace</span>
-      <h1>Staff Dashboard Sign In</h1>
-      <p class="muted">${mfaRequired
-      ? 'Individual company identity and 6-digit MFA verification required. No shared administrator accounts.'
-      : 'Individual company identity required. Multi-factor authentication is temporarily disabled (Email + Password mode).'
-    }</p>
-
-      ${!mfaRequired
-      ? `<div class="status-banner status-banner--warning" role="status"><strong>Temporary Auth Policy Active:</strong> MFA check is disabled via <code>ADMIN_MFA_REQUIRED=false</code>. Re-enable <code>ADMIN_MFA_REQUIRED=true</code> to restore full PRD compliance.</div>`
-      : ''
-    }
-      ${error ? `<div class="status-banner status-banner--error" role="alert">${escapeHtml(error)}</div>` : ''}
-
-      <form method="POST" action="/admin/login" class="admin-card">
-        <div class="field">
-          <label for="login-email">Staff Email</label>
-          <input type="email" id="login-email" name="email" value="${escapeHtml(email)}" required autocomplete="username">
-        </div>
-        <div class="field">
-          <label for="login-pass">Password</label>
-          <input type="password" id="login-pass" name="password" required autocomplete="current-password">
-        </div>
-        ${mfaRequired
-      ? `<div class="field">
-                <label for="login-totp">6-Digit Authenticator MFA Code ${requireMfa ? '(Required)' : ''}</label>
-                <span class="hint">Time-based TOTP authenticator code.</span>
-                <input type="text" id="login-totp" name="totp_code" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" required>
-              </div>`
-      : ''
-    }
-        <button type="submit" class="btn btn--primary" style="width:100%;">${mfaRequired ? 'Sign in with MFA' : 'Sign in with Email & Password'}</button>
-      </form>
-
-      ${mfaRequired
-      ? `<p style="margin-top:0.85rem;font-size:0.9rem;">
-              <a href="/admin/mfa-setup">First-time Google Authenticator setup or MFA recovery &rarr;</a>
-            </p>`
-      : `<p style="margin-top:0.85rem;font-size:0.9rem;" class="muted">
-              MFA enrollment &amp; recovery data are preserved in the database and can be pre-configured or restored via <a href="/admin/mfa-setup">/admin/mfa-setup</a>.
-            </p>`
-    }
-      <p><a href="/">&larr; Return to public website</a></p>
+<body class="auth-page">
+  <main id="main-content" class="auth-main">
+    <div class="auth-box">
+      <a href="/" class="auth-brand"><img src="/assets/brand-mark.svg" alt="" width="40" height="40"><span>Service Maintenance</span></a>
+      ${body}
     </div>
   </main>
-  <script nonce="${escapeHtml(nonce)}"></script>
+  <script nonce="${escapeHtml(nonce)}">
+    document.querySelectorAll('[data-toggle-password]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var input = document.getElementById(btn.getAttribute('data-toggle-password'));
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.textContent = show ? 'Hide' : 'Show';
+        btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+      });
+    });
+  </script>
 </body>
 </html>`;
 }
 
-export function renderAdminMfaSetupPage({
-  stage = 'verify_identity',
-  error = '',
-  info = '',
-  email = '',
-  setupToken = '',
-  tokenPurpose = '',
-  mustSetPassword = false,
-  signedInUser = null,
-  qrDataUri = '',
-  manualSecret = '',
-  recoveryCodes = [],
-  csrfToken = '',
-  nonce = '',
-}) {
-  const formattedManualSecret = String(manualSecret || '').replace(/(.{4})/g, '$1 ').trim();
+function passwordField(id, name, label, autocomplete, extra = '') {
+  return `<div class="field">
+          <label for="${id}">${label}</label>
+          <div class="password-field">
+            <input type="password" id="${id}" name="${name}" required autocomplete="${autocomplete}" ${extra}>
+            <button type="button" class="btn btn--secondary btn--compact password-field__toggle" data-toggle-password="${id}" aria-controls="${id}" aria-pressed="false" aria-label="Show or hide password">Show</button>
+          </div>
+        </div>`;
+}
 
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Google Authenticator MFA Setup &amp; Recovery | Service Maintenance</title>
-  <meta name="robots" content="noindex, nofollow">
-  <link rel="icon" type="image/svg+xml" href="/assets/brand-mark.svg">
-  <link rel="stylesheet" href="/css/tokens.css?v=${ADMIN_ASSET_VERSION}">
-  <link rel="stylesheet" href="/css/main.css?v=${ADMIN_ASSET_VERSION}">
-  <link rel="stylesheet" href="/css/admin.css?v=${ADMIN_ASSET_VERSION}">
-</head>
-<body>
-  <main id="main-content" class="section">
-    <div class="container" style="max-width:40rem;">
-      <span class="eyebrow">Authorized Multi-Factor Authentication</span>
-      <h1>Google Authenticator Setup &amp; Recovery</h1>
-      <p class="muted">Connecting or rotating MFA requires identity verification and live 6-digit TOTP confirmation. Unauthorized users cannot initiate setup.</p>
-
+export function renderAdminLoginPage({ error = '', notice = '', email = '', nonce = '' }) {
+  return renderAuthPage({
+    title: 'Staff sign in',
+    nonce,
+    body: `<h1 class="auth-title">Staff sign in</h1>
       ${error ? `<div class="status-banner status-banner--error" role="alert">${escapeHtml(error)}</div>` : ''}
-      ${info ? `<div class="status-banner status-banner--success" role="status">${escapeHtml(info)}</div>` : ''}
+      ${notice && !error ? `<div class="status-banner status-banner--success" role="status">${escapeHtml(notice)}</div>` : ''}
+      <form method="POST" action="/admin/login" class="admin-card auth-form" novalidate>
+        <div class="field">
+          <label for="login-email">Email address</label>
+          <input type="email" id="login-email" name="email" value="${escapeHtml(email)}" required autocomplete="username" autocapitalize="none" spellcheck="false"${email ? '' : ' autofocus'}>
+        </div>
+        ${passwordField('login-pass', 'password', 'Password', 'current-password', email ? 'autofocus' : '')}
+        <button type="submit" class="btn btn--primary auth-submit">Sign in</button>
+      </form>
+      <p class="auth-help muted">Forgotten your password? Ask a Platform Administrator for a password reset link.</p>`,
+  });
+}
 
-      ${stage === 'verify_identity'
-      ? `<form method="POST" action="/admin/mfa-setup" class="admin-card">
-              <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-              <input type="hidden" name="step" value="begin">
-              <h2 style="font-size:1.25rem;">Step 1: Verify Identity &amp; Authorization</h2>
-              <div class="field">
-                <label for="mfa-email">Staff Email</label>
-                <input type="email" id="mfa-email" name="email" value="${escapeHtml(email)}" required autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false">
-              </div>
-              ${mustSetPassword
-        ? `<input type="hidden" name="must_set_password" value="1">
-                     <div class="field">
-                       <label for="mfa-new-pass">Create Your Password (minimum 10 characters)</label>
-                       <input type="password" id="mfa-new-pass" name="new_password" minlength="10" required autocomplete="new-password">
-                     </div>
-                     <div class="field">
-                       <label for="mfa-confirm-pass">Confirm Password</label>
-                       <input type="password" id="mfa-confirm-pass" name="confirm_password" minlength="10" required autocomplete="new-password">
-                     </div>`
-        : `<div class="field">
-                       <label for="mfa-pass">Account Password</label>
-                       <input type="password" id="mfa-pass" name="password" required autocomplete="current-password">
-                     </div>`
-      }
-
-              ${setupToken
-        ? `<input type="hidden" name="setup_token" value="${escapeHtml(setupToken)}">
-                     <p class="muted" style="font-size:0.86rem;">Authorization mode: <strong>${escapeHtml(tokenPurpose === 'recovery' ? 'Administrator Recovery Token' : 'First-Time Enrollment Token')}</strong></p>`
-        : signedInUser && signedInUser.mfa_verified === 1
-          ? `<div class="field">
-                        <label for="mfa-current-totp">Current 6-Digit Authenticator Code (if already enrolled)</label>
-                        <span class="hint">Confirm your current authenticator device before rotating to a new QR code.</span>
-                        <input type="text" id="mfa-current-totp" name="current_totp" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code">
-                      </div>`
-          : `<fieldset class="choice-group">
-                        <legend>Authorization Credential (Required)</legend>
-                        <div class="field">
-                          <label for="mfa-setup-token">One-Time Setup / Recovery Token</label>
-                          <span class="hint">Issued by an administrator or the server operator CLI (<code>npm run admin:mfa-setup</code>).</span>
-                          <input type="text" id="mfa-setup-token" name="setup_token" value="${escapeHtml(setupToken)}" autocorrect="off" autocapitalize="none" spellcheck="false">
-                        </div>
-                        <div class="field" style="margin-block-end:0;">
-                          <label for="mfa-recovery-code">Or Emergency Single-Use Recovery Code (if already enrolled)</label>
-                          <span class="hint">Format: <code>XXXX-XXXX-XX</code> saved from your prior enrollment.</span>
-                          <input type="text" id="mfa-recovery-code" name="recovery_code" placeholder="XXXX-XXXX-XX" autocorrect="off" autocapitalize="characters" spellcheck="false">
-                        </div>
-                      </fieldset>`
-      }
-
-              <button type="submit" class="btn btn--primary" style="width:100%;">Verify Identity &amp; Generate QR Code</button>
-            </form>`
-      : stage === 'verify_qr'
-        ? `<div class="admin-card">
-                <h2 style="font-size:1.25rem;">Step 2: Link Google Authenticator</h2>
-                <p>Account: <strong>${escapeHtml(email)}</strong></p>
-                <ol style="padding-inline-start:1.25rem;">
-                  <li>Open <strong>Google Authenticator</strong> on your phone and tap <strong>+</strong>.</li>
-                  <li>Choose <strong>Scan a QR code</strong> and scan the code below, <strong>or</strong> choose <strong>Enter a setup key</strong> (Time-based) with the manual key.</li>
-                  <li>Enter the live <strong>6-digit code</strong> displayed in Google Authenticator to lock in MFA.</li>
-                </ol>
-
-                <div style="display:flex;flex-wrap:wrap;gap:1.5rem;align-items:center;margin-block:1.25rem;">
-                  <div style="background:#FAF8F3;padding:0.75rem;border:1px solid rgba(36,37,31,0.2);border-radius:6px;">
-                    <img src="${escapeHtml(qrDataUri)}" alt="Google Authenticator QR code for ${escapeHtml(email)}" width="220" height="220">
-                  </div>
-                  <div style="flex:1 1 220px;min-width:0;">
-                    <p style="font-weight:700;margin-bottom:0.35rem;">Manual Setup Key (Time-based TOTP)</p>
-                    <p class="muted" style="font-size:0.84rem;margin-bottom:0.5rem;">If camera scanning is unavailable, enter this key manually in Google Authenticator:</p>
-                    <code style="display:block;padding:0.65rem 0.75rem;background:var(--color-bone);border:1px solid rgba(36,37,31,0.2);border-radius:4px;font-size:0.95rem;letter-spacing:0.06em;word-break:break-all;">${escapeHtml(formattedManualSecret)}</code>
-                  </div>
-                </div>
-
-                <form method="POST" action="/admin/mfa-setup">
-                  <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-                  <input type="hidden" name="step" value="confirm">
-                  <div class="field">
-                    <label for="mfa-confirm-totp">6-Digit Code from Google Authenticator</label>
-                    <span class="hint">Confirm your device shows the matching 6-digit time-based code before enrollment takes effect.</span>
-                    <input type="text" id="mfa-confirm-totp" name="totp_code" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" required>
-                  </div>
-                  <button type="submit" class="btn btn--primary" style="width:100%;">Verify &amp; Activate Google Authenticator</button>
-                </form>
-              </div>`
-        : `<div class="admin-card">
-                <h2 style="font-size:1.25rem;">Google Authenticator Enrolled &amp; Active</h2>
-                <p>MFA enrollment succeeded for <strong>${escapeHtml(email)}</strong>. Prior sessions were revoked and your authenticated session is now active.</p>
-                <div class="status-banner status-banner--warning" role="status">
-                  <strong>Save These One-Time Recovery Codes Offline Now:</strong> Each code can authorize MFA device recovery once if you lose your phone. They cannot be viewed again after leaving this page.
-                </div>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0.55rem;margin-bottom:1.25rem;">
-                  ${recoveryCodes
-          .map(
-            (c) => `<code style="padding:0.45rem 0.6rem;background:var(--color-bone);border:1px solid rgba(36,37,31,0.18);border-radius:4px;text-align:center;font-weight:700;">${escapeHtml(c)}</code>`
-          )
-          .join('')}
-                </div>
-                <a href="/admin/" class="btn btn--primary" style="width:100%;">Continue to Admin Dashboard</a>
-              </div>`
-    }
-
-      <p style="margin-top:1rem;">
-        <a href="/admin/login">&larr; Return to Staff Sign In</a>
-        ${signedInUser ? ' &middot; <a href="/admin/">Return to Dashboard</a>' : ''}
-      </p>
-    </div>
-  </main>
-  <script nonce="${escapeHtml(nonce)}"></script>
-</body>
-</html>`;
+export function renderAccountSetupPage({ nonce = '', token = '', email = '', purpose = '', csrf = '', error = '' }) {
+  const reset = purpose === 'password_reset';
+  const title = reset ? 'Choose a new password' : 'Set up your account';
+  return renderAuthPage({
+    title,
+    nonce,
+    body: `<h1 class="auth-title">${title}</h1>
+      ${error ? `<div class="status-banner status-banner--error" role="alert">${escapeHtml(error)}</div>` : ''}
+      ${
+        token
+          ? `<form method="POST" action="/admin/account-setup" class="admin-card auth-form">
+        <input type="hidden" name="token" value="${escapeHtml(token)}">
+        <input type="hidden" name="csrf_token" value="${escapeHtml(csrf)}">
+        <div class="field">
+          <label for="setup-email">Email address</label>
+          <input type="email" id="setup-email" value="${escapeHtml(email)}" readonly autocomplete="username">
+        </div>
+        ${passwordField('setup-pass', 'new_password', 'New password (at least 10 characters)', 'new-password', 'minlength="10"')}
+        ${passwordField('setup-confirm', 'confirm_password', 'Confirm new password', 'new-password', 'minlength="10"')}
+        <button type="submit" class="btn btn--primary auth-submit">${reset ? 'Save new password and sign in' : 'Create password and sign in'}</button>
+      </form>
+      <p class="auth-help muted">This link works once. Signing in here signs you out on your other devices.</p>`
+          : `<p><a href="/admin/login" class="btn btn--primary">Go to sign in</a></p>`
+      }`,
+  });
 }
 
 export function renderAdminShell({ title, subtitle = '', user, csrfToken, currentSection, bodyHtml, nonce = '', flash = '', crmUnread = null }) {
@@ -564,10 +440,6 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
           <button type="button" id="admin-inline-alert-close" class="btn btn--secondary btn--compact" aria-label="Dismiss notification">Dismiss</button>
         </div>
       </div>
-      ${!isAdminMfaRequired() && hasPermission(user, PERMISSIONS.MANAGE_USERS)
-      ? `<div class="status-banner status-banner--warning" role="status"><strong>Two-step sign-in is switched off.</strong> Staff can currently sign in with a password only. Turn two-step sign-in (MFA) back on before go-live (setting <code>ADMIN_MFA_REQUIRED=true</code>).</div>`
-      : ''
-    }
       ${flash ? `<div class="status-banner status-banner--success" role="status">${escapeHtml(flash)}</div>` : ''}
       ${bodyHtml}
     </main>
@@ -3261,7 +3133,7 @@ export function renderAdminUsersView({
   const permLabelByKey = Object.fromEntries(PERMISSION_META.map((p) => [p.key, p.label]));
 
   const activeCount = allUsers.filter((u) => Boolean(u.active)).length;
-  const mfaEnrolledCount = allUsers.filter((u) => Boolean(u.mfa_enabled && u.mfa_enrolled)).length;
+  const pendingSetupCount = allUsers.filter((u) => Boolean(u.active && u.must_set_password)).length;
   const totalSessions = Object.values(activeSessionsMap).reduce((sum, n) => sum + Number(n || 0), 0);
 
   const roleAssignedCounts = Object.fromEntries(allRoleNames.map((r) => [r, 0]));
@@ -3296,7 +3168,7 @@ export function renderAdminUsersView({
   <div class="kpi-grid">
     <div class="kpi-card"><span class="kpi-card__num">${allUsers.length}</span><span class="kpi-card__label">Total Users</span><span class="kpi-card__hint">${activeCount} active &middot; ${allUsers.length - activeCount} revoked</span></div>
     <div class="kpi-card"><span class="kpi-card__num">${totalSessions}</span><span class="kpi-card__label">Live Sessions</span><span class="kpi-card__hint">Active signed-in devices</span></div>
-    <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${mfaEnrolledCount}</span><span class="kpi-card__label">MFA Enrolled</span><span class="kpi-card__hint">${allUsers.length - mfaEnrolledCount} pending setup</span></div>
+    <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${pendingSetupCount}</span><span class="kpi-card__label">Awaiting Setup</span><span class="kpi-card__hint">Have not created a password yet</span></div>
     <div class="kpi-card"><span class="kpi-card__num">${allRoleNames.length}</span><span class="kpi-card__label">Staff Roles</span><span class="kpi-card__hint">Least-privilege access</span></div>
   </div>
 
@@ -3310,7 +3182,6 @@ export function renderAdminUsersView({
       ? `<a href="/admin/users?tab=directory&action=create#create-staff-panel" class="btn btn--primary">+ Add User</a>`
       : ''
     }
-      <a href="/admin/mfa-setup" class="btn btn--secondary">My MFA Settings</a>
     </div>
   </div>
 
@@ -3337,7 +3208,7 @@ export function renderAdminUsersView({
                     </div>
                   </div>
                   <fieldset class="admin-fieldset">
-                    <legend>Onboarding Method (Staff Sets Their Own Password &amp; Google Authenticator)</legend>
+                    <legend>Onboarding Method (Staff Set Their Own Password)</legend>
                     <div class="grid-2">
                       <label class="role-checkbox-card" for="nu-mode-manual">
                         <input type="radio" id="nu-mode-manual" name="onboarding_mode" value="manual" checked>
@@ -3369,7 +3240,7 @@ export function renderAdminUsersView({
                   <p id="onboarding-link-meta" class="muted" style="font-size:0.86rem;margin-bottom:0.5rem;"></p>
                   <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
                     <input type="text" id="onboarding-link-input" readonly style="flex:1;min-width:16rem;font-family:monospace;font-size:0.84rem;" aria-label="Single-use onboarding setup link">
-                    <button type="button" id="btn-copy-onboarding-link" class="btn btn--primary btn--compact">Copy Setup Link</button>
+                    <button type="button" id="btn-copy-onboarding-link" class="btn btn--primary btn--compact">Copy link</button>
                   </div>
                 </div>
               </section>`
@@ -3397,8 +3268,7 @@ export function renderAdminUsersView({
                   </div>
 
                   <p class="muted" style="font-size:0.85rem;margin-bottom:1rem;">
-                    <strong>Last Login (Phoenix):</strong> ${lastLogin ? escapeHtml(formatPhoenixDateTime(lastLogin, false)) : 'No login recorded'} &middot;
-                    <strong>MFA:</strong> ${selectedUser.mfa_enabled ? (selectedUser.mfa_enrolled ? 'Enrolled (TOTP)' : 'Pending Setup') : 'Off'}
+                    <strong>Last Login (Phoenix):</strong> ${lastLogin ? escapeHtml(formatPhoenixDateTime(lastLogin, false)) : 'No login recorded'}${selectedUser.must_set_password ? ' &middot; <span class="badge badge--warn">Awaiting account setup</span>' : ''}
                   </p>
 
                   <form id="edit-user-form" method="POST" action="/admin/api/users/${escapeHtml(selectedUser.user_id)}" data-orig-name="${escapeHtml(selectedUser.full_name)}" data-orig-role="${escapeHtml(selectedUser.role)}" data-orig-extra="${escapeHtml(JSON.stringify(extra))}" data-orig-active="${selectedUser.active ? '1' : '0'}">
@@ -3440,8 +3310,8 @@ export function renderAdminUsersView({
                       <button type="submit" class="btn btn--primary" ${canManageUsers ? '' : 'disabled'}>Save User Changes</button>
                       ${canManageUsers
               ? `<div class="admin-action-group">
-                              <button type="button" class="btn btn--secondary btn--compact js-invite-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/mfa-recovery-token" data-delivery="manual">Copy New Setup Link</button>
-                              <button type="button" class="btn btn--secondary btn--compact js-invite-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/mfa-recovery-token" data-delivery="email"${m365Status.configured ? '' : ' disabled title="Microsoft 365 email is not configured"'}>Email Setup Link${m365Status.configured ? '' : ' (M365 Unavailable)'}</button>
+                              <button type="button" class="btn btn--secondary btn--compact js-invite-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/setup-link" data-delivery="manual">${selectedUser.must_set_password ? 'Copy setup link' : 'Copy password reset link'}</button>
+                              ${m365Status.configured ? `<button type="button" class="btn btn--secondary btn--compact js-invite-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/setup-link" data-delivery="email">${selectedUser.must_set_password ? 'Email setup link' : 'Email password reset link'}</button>` : ''}
                               <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/revoke-sessions" data-confirm-title="Revoke All Active Sessions?" data-confirm="Sign out ${escapeHtml(selectedUser.full_name)} immediately from all browsers?">Revoke Sessions</button>
                               ${selectedUser.active
                 ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/deactivate" data-confirm-title="Deactivate Staff Account?" data-confirm="Deactivating ${escapeHtml(selectedUser.full_name)} immediately revokes access and clears all active sessions.">Deactivate</button>`
@@ -3453,10 +3323,10 @@ export function renderAdminUsersView({
                     </div>
                   </form>
                   <div id="edit-onboarding-link-box" class="panel panel--light" hidden style="margin-top:1rem;">
-                    <h3 style="margin-top:0;">Single-Use Setup / Recovery Link</h3>
+                    <h3 style="margin-top:0;">Single-use link</h3>
                     <p id="edit-onboarding-link-meta" class="muted" style="font-size:0.86rem;margin-bottom:0.5rem;"></p>
                     <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
-                      <input type="text" id="edit-onboarding-link-input" readonly style="flex:1;min-width:16rem;font-family:monospace;font-size:0.84rem;" aria-label="Single-use setup or recovery link">
+                      <input type="text" id="edit-onboarding-link-input" readonly style="flex:1;min-width:16rem;font-family:monospace;font-size:0.84rem;" aria-label="Single-use setup or password reset link">
                       <button type="button" id="btn-copy-edit-onboarding-link" class="btn btn--primary btn--compact">Copy Setup Link</button>
                     </div>
                   </div>
@@ -3498,7 +3368,7 @@ export function renderAdminUsersView({
           <div class="admin-card__header">
             <div>
               <h2>Staff Directory</h2>
-              <p class="muted" style="margin:0;font-size:0.84rem;">Select <strong>Edit User</strong> to update name, status, roles, password, or MFA controls.</p>
+              <p class="muted" style="margin:0;font-size:0.84rem;">Select <strong>Edit User</strong> to update name, status, roles or password.</p>
             </div>
           </div>
 
@@ -3538,7 +3408,7 @@ export function renderAdminUsersView({
                         <tr>
                           <th scope="col">Staff Member</th>
                           <th scope="col">Assigned Roles</th>
-                          <th scope="col">Status &amp; MFA</th>
+                          <th scope="col">Status</th>
                           <th scope="col">Last Login (Phoenix)</th>
                           <th scope="col">Action</th>
                         </tr>
@@ -3566,7 +3436,7 @@ export function renderAdminUsersView({
                               <td>
                                 <div class="admin-action-group">
                                   <span class="badge ${u.active ? 'badge--live' : 'badge--err'}">${u.active ? 'Active' : 'Revoked'}</span>
-                                  <span class="badge ${u.mfa_enabled && u.mfa_enrolled ? 'badge--live' : 'badge--warn'}">${u.mfa_enabled ? (u.mfa_enrolled ? 'MFA Enrolled' : 'MFA Pending') : 'MFA Off'}</span>
+                                  ${u.must_set_password ? '<span class="badge badge--warn">Awaiting setup</span>' : ''}
                                 </div>
                                 <small class="muted">${sessCount} active session(s)</small>
                               </td>
@@ -3601,7 +3471,7 @@ export function renderAdminUsersView({
                         <div class="admin-action-group">
                           <span class="badge badge--oxide">${escapeHtml(getRoleDisplayLabel(u.role))}</span>
                           ${extra.map((er) => `<span class="badge">${escapeHtml(getRoleDisplayLabel(er))}</span>`).join('')}
-                          <span class="badge ${u.mfa_enabled && u.mfa_enrolled ? 'badge--live' : 'badge--warn'}">${u.mfa_enabled ? (u.mfa_enrolled ? 'MFA Enrolled' : 'MFA Pending') : 'MFA Off'}</span>
+                          ${u.must_set_password ? '<span class="badge badge--warn">Awaiting setup</span>' : ''}
                         </div>
                         <div class="admin-mobile-card__actions">
                           <a href="/admin/users?tab=directory&user=${encodeURIComponent(u.user_id)}#user-details-panel" class="btn btn--secondary">Edit User</a>
@@ -3870,7 +3740,7 @@ export function renderAdminSettingsView({
             <div><dt>Scheduled jobs</dt><dd><span class="badge ${system.schedulerStatus === 'healthy' ? 'badge--live' : 'badge--warn'}">${escapeHtml(system.schedulerStatus || 'ready')}</span> last run ${escapeHtml(formatPhoenixDateTime(system.schedulerLastSuccess))}</dd></div>
             <div><dt>CRM</dt><dd>${system.externalCrm ? 'Freshsales delivery enabled' : 'Internal CRM (Freshsales disabled)'}</dd></div>
             <div><dt>Email (Microsoft 365)</dt><dd>${system.mailConfigured ? 'Configured' : 'Not configured (optional)'}</dd></div>
-            <div><dt>Staff MFA</dt><dd>${system.mfaRequired ? 'Required' : '<span class="badge badge--warn">Not enforced</span>'} &middot; <a href="/admin/mfa-setup">My MFA settings</a></dd></div>
+            <div><dt>Staff sign-in</dt><dd>Email and password</dd></div>
           </dl>
           <p class="muted" style="font-size:0.85rem;margin-bottom:0;">Staff accounts, roles and CRM access are managed in <a href="/admin/users">Users &amp; Roles</a>.</p>
         </details>`

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { ENV, ROLES, STORAGE_PATHS, UPLOAD_LIMITS, isExternalCrmEnabled } from '../config.js';
-import { generateTotpSecret, generateUuid, hashPassword, randomToken } from '../lib/crypto.js';
+import { generateUuid, hashPassword, randomToken } from '../lib/crypto.js';
 import { processPrivateDocumentUploadAsync, processProjectImageUploadAsync } from '../lib/media-processor.js';
 import { parseRequestBody } from '../lib/multipart.js';
 import { buildSafeCsv, isSafeUrl, sanitizeRichHtml } from '../lib/sanitize.js';
@@ -50,12 +50,11 @@ import {
   canAccessJobRecord,
   checkRateLimit,
   CRM_GRANT_PRESETS,
-  encryptMfaSecret,
   getCrmGrants,
   getUserRoles,
   hasPermission,
   isCrmGrantEligible,
-  issueMfaSetupToken,
+  issueAccountSetupToken,
   normalizeCrmGrants,
   PERMISSIONS,
   recordAudit,
@@ -438,7 +437,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
     const rows = await db
-      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, mfa_enabled, mfa_enrolled, last_login_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
+      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, last_login_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
       .all();
     const safeUsers = rows.map((u) => {
       const roles = getUserRoles(u);
@@ -450,8 +449,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         role: u.role,
         roles,
         permissions,
-        mfa_enabled: Boolean(u.mfa_enabled),
-        mfa_enrolled: Boolean(u.mfa_enrolled),
         last_login_at: u.last_login_at || null,
         active: Boolean(u.active),
         created_at: u.created_at,
@@ -469,7 +466,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
     const targetUser = await db
-      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, mfa_enabled, mfa_enrolled, last_login_at, active, created_at, updated_at FROM users WHERE user_id = ?')
+      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, last_login_at, active, created_at, updated_at FROM users WHERE user_id = ?')
       .get(userGetDetailMatch[1]);
     if (!targetUser) {
       sendJson(res, 404, { ok: false, message: 'Staff user not found.' });
@@ -489,8 +486,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         role: targetUser.role,
         roles,
         permissions,
-        mfa_enabled: Boolean(targetUser.mfa_enabled),
-        mfa_enrolled: Boolean(targetUser.mfa_enrolled),
         last_login_at: targetUser.last_login_at || null,
         active: Boolean(targetUser.active),
         created_at: targetUser.created_at,
@@ -2332,9 +2327,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
     const userId = `usr-${generateUuid().slice(0, 12)}`;
-    const totpSecret = generateTotpSecret();
-    const encryptedTotpSecret = encryptMfaSecret(totpSecret);
-    const mfaEnabled = fields.mfa_enabled === false || fields.mfa_enabled === 'false' || fields.mfa_enabled === '0' ? 0 : 1;
     const mustSetPassword = onboardingMode === 'manual' || onboardingMode === 'email' ? 1 : 0;
     const initialPasswordHash = hashPassword(mustSetPassword ? randomToken(32) : password);
 
@@ -2342,7 +2334,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       `INSERT INTO users (
         user_id, email, full_name, password_hash, role, extra_roles_json,
         totp_secret, mfa_enabled, mfa_enrolled, must_set_password, active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, '', 0, 0, ?, 1, ?, ?)`
     ).run(
       userId,
       email,
@@ -2350,8 +2342,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       initialPasswordHash,
       role,
       JSON.stringify(extraRoles),
-      encryptedTotpSecret,
-      mfaEnabled,
       mustSetPassword,
       nowIso,
       nowIso
@@ -2367,16 +2357,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       assigned_roles: assignedRoles,
       hiring_privilege_granted: hiringPrivilegeGranted,
       admin_privilege_granted: adminPrivilegeGranted,
-      mfa_enabled: Boolean(mfaEnabled),
       onboarding_mode: onboardingMode,
       must_set_password: Boolean(mustSetPassword),
     });
 
     if (onboardingMode === 'manual' || onboardingMode === 'email') {
       const ttlMinutes = onboardingMode === 'email' ? 1440 : 60;
-      const tokenRes = await issueMfaSetupToken(db, {
+      const tokenRes = await issueAccountSetupToken(db, {
         userId,
-        purpose: 'first_time_enroll',
+        purpose: 'account_setup',
         issuedBy: session.user_id,
         ttlMinutes,
       });
@@ -2384,19 +2373,19 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         sendJson(res, tokenRes.status || 422, { ok: false, message: tokenRes.error });
         return true;
       }
-      const setupPath = `/admin/mfa-setup?token=${tokenRes.rawToken}`;
+      const setupPath = tokenRes.path;
       const baseOrigin = String(ENV.BASE_URL || '').replace(/\/+$/, '');
       const fullSetupUrl = baseOrigin ? `${baseOrigin}${setupPath}` : setupPath;
 
       if (onboardingMode === 'email') {
         const mailRes = await sendEmailViaMicrosoftGraph({
           to: email,
-          subject: 'Service Maintenance — Complete Your Staff Account & MFA Setup',
+          subject: 'Service Maintenance — Set up your staff account',
           bodyText: [
             `Hello ${fullName},`,
             '',
             'A staff account has been created for you on the Service Maintenance Staff Dashboard.',
-            'Use the single-use onboarding link below to create your password (minimum 10 characters), link Google Authenticator, and save your 8 backup recovery codes:',
+            'Use the single-use link below to create your password (minimum 10 characters) and sign in:',
             '',
             fullSetupUrl,
             '',
@@ -2434,8 +2423,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
           user_id: userId,
           onboarding_mode: 'email',
           expires_at: tokenRes.expiresAt,
-          mfa_enabled: Boolean(mfaEnabled),
-          mfa_enrolled: false,
           message: `Staff account created and onboarding email sent to ${email} via Microsoft 365.`,
         });
         return true;
@@ -2453,8 +2440,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         setup_url: setupPath,
         full_setup_url: fullSetupUrl,
         expires_at: tokenRes.expiresAt,
-        mfa_enabled: Boolean(mfaEnabled),
-        mfa_enrolled: false,
         message: `Staff account created for ${email}. Copy the single-use setup link below (valid for 60 minutes).`,
       });
       return true;
@@ -2463,17 +2448,14 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     sendJson(res, 201, {
       ok: true,
       user_id: userId,
-      mfa_enabled: Boolean(mfaEnabled),
-      mfa_enrolled: false,
-      message: mfaEnabled
-        ? `Staff account created for ${email}. Issue a single-use MFA Setup Link from Staff Accounts to authorize Google Authenticator enrollment.`
-        : `Staff account created cleanly for ${email}.`,
+      message: `Staff account created for ${email}. They can sign in with the password you set.`,
     });
     return true;
   }
 
-  const mfaRecoveryMatch = pathname.match(/^\/admin\/api\/users\/([a-zA-Z0-9-]+)\/mfa-recovery-token$/);
-  if (mfaRecoveryMatch) {
+  // Single-use account setup link (new staff) or password reset link (existing staff).
+  const setupLinkMatch = pathname.match(/^\/admin\/api\/users\/([a-zA-Z0-9-]+)\/setup-link$/);
+  if (setupLinkMatch) {
     if (!hasPermission(session, PERMISSIONS.MANAGE_USERS)) {
       sendJson(res, 403, { ok: false, message: 'Forbidden: Platform Administrator required.' });
       return true;
@@ -2483,9 +2465,9 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 429, { ok: false, message: `Too many setup link requests. Wait ${rl.retryAfterSec}s.` });
       return true;
     }
-    const targetId = mfaRecoveryMatch[1];
+    const targetId = setupLinkMatch[1];
     const targetUser = await db
-      .prepare('SELECT user_id, email, full_name, mfa_enrolled, must_set_password, active FROM users WHERE user_id = ?')
+      .prepare('SELECT user_id, email, full_name, must_set_password, active FROM users WHERE user_id = ?')
       .get(targetId);
     if (!targetUser || !targetUser.active) {
       sendJson(res, 404, { ok: false, message: 'Active staff account not found.' });
@@ -2495,13 +2477,13 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     if (deliveryMethod === 'email' && !getMailerStatus().configured) {
       sendJson(res, 422, {
         ok: false,
-        message: 'Microsoft 365 email is not configured. Use Manual Setup Link instead.',
+        message: 'Microsoft 365 email is not configured. Copy the link instead.',
       });
       return true;
     }
-    const purpose = targetUser.mfa_enrolled ? 'recovery' : 'first_time_enroll';
+    const purpose = targetUser.must_set_password ? 'account_setup' : 'password_reset';
     const ttlMinutes = deliveryMethod === 'email' ? 1440 : 60;
-    const tokenRes = await issueMfaSetupToken(db, {
+    const tokenRes = await issueAccountSetupToken(db, {
       userId: targetUser.user_id,
       purpose,
       issuedBy: session.user_id,
@@ -2511,7 +2493,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, tokenRes.status || 422, { ok: false, message: tokenRes.error });
       return true;
     }
-    const setupPath = `/admin/mfa-setup?token=${tokenRes.rawToken}`;
+    const setupPath = tokenRes.path;
     const baseOrigin = String(ENV.BASE_URL || '').replace(/\/+$/, '');
     const fullSetupUrl = baseOrigin ? `${baseOrigin}${setupPath}` : setupPath;
 
@@ -2519,15 +2501,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       const mailRes = await sendEmailViaMicrosoftGraph({
         to: targetUser.email,
         subject:
-          purpose === 'recovery'
-            ? 'Service Maintenance — MFA Recovery Link'
-            : 'Service Maintenance — Complete Your Staff Account & MFA Setup',
+          purpose === 'password_reset'
+            ? 'Service Maintenance — Reset your password'
+            : 'Service Maintenance — Set up your staff account',
         bodyText: [
           `Hello ${targetUser.full_name},`,
           '',
           targetUser.must_set_password
-            ? 'Use this single-use link to create your password and enroll Google Authenticator:'
-            : 'Use this single-use link to set up or recover Google Authenticator on your account:',
+            ? 'Use this single-use link to create your password and sign in:'
+            : 'Use this single-use link to choose a new password. Your current password keeps working until you do:',
           '',
           fullSetupUrl,
           '',
@@ -2566,7 +2548,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         delivery_method: 'email',
         purpose: tokenRes.purpose,
         expires_at: tokenRes.expiresAt,
-        message: `Single-use ${purpose === 'recovery' ? 'recovery' : 'onboarding'} email sent to ${targetUser.email} via Microsoft 365.`,
+        message: `Single-use ${purpose === 'password_reset' ? 'password reset' : 'account setup'} email sent to ${targetUser.email} via Microsoft 365.`,
       });
       return true;
     }
@@ -2578,7 +2560,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       expires_at: tokenRes.expiresAt,
       setup_url: setupPath,
       full_setup_url: fullSetupUrl,
-      message: `Single-use 60-minute MFA ${purpose === 'recovery' ? 'recovery' : 'setup'} link issued for ${targetUser.email}.`,
+      message: `Single-use 60-minute ${purpose === 'password_reset' ? 'password reset' : 'account setup'} link issued for ${targetUser.email}.`,
     });
     return true;
   }

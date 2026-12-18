@@ -13,7 +13,6 @@ import { handlePublicRoute } from './routes/public.js';
 import { isS3StorageConfigured } from './services/object-store.js';
 import { getFreshsalesStatus } from './services/crm-adapter.js';
 import { getMailerStatus } from './services/mailer.js';
-import { syncAuthPolicyState } from './services/auth.js';
 import { runScheduledWorkerTick, startBackgroundWorker, stopBackgroundWorker } from './services/delivery-worker.js';
 
 function isAuthorizedCronRequest(req) {
@@ -166,7 +165,6 @@ export async function initializeAppRuntime({ dbPath = null, storageRoot = null }
       );
     }
   }
-  await syncAuthPolicyState(db);
   const handler = createRequestHandler({ db, storagePaths });
   return { db, storagePaths, handler };
 }

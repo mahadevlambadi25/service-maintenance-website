@@ -7,7 +7,6 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { generateTotpCode } from '../src/lib/crypto.js';
 import { utcIsoToPhoenixInput } from '../src/lib/time.js';
 import { ROLES, SERVICE_FAMILIES, isProductionEnvironment } from '../src/config.js';
 import { getDb } from '../src/db/database.js';
@@ -25,8 +24,7 @@ const DAY_MS = 86_400_000;
 const phoenixFromNow = (ms) => utcIsoToPhoenixInput(new Date(Date.now() + ms).toISOString());
 
 async function loginAs(baseUrl, email) {
-  const user = DEMO_USERS.find((u) => u.email === email);
-  const body = new URLSearchParams({ email, password: 'SM-Staff-2026!', totp_code: generateTotpCode(user.totp_secret) });
+  const body = new URLSearchParams({ email, password: 'SM-Staff-2026!' });
   const res = await fetch(`${baseUrl}/admin/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -99,7 +97,7 @@ test('QA-SECURITY: production never seeds demo accounts; admin:create bootstrap 
   assert.notEqual(noConfirm.status, 0);
   const ok = runCli(['--create-admin', '--email', 'owner@example.com', '--name', 'Site Owner', '--password-env', 'QA_PW', '--confirm-create'], { QA_PW: 'Str0ng-Unique-Passphrase!' });
   assert.equal(ok.status, 0, ok.stderr);
-  assert.ok(ok.stdout.includes('/admin/mfa-setup?token='));
+  assert.ok(ok.stdout.includes('Sign in at /admin/login'));
   assert.equal(ok.stdout.includes('Str0ng-Unique-Passphrase!'), false);
   const dup = runCli(['--create-admin', '--email', 'owner@example.com', '--name', 'Site Owner', '--password-env', 'QA_PW', '--confirm-create'], { QA_PW: 'Str0ng-Unique-Passphrase!' });
   assert.notEqual(dup.status, 0);

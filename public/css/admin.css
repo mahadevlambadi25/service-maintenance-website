@@ -1956,3 +1956,16 @@ dialog::backdrop {
   .crm-table td { border: 0; padding: 0.3rem 0; white-space: normal !important; }
   .crm-table td::before { content: attr(data-label); display: block; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--color-muted, #5b6470); }
 }
+
+/* ---- Staff sign-in and account setup (email + password) ---- */
+.auth-main { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 2rem 1rem; }
+.auth-box { width: 100%; max-width: 26rem; }
+.auth-brand { display: inline-flex; align-items: center; gap: 0.6rem; font-weight: 700; font-size: 1.15rem; color: inherit; text-decoration: none; margin-bottom: 1.25rem; }
+.auth-title { font-size: 1.75rem; margin: 0 0 1rem; }
+.auth-form { display: grid; gap: 0.25rem; }
+.auth-form .field { margin-bottom: 0.85rem; }
+.auth-submit { width: 100%; margin-top: 0.25rem; }
+.auth-help { font-size: 0.9rem; margin-top: 0.9rem; }
+.password-field { display: flex; gap: 0.5rem; align-items: stretch; }
+.password-field input { flex: 1; min-width: 0; }
+.password-field__toggle { flex: none; min-width: 4.25rem; }

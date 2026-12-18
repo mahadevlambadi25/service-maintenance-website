@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isAdminMfaRequired, ROLES } from '../src/config.js';
+import { ROLES } from '../src/config.js';
 import { randomToken } from '../src/lib/crypto.js';
 import { createAppServer } from '../src/server.js';
 import { SESSION_COOKIE_NAME } from '../src/services/auth.js';
@@ -62,8 +62,8 @@ test('CRM granular permissions (existing seven roles only)', async (t) => {
     const sid = randomToken(32);
     const csrf = randomToken(24);
     await db
-      .prepare('INSERT INTO sessions (session_id, user_id, csrf_token, mfa_verified, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(sid, userId, csrf, isAdminMfaRequired() ? 1 : 0, new Date(Date.now() + 3_600_000).toISOString(), nowIso);
+      .prepare('INSERT INTO sessions (session_id, user_id, csrf_token, expires_at, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(sid, userId, csrf, new Date(Date.now() + 3_600_000).toISOString(), nowIso);
     return { cookie: `${SESSION_COOKIE_NAME}=${encodeURIComponent(sid)}`, csrf, userId };
   }
   const S = {};

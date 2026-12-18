@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { generateTotpCode } from '../src/lib/crypto.js';
 import { DEMO_USERS, applyServiceCatalogMigration, seedDatabase } from '../src/db/seed.js';
 import { createAppServer } from '../src/server.js';
 import { setCrmFetch } from '../src/services/crm-adapter.js';
@@ -24,8 +23,7 @@ import {
 } from '../src/content/service-catalog.js';
 
 async function loginAs(baseUrl, email) {
-  const user = DEMO_USERS.find((u) => u.email === email);
-  const body = new URLSearchParams({ email, password: 'SM-Staff-2026!', totp_code: generateTotpCode(user.totp_secret) });
+  const body = new URLSearchParams({ email, password: 'SM-Staff-2026!' });
   const res = await fetch(`${baseUrl}/admin/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },

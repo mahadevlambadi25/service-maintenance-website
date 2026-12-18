@@ -143,8 +143,8 @@ local copy. Each reached exactly its permitted areas and was refused the others 
 **Production accounts (as recorded on December 15, 2026):** five active staff accounts — Platform
 Administrator, Content Editor, Approver and Publisher, Hiring Owner, Project Contributor. Hiring
 Reviewer and Analyst are not currently assigned to anyone. Demo accounts have been deactivated.
-Two-factor sign-in (MFA) is available but **not yet enforced**; see
-[docs/MFA_ROLLOUT_PLAN.md](docs/MFA_ROLLOUT_PLAN.md).
+Staff sign in with email and password only. Two-factor sign-in was removed at the client's request;
+see [AUTHENTICATION.md](AUTHENTICATION.md) and [AUTH_SECURITY_RISK_ASSESSMENT.md](AUTH_SECURITY_RISK_ASSESSMENT.md).
 
 ---
 
@@ -191,8 +191,8 @@ Hiring Owner as an "assigned reviewer" setting. Remove Analyst. This would need 
 migration of existing accounts, and a full permissions re-test. It is not recommended now: Option A
 gives the same day-to-day simplicity with no risk.
 
-**Also recommended (security):** enroll all staff in two-factor sign-in, then switch enforcement on,
-following the MFA rollout plan.
+**Also recommended (security):** every staff member uses a long, unique password (a password
+manager makes this easy). See the risk assessment for the controls that remain in place.
 
 ---
 
@@ -210,8 +210,8 @@ following the MFA rollout plan.
 | Scheduled work | Vercel Cron, daily at 06:00 UTC (`/api/cron/worker`, protected by a secret), plus an immediate background pass after each form submission |
 
 **Security (VERIFIED by automated tests):** Content Security Policy with per-request nonces; anti-framing
-and other security headers; CSRF tokens; scrypt password hashing; optional TOTP two-factor sign-in with
-recovery codes; file-type checks based on file content; removal of photo GPS and other metadata;
+and other security headers; CSRF tokens; scrypt password hashing; sign-in rate limiting and per-account lockout;
+single-use account setup and password reset links; file-type checks based on file content; removal of photo GPS and other metadata;
 blocking of macro documents and active PDFs; CSV export protected against spreadsheet formula
 injection; rate limiting and hidden spam fields on public forms; database errors logged without
 credentials.

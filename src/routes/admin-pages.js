@@ -1,29 +1,24 @@
-import QRCode from 'qrcode';
-import { ENV, isAdminMfaRequired, isExternalCrmEnabled } from '../config.js';
+import { ENV, isExternalCrmEnabled } from '../config.js';
 import { randomToken, signHmac, verifyHmac } from '../lib/crypto.js';
 import { parseRequestBody } from '../lib/multipart.js';
 import { escapeHtml } from '../lib/sanitize.js';
 import { formatPhoenixDateTime, phoenixLocalToUtcIso } from '../lib/time.js';
 import {
   authenticateSession,
-  beginMfaEnrollment,
-  buildMfaPendingCookie,
   buildSessionCookie,
   canAccessApplicationRecord,
   canAccessJobRecord,
   checkRateLimit,
-  clearMfaPendingCookie,
   clearSessionCookie,
-  completeMfaEnrollment,
-  createPendingOrVerifiedSession,
+  completeAccountSetup,
+  createStaffSession,
   getUserRoles,
   hasPermission,
   parseCookies,
   PERMISSIONS,
-  readMfaPendingCookie,
   recordAudit,
   ROLE_PERMISSION_MAP,
-  validateMfaSetupToken,
+  validateAccountSetupToken,
 } from '../services/auth.js';
 import { getAnalyticsSummary } from '../services/analytics.js';
 import { detectCampaignSlotConflicts, resolveActiveCampaigns } from '../services/campaign-engine.js';
@@ -84,43 +79,28 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
   const pathname = urlObj.pathname;
   if (!pathname.startsWith('/admin')) return false;
 
-  // 1. Login / Logout
+  // 1. Login (email + password)
   if (pathname === '/admin/login') {
-    const mfaRequired = isAdminMfaRequired();
     if (req.method === 'GET') {
-      sendHtml(res, 200, AdminViews.renderAdminLoginPage({ mfaRequired, nonce }));
+      // Already signed in: go straight to the role's dashboard.
+      if (await authenticateSession(db, req)) {
+        redirect(res, '/admin/');
+        return true;
+      }
+      sendHtml(res, 200, AdminViews.renderAdminLoginPage({ nonce, notice: urlObj.searchParams.get('signed_out') ? 'You have been signed out.' : '' }));
       return true;
     }
     if (req.method === 'POST') {
       const ip = req.socket?.remoteAddress || 'unknown';
       const rl = checkRateLimit(`login:${ip}`, 15, 60_000);
       if (!rl.allowed) {
-        sendHtml(
-          res,
-          429,
-          AdminViews.renderAdminLoginPage({ error: 'Too many login attempts. Please wait 60 seconds.', mfaRequired, nonce })
-        );
+        sendHtml(res, 429, AdminViews.renderAdminLoginPage({ error: `Too many sign-in attempts. Please wait ${rl.retryAfterSec} seconds.`, nonce }));
         return true;
       }
       const { fields } = await parseRequestBody(req, 64 * 1024);
-      const authRes = await createPendingOrVerifiedSession(db, {
-        email: fields.email,
-        password: fields.password,
-        totpCode: mfaRequired ? fields.totp_code : undefined,
-        ip,
-      });
+      const authRes = await createStaffSession(db, { email: fields.email, password: fields.password, ip });
       if (!authRes.ok) {
-        sendHtml(
-          res,
-          401,
-          AdminViews.renderAdminLoginPage({
-            error: authRes.error,
-            requireMfa: authRes.requireMfa,
-            mfaRequired,
-            email: fields.email || '',
-            nonce,
-          })
-        );
+        sendHtml(res, authRes.status || 401, AdminViews.renderAdminLoginPage({ error: authRes.error, email: fields.email || '', nonce }));
         return true;
       }
       redirect(res, '/admin/', { 'Set-Cookie': buildSessionCookie(authRes.sessionId) });
@@ -128,237 +108,55 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     }
   }
 
-  // 1b. Authorized Google Authenticator MFA First-Time Setup & Recovery
-  if (pathname === '/admin/mfa-setup') {
-    const setupCsrfCookieName = 'sm_mfa_csrf';
+  // 1b. Single-use account setup / password reset link (issued by a Platform Administrator or the operator CLI)
+  if (pathname === '/admin/account-setup') {
+    const csrfCookieName = 'sm_setup_csrf';
     const ip = req.socket?.remoteAddress || 'unknown';
-    const existingSession = await authenticateSession(db, req);
-    const getSetupSecret = () => process.env.SESSION_SECRET || ENV.SESSION_SECRET;
+    const secret = () => process.env.SESSION_SECRET || ENV.SESSION_SECRET;
     const makeCsrfCookie = (tok) => {
-      const sig = signHmac(tok, getSetupSecret());
       const isHttps = ENV.BASE_URL.startsWith('https://');
-      return `${setupCsrfCookieName}=${encodeURIComponent(`${tok}.${sig}`)}; Path=/admin/mfa-setup; HttpOnly; SameSite=Lax; Max-Age=900${isHttps ? '; Secure' : ''}`;
+      return `${csrfCookieName}=${encodeURIComponent(`${tok}.${signHmac(tok, secret())}`)}; Path=/admin/account-setup; HttpOnly; SameSite=Lax; Max-Age=1800${isHttps ? '; Secure' : ''}`;
     };
     const readCsrfCookie = () => {
-      const cookies = parseCookies(req);
-      const raw = cookies[setupCsrfCookieName];
+      const raw = parseCookies(req)[csrfCookieName];
       if (!raw || !raw.includes('.')) return null;
       const [tok, sig] = raw.split('.');
-      if (!verifyHmac(tok, sig, getSetupSecret())) return null;
-      return tok;
+      return verifyHmac(tok, sig, secret()) ? tok : null;
     };
-
-    if (req.method === 'GET') {
-      const queryToken = String(urlObj.searchParams.get('token') || '').trim();
-      let error = '';
-      let info = '';
-      let email = existingSession?.email || '';
-      let tokenPurpose = '';
-      let validSetupToken = '';
-      let mustSetPassword = false;
-      let status = 200;
-
-      if (queryToken) {
-        const check = await validateMfaSetupToken(db, queryToken);
-        if (!check.ok) {
-          status = check.status || 403;
-          error = check.error;
-        } else {
-          validSetupToken = queryToken;
-          tokenPurpose = check.tokenRow.purpose;
-          email = check.tokenRow.email;
-          mustSetPassword = Boolean(check.tokenRow.must_set_password);
-          info = mustSetPassword
-            ? 'Onboarding link verified. Create your password (minimum 10 characters) to generate your Google Authenticator QR code.'
-            : tokenPurpose === 'first_time_enroll'
-              ? 'First-time authenticator setup link verified. Confirm your account password to generate your Google Authenticator QR code.'
-              : 'Administrator recovery link verified. Confirm your password to re-enroll a new authenticator device.';
-        }
-      }
-
-      const csrfTok = randomToken(24);
+    const renderForm = (status, { token = '', tokenRow = null, error = '' }) => {
+      const csrf = randomToken(24);
       sendHtml(
         res,
         status,
-        AdminViews.renderAdminMfaSetupPage({
-          stage: 'verify_identity',
-          error,
-          info,
-          email,
-          setupToken: validSetupToken,
-          tokenPurpose,
-          mustSetPassword,
-          signedInUser: existingSession,
-          csrfToken: csrfTok,
-          nonce,
-        }),
-        { 'Set-Cookie': makeCsrfCookie(csrfTok) }
+        AdminViews.renderAccountSetupPage({ nonce, token, email: tokenRow?.email || '', purpose: tokenRow?.purpose || '', csrf: tokenRow ? csrf : '', error }),
+        tokenRow ? { 'Set-Cookie': makeCsrfCookie(csrf) } : {}
       );
+    };
+
+    if (req.method === 'GET') {
+      const token = String(urlObj.searchParams.get('token') || '').trim();
+      const check = await validateAccountSetupToken(db, token);
+      renderForm(check.ok ? 200 : check.status || 403, { token: check.ok ? token : '', tokenRow: check.ok ? check.tokenRow : null, error: check.ok ? '' : check.error });
       return true;
     }
-
     if (req.method === 'POST') {
-      const { fields } = await parseRequestBody(req, 64 * 1024);
-      const cookieCsrf = readCsrfCookie();
-      if (!cookieCsrf || !fields.csrf_token || fields.csrf_token !== cookieCsrf) {
-        sendHtml(
-          res,
-          403,
-          AdminViews.renderAdminMfaSetupPage({
-            stage: 'verify_identity',
-            error: 'Security verification expired. Reload /admin/mfa-setup and try again.',
-            signedInUser: existingSession,
-            csrfToken: randomToken(24),
-            nonce,
-          }),
-          { 'Set-Cookie': makeCsrfCookie(randomToken(24)) }
-        );
+      const { fields } = await parseRequestBody(req, 32 * 1024);
+      const token = String(fields.token || '').trim();
+      const cookieTok = readCsrfCookie();
+      if (!cookieTok || cookieTok !== String(fields.csrf_token || '')) {
+        const check = await validateAccountSetupToken(db, token);
+        renderForm(403, { token: check.ok ? token : '', tokenRow: check.ok ? check.tokenRow : null, error: 'Your session on this page expired. Please try again.' });
         return true;
       }
-
-      const step = String(fields.step || 'begin');
-      if (step === 'begin') {
-        const resBegin = await beginMfaEnrollment(db, {
-          email: fields.email,
-          password: fields.password,
-          newPassword: fields.new_password,
-          confirmPassword: fields.confirm_password,
-          setupToken: fields.setup_token,
-          recoveryCode: fields.recovery_code,
-          currentTotp: fields.current_totp,
-          session: existingSession,
-          ip,
-        });
-        if (!resBegin.ok) {
-          const nextCsrf = randomToken(24);
-          sendHtml(
-            res,
-            resBegin.status || 403,
-            AdminViews.renderAdminMfaSetupPage({
-              stage: 'verify_identity',
-              error: resBegin.error,
-              email: fields.email || existingSession?.email || '',
-              setupToken: fields.setup_token || '',
-              mustSetPassword: Boolean(resBegin.mustSetPassword || fields.must_set_password === '1'),
-              signedInUser: existingSession,
-              csrfToken: nextCsrf,
-              nonce,
-            }),
-            { 'Set-Cookie': makeCsrfCookie(nextCsrf) }
-          );
-          return true;
-        }
-
-        const qrSvg = await QRCode.toString(resBegin.otpauthUri, {
-          type: 'svg',
-          width: 220,
-          margin: 2,
-          color: { dark: '#24251F', light: '#FAF8F3' },
-        });
-        const qrDataUri = `data:image/svg+xml;base64,${Buffer.from(qrSvg, 'utf8').toString('base64')}`;
-        const nextCsrf = resBegin.pendingContext.csrf;
-        sendHtml(
-          res,
-          200,
-          AdminViews.renderAdminMfaSetupPage({
-            stage: 'verify_qr',
-            email: resBegin.user.email,
-            qrDataUri,
-            manualSecret: resBegin.pendingPlainSecret,
-            csrfToken: nextCsrf,
-            signedInUser: existingSession,
-            nonce,
-          }),
-          {
-            'Set-Cookie': [makeCsrfCookie(nextCsrf), buildMfaPendingCookie(resBegin.pendingContext)],
-          }
-        );
+      const result = await completeAccountSetup(db, { token, newPassword: fields.new_password, confirmPassword: fields.confirm_password, ip });
+      if (!result.ok) {
+        renderForm(result.status || 422, { token: result.tokenRow ? token : '', tokenRow: result.tokenRow || null, error: result.error });
         return true;
       }
-
-      if (step === 'confirm') {
-        const pendingContext = readMfaPendingCookie(req);
-        if (!pendingContext || pendingContext.csrf !== fields.csrf_token) {
-          const nextCsrf = randomToken(24);
-          sendHtml(
-            res,
-            403,
-            AdminViews.renderAdminMfaSetupPage({
-              stage: 'verify_identity',
-              error: 'Pending MFA setup session expired or invalid. Restart setup cleanly.',
-              signedInUser: existingSession,
-              csrfToken: nextCsrf,
-              nonce,
-            }),
-            { 'Set-Cookie': [makeCsrfCookie(nextCsrf), clearMfaPendingCookie()] }
-          );
-          return true;
-        }
-
-        const resComplete = await completeMfaEnrollment(db, {
-          pendingContext,
-          totpCode: fields.totp_code,
-          ip,
-        });
-
-        if (!resComplete.ok) {
-          if (resComplete.status === 422 && resComplete.pendingPlainSecret) {
-            const qrSvg = await QRCode.toString(resComplete.otpauthUri, {
-              type: 'svg',
-              width: 220,
-              margin: 2,
-              color: { dark: '#24251F', light: '#FAF8F3' },
-            });
-            const qrDataUri = `data:image/svg+xml;base64,${Buffer.from(qrSvg, 'utf8').toString('base64')}`;
-            sendHtml(
-              res,
-              422,
-              AdminViews.renderAdminMfaSetupPage({
-                stage: 'verify_qr',
-                error: resComplete.error,
-                email: resComplete.user?.email || '',
-                qrDataUri,
-                manualSecret: resComplete.pendingPlainSecret,
-                csrfToken: pendingContext.csrf,
-                signedInUser: existingSession,
-                nonce,
-              })
-            );
-            return true;
-          }
-
-          const nextCsrf = randomToken(24);
-          sendHtml(
-            res,
-            resComplete.status || 400,
-            AdminViews.renderAdminMfaSetupPage({
-              stage: 'verify_identity',
-              error: resComplete.error,
-              signedInUser: existingSession,
-              csrfToken: nextCsrf,
-              nonce,
-            }),
-            { 'Set-Cookie': [makeCsrfCookie(nextCsrf), clearMfaPendingCookie()] }
-          );
-          return true;
-        }
-
-        sendHtml(
-          res,
-          200,
-          AdminViews.renderAdminMfaSetupPage({
-            stage: 'complete',
-            email: resComplete.user.email,
-            recoveryCodes: resComplete.recoveryCodes,
-            signedInUser: resComplete.user,
-            nonce,
-          }),
-          {
-            'Set-Cookie': [clearMfaPendingCookie(), buildSessionCookie(resComplete.sessionId)],
-          }
-        );
-        return true;
-      }
+      redirect(res, '/admin/', {
+        'Set-Cookie': [buildSessionCookie(result.sessionId), `${csrfCookieName}=; Path=/admin/account-setup; HttpOnly; SameSite=Lax; Max-Age=0`],
+      });
+      return true;
     }
   }
 
@@ -378,7 +176,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     }
     await db.prepare('DELETE FROM sessions WHERE session_id = ?').run(session.session_id);
     await recordAudit(db, session, 'auth', 'logout', 'session', session.session_id);
-    redirect(res, '/admin/login', {
+    redirect(res, '/admin/login?signed_out=1', {
       'Set-Cookie': clearSessionCookie(),
       'Clear-Site-Data': '"cookies", "storage"',
     });
@@ -1350,7 +1148,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     const actionMode = String(urlObj.searchParams.get('action') || '').trim();
 
     const allUsers = await db
-      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, crm_permissions_json, mfa_enabled, mfa_enrolled, mfa_enrolled_at, must_set_password, last_login_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
+      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, crm_permissions_json, must_set_password, last_login_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
       .all();
     const sessionRows = await db
       .prepare('SELECT user_id, COUNT(*) as session_count FROM sessions WHERE expires_at > ? GROUP BY user_id')
@@ -1444,7 +1242,6 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
         schedulerLastSuccess: health?.last_success_at,
         externalCrm: isExternalCrmEnabled(),
         mailConfigured: getMailerStatus().configured,
-        mfaRequired: isAdminMfaRequired(),
       };
     }
     const sectionRaw = String(urlObj.searchParams.get('section') || '');

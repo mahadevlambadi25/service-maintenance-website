@@ -7,7 +7,7 @@ Branch: `feature/internal-crm` · Status: **on staging, NOT merged, NOT in produ
 | Item | Value |
 |---|---|
 | Code | GitHub branch `feature/internal-crm` |
-| Staging | Vercel preview `service-maintenance-website-6n4j14hsv-mahadev13.vercel.app` (commit `88b70b7`; Vercel login or bypass required) |
+| Staging | Vercel preview `service-maintenance-website-9v42zf956-mahadev13.vercel.app` (commit `88b70b7`; Vercel login or bypass required) |
 | Staging database | Neon branch `staging-preview` (isolated copy; `DISABLE_EXTERNAL_DELIVERY=true`) |
 | Production | Unchanged. Still `main` at `1b55d42`, deployment `3xel0q7pw` |
 

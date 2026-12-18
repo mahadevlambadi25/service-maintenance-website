@@ -70,6 +70,7 @@ import { getMailerStatus, sendEmailViaMicrosoftGraph } from '../services/mailer.
 import { processDeliveryQueues } from '../services/delivery-worker.js';
 import { createObjectStore } from '../services/object-store.js';
 import { approveRetentionPolicy, runRetentionSweep } from '../services/retention-service.js';
+import { presentAuditEntries } from '../lib/audit-display.js';
 
 /** Only the representative-image marker may be stored as credit from the upload forms. */
 function sanitizeUploadCredit(fields) {
@@ -474,9 +475,11 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     }
     const roles = getUserRoles(targetUser);
     const permissions = Array.from(new Set(roles.flatMap((r) => ROLE_PERMISSION_MAP[r] || [])));
-    const recentActivity = await db
-      .prepare(`SELECT audit_id, domain, action, object_type, object_id, created_at FROM audit_log WHERE domain != 'hiring' AND (actor_id = ? OR object_id = ?) ORDER BY created_at DESC LIMIT 20`)
-      .all(targetUser.user_id, targetUser.user_id);
+    const recentActivity = presentAuditEntries(
+      await db
+        .prepare(`SELECT audit_id, domain, action, object_type, object_id, created_at FROM audit_log WHERE domain != 'hiring' AND (actor_id = ? OR object_id = ?) ORDER BY created_at DESC LIMIT 40`)
+        .all(targetUser.user_id, targetUser.user_id)
+    ).slice(0, 20);
     sendJson(res, 200, {
       ok: true,
       user: {

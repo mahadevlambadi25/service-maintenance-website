@@ -10,7 +10,7 @@ The audit found no release-blocking defect. Every defect it did find was fixed o
 
 1. **Your explicit approval** to merge `feature/internal-crm` into `main` and deploy.
 2. **A free Neon branch slot** for the pre-release recovery point. The project is at its 10-branch limit; section 8 recommends which branch to remove.
-3. **Two-step sign-in (MFA):** confirm that production runs with `ADMIN_MFA_REQUIRED=true`. The audit environment had it switched off, which is why the warning banner appears in the screenshots.
+3. ~~Two-step sign-in setting~~ **Superseded on December 18, 2026:** staff sign in with email and password only, at the client's request. See [AUTHENTICATION.md](AUTHENTICATION.md). The screenshots were re-captured without the old sign-in banner.
 4. **Launch CRM access:** which staff get CRM access, and which preset each gets. This is not a blocker: Platform Administrators have full CRM access from day one.
 
 ## 2. Scope and method
@@ -30,7 +30,7 @@ The four grant combinations tested were Analyst + Sales staff; Content Editor + 
 
 | Module | Who sees it | Result | Notes |
 |---|---|---|---|
-| Sign-in, sessions, MFA set-up | All staff | Pass | Sessions are revoked on role, password or sensitive-grant changes. |
+| Sign-in and sessions | All staff | Pass | Sessions are revoked on role, password or sensitive-grant changes. |
 | Dashboard | All roles, content varies by role | Pass, improved | Alerts are now in plain language and at the top; the CRM work panel is shown only to CRM users. |
 | Pages & Content (pages, articles, claims, redirects) | Admin, Content Editor, Approver | Pass | No functional changes. |
 | Projects & Media | Content Editor, Approver, Project Contributor | Pass, improved | The photo upload field now has an accessible label. |
@@ -102,7 +102,7 @@ The final crawl's only remaining warnings are two false positives. The page edit
 
 | # | Item | Owner | Blocks release? |
 |---|---|---|---|
-| O1 | Confirm `ADMIN_MFA_REQUIRED=true` in production. | You / operations | Yes (security) |
+| O1 | ~~Two-step sign-in setting in production.~~ Superseded: password-only sign-in (see AUTHENTICATION.md and AUTH_SECURITY_RISK_ASSESSMENT.md). | Client approval | Yes (approval of the sign-in process) |
 | O2 | Hiring Owner and Hiring Reviewer can open Analytics, which shows inquiry, campaign and project totals (counts only, no personal data). Restricting this would change an existing role's responsibilities, so it was left unchanged. | Client decision | No |
 | O3 | ROC licence numbers: the Properties page shows 334982 / 340441 / 349261; the rest of the site and Business details show 334827 / 328349 / 328350. Not changed. | Client confirmation | No (content) |
 | O4 | Placeholder Freshsales IDs (`fs_sandbox_*`) are preserved in production, as instructed. | Client decision (later) | No |
@@ -163,5 +163,5 @@ Nothing has been deleted. Removing a branch needs your explicit approval.
 ## 9. Evidence
 
 - Screenshots: `docs/final-audit-screenshots/<account>/`. For each account: the dashboard at 1440 / 820 / 390 px, the main pages at 1440 px, and the main CRM pages at 390 px. Crawl data is in `docs/final-audit-screenshots/audit.json`.
-- Earlier before/after screenshots: `docs/admin-roles-screenshots/`.
+- Earlier role screenshots (current UI): `docs/admin-roles-screenshots/after/`.
 - Permission rules: `INTERNAL_CRM_PERMISSION_MATRIX.md`. Earlier UI changes: `ADMIN_UI_SIMPLIFICATION.md`. Rollback plan: `INTERNAL_CRM_HANDOVER.md`.

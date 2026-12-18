@@ -2309,6 +2309,36 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     assert.equal((await fetch(`${baseUrl}/admin/login`, form({ email: 'newhire.auth@smiaz.local', password: 'NewHire-Pass-2026' }))).status, 302);
     const setupAudit = await db.prepare(`SELECT 1 FROM audit_log WHERE action = 'account_setup_completed'`).get();
     assert.ok(setupAudit);
+
+    // 9. Historical two-step sign-in audit entries stay in the database but never appear on screen.
+    const legacyRows = [
+      ['auth', 'mfa_enrollment_completed', 'user', 'usr-editor-01', '{"method":"totp"}'],
+      ['auth', 'mfa_setup_token_issued', 'mfa_recovery_token', 'usr-editor-01', '{}'],
+      ['auth', 'auth_policy_changed', 'auth_policy', 'global', '{"mfa_required":false,"sessions_invalidated":true}'],
+      ['auth', 'login_success', 'session', 'legacy-session-01', '{"mfa_required":false,"mfa_verified":false}'],
+      ['users', 'create_user', 'user', 'usr-editor-01', '{"role":"Content Editor","mfa_enrolled":false,"note":"MFA setup link issued"}'],
+    ];
+    const legacyTime = new Date().toISOString();
+    for (const [i, [domain, action, objectType, objectId, details]] of legacyRows.entries()) {
+      await db
+        .prepare(`INSERT INTO audit_log (audit_id, actor_id, actor_name, actor_role, domain, action, object_type, object_id, details_json, created_at) VALUES (?, 'usr-editor-01', 'Marcus Chen', 'Content Editor', ?, ?, ?, ?, ?, ?)`)
+        .run(`legacy-hist-audit-${i}`, domain, action, objectType, objectId, details, legacyTime);
+    }
+    const visibleText = (html) => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]*>/g, ' ');
+    for (const page of ['/admin/reviews', '/admin/reviews?q=mfa', '/admin/reviews?domain=auth', '/admin/users?tab=directory&user=usr-editor-01']) {
+      const html = await (await fetch(`${baseUrl}${page}`, { headers: { Cookie: admin.cookie } })).text();
+      const text = visibleText(html);
+      assert.equal(NO_MFA.test(text), false, `no MFA wording in activity on ${page}: ${(text.match(NO_MFA) || [])[0]}`);
+    }
+    const activityHtml = await (await fetch(`${baseUrl}/admin/reviews?domain=auth`, { headers: { Cookie: admin.cookie } })).text();
+    assert.ok(activityHtml.includes('login_success'), 'ordinary sign-in entries are still listed');
+    const detailJson = await (await fetch(`${baseUrl}/admin/api/users/usr-editor-01`, { headers: { Cookie: admin.cookie } })).json();
+    const detailText = JSON.stringify(detailJson);
+    assert.equal(NO_MFA.test(detailText), false, `user API: ${(detailText.match(new RegExp(`.{0,80}${NO_MFA.source}.{0,40}`, "i")) || [])[0]}`);
+    const kept = await db.prepare(`SELECT COUNT(*) AS c FROM audit_log WHERE audit_id LIKE 'legacy-hist-audit-%'`).get();
+    assert.equal(Number(kept.c), legacyRows.length, 'historical records are not deleted');
+    const keptDetails = await db.prepare(`SELECT details_json FROM audit_log WHERE audit_id = 'legacy-hist-audit-3'`).get();
+    assert.ok(keptDetails.details_json.includes('mfa_required'), 'historical records are not modified');
     loginCache.clear();
   });
 

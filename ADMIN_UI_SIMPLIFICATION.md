@@ -40,7 +40,6 @@ or hidden remains available to the people allowed to use it. Before and after sc
 | "External CRM history" (Freshsales IDs) on lead pages | Administrators |
 | Links to customer records | *Customer records* (otherwise plain text) |
 | Team summary on My work | *CRM reports* |
-| "Temporary Auth Deviation" MFA configuration banner | Administrators (Users & Roles permission) |
 
 ## Added (kept minimal)
 

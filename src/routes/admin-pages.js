@@ -31,6 +31,7 @@ import { CATALOG_PAGE_IDS, equivalentServiceSlugs } from '../content/service-cat
 import { getCatalogState } from '../services/catalog-state.js';
 import * as PublicPages from '../views/public-pages.js';
 import { getCanonicalSettings } from './public.js';
+import { presentAuditEntries } from '../lib/audit-display.js';
 
 function sendHtml(res, status, html, headers = {}) {
   res.writeHead(status, {
@@ -1057,7 +1058,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     }
     const domainFilter = String(urlObj.searchParams.get('domain') || '').trim();
     const q = String(urlObj.searchParams.get('q') || '').trim().toLowerCase();
-    const logsAll = await db.prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' ORDER BY created_at DESC LIMIT 200`).all();
+    const logsAll = presentAuditEntries(await db.prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' ORDER BY created_at DESC LIMIT 200`).all());
     const filteredLogs = logsAll.filter((l) => {
       if (domainFilter && l.domain !== domainFilter) return false;
       if (q && !`${l.actor_name} ${l.domain} ${l.action} ${l.object_type} ${l.object_id}`.toLowerCase().includes(q)) return false;
@@ -1174,9 +1175,11 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
 
     const selectedUser = allUsers.find((u) => u.user_id === selectedUserId) || null;
     const userAuditLogs = selectedUser
-      ? await db
-          .prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' AND (actor_id = ? OR object_id = ?) ORDER BY created_at DESC LIMIT 25`)
-          .all(selectedUser.user_id, selectedUser.user_id)
+      ? presentAuditEntries(
+          await db
+            .prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' AND (actor_id = ? OR object_id = ?) ORDER BY created_at DESC LIMIT 40`)
+            .all(selectedUser.user_id, selectedUser.user_id)
+        ).slice(0, 25)
       : [];
 
     sendHtml(

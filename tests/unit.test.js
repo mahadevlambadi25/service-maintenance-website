@@ -390,3 +390,23 @@ test('detectPgNeedsMigration detects missing users.last_login_at and additive mi
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('audit display filter hides retired two-step entries and fields without changing the input', async () => {
+  const { presentAuditEntries } = await import('../src/lib/audit-display.js');
+  const rows = [
+    { audit_id: 'a', action: 'mfa_enrollment_completed', object_type: 'user', details_json: '{}' },
+    { audit_id: 'b', action: 'auth_policy_changed', object_type: 'auth_policy', details_json: '{"mfa_required":true}' },
+    { audit_id: 'c', action: 'login_success', object_type: 'session', details_json: '{"mfa_required":false,"mfa_verified":false}' },
+    { audit_id: 'd', action: 'create_user', object_type: 'user', details_json: '{"role":"Analyst","note":"Authenticator QR issued","nested":{"totp":1,"keep":2}}' },
+    { audit_id: 'e', action: 'login_success', object_type: 'session', details_json: '{"method":"password"}' },
+    { audit_id: 'f', action: 'update_page', object_type: 'page', details_json: 'MFA reminder text' },
+  ];
+  const copy = JSON.parse(JSON.stringify(rows));
+  const shown = presentAuditEntries(rows);
+  assert.deepEqual(shown.map((r) => r.audit_id), ['c', 'd', 'e', 'f']);
+  assert.equal(shown[0].details_json, '{}');
+  assert.equal(shown[1].details_json, '{"role":"Analyst","nested":{"keep":2}}');
+  assert.equal(shown[2].details_json, '{"method":"password"}');
+  assert.equal(shown[3].details_json, '');
+  assert.deepEqual(rows, copy, 'input rows unchanged');
+});

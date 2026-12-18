@@ -34,9 +34,10 @@ Updated assertions in existing tests (intentional UI changes):
 - `/admin/crm/queues` and `/admin/leads?tab=queues` now redirect to Settings & Backups → Delivery history.
 - The CRM overview checks "My open leads" and "Team summary"; the won-value check moved to Reports.
 - The dashboard no longer shows "My Role Scope" or the raw audit table.
-- The MFA configuration warning is shown to administrators only.
+- (Superseded December 18, 2026) The sign-in configuration warning was removed together with two-step sign-in.
 
-Screenshots: `docs/admin-roles-screenshots/before/` and `after/`. Each folder has a subfolder per role (and per grant
+Screenshots: `docs/admin-roles-screenshots/after/` (re-captured December 18, 2026 with the current sign-in; the
+pre-change `before/` set was retired and remains in git history at commit 83505aa). It has a subfolder per role (and per grant
 combination in `after/`), plus `roles.json` with the navigation and the backend status for 22 routes for each user.
 
 ## 1. Summary (round 1)

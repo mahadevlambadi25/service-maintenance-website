@@ -410,3 +410,63 @@ test('audit display filter hides retired two-step entries and fields without cha
   assert.equal(shown[3].details_json, '');
   assert.deepEqual(rows, copy, 'input rows unchanged');
 });
+
+test('audit display never shows session IDs or tokens; ordinary identifiers stay readable', async () => {
+  const { presentAuditEntries, referenceFor, HIDDEN_VALUE } = await import('../src/lib/audit-display.js');
+  const { randomToken } = await import('../src/lib/crypto.js');
+  const leaks = (text, secret) => {
+    for (let i = 0; i + 8 <= secret.length; i += 1) if (text.includes(secret.slice(i, i + 8))) return true;
+    return false;
+  };
+
+  const sid = randomToken(32);
+  const otherSid = randomToken(32);
+  const csrf = randomToken(24);
+  const link = randomToken(32);
+  const rows = [
+    { audit_id: '1', action: 'login_success', object_type: 'session', object_id: sid, details_json: '{"method":"password"}' },
+    { audit_id: '2', action: 'logout', object_type: 'session', object_id: sid, details_json: '{}' },
+    { audit_id: '3', action: 'login_success', object_type: 'session', object_id: otherSid, details_json: '{}' },
+    { audit_id: '4', action: 'publish_page', object_type: 'page', object_id: 'pg-commercial-property-maintenance', details_json: '{"revision":3}' },
+    { audit_id: '5', action: 'account_link_issued', object_type: 'user', object_id: 'usr-editor-01', details_json: JSON.stringify({ token_id: 'a1b2', purpose: 'password_reset' }) },
+    { audit_id: '6', action: 'login_failed', object_type: 'login', object_id: 'ab'.repeat(32), details_json: JSON.stringify({ ip_hash: 'cd'.repeat(32) }) },
+    { audit_id: '7', action: 'misc', object_type: 'misc', object_id: 'x', details_json: JSON.stringify({ note: `cookie was ${sid}`, session_id: sid, csrf_token: csrf, nested: { raw: link }, sessions_revoked: true, password_initialized: true }) },
+    { audit_id: '8', action: 'upload', object_type: 'media_asset', object_id: '3f1c2d9e-1111-4a2b-9c3d-123456789abc', details_json: JSON.stringify({ original_filename: 'IMG_4032_FinalVersionPhotoOfTheBuildingFront.jpg' }) },
+    { audit_id: '9', action: 'legacy', object_type: 'misc', object_id: sid, details_json: `plain text ${csrf}` },
+  ];
+  const copy = JSON.parse(JSON.stringify(rows));
+  const shown = presentAuditEntries(rows);
+  const text = JSON.stringify(shown);
+  for (const secret of [sid, otherSid, csrf, link]) assert.equal(leaks(text, secret), false, 'no 8-character piece of any secret is shown');
+
+  const byId = Object.fromEntries(shown.map((r) => [r.audit_id, r]));
+  assert.equal(byId['1'].object_id, referenceFor(sid));
+  assert.equal(byId['2'].object_id, byId['1'].object_id, 'sign-in and sign-out of one session share a reference');
+  assert.notEqual(byId['3'].object_id, byId['1'].object_id, 'different sessions get different references');
+  assert.match(byId['1'].object_id, /^ref-[0-9a-f]{8}$/);
+  assert.equal(byId['4'].object_id, 'pg-commercial-property-maintenance', 'page slugs stay readable');
+  assert.equal(byId['5'].object_id, 'usr-editor-01');
+  assert.equal(JSON.parse(byId['5'].details_json).purpose, 'password_reset');
+  assert.equal(JSON.parse(byId['5'].details_json).token_id, HIDDEN_VALUE);
+  assert.equal(byId['6'].object_id, 'ab'.repeat(32), 'hex hashes stay readable');
+  const d7 = JSON.parse(byId['7'].details_json);
+  assert.equal(d7.session_id, HIDDEN_VALUE);
+  assert.equal(d7.csrf_token, HIDDEN_VALUE);
+  assert.equal(d7.note, `cookie was ${HIDDEN_VALUE}`);
+  assert.equal(d7.nested.raw, HIDDEN_VALUE);
+  assert.equal(d7.sessions_revoked, true, 'yes/no flags are kept');
+  assert.equal(d7.password_initialized, true);
+  assert.equal(byId['8'].object_id, '3f1c2d9e-1111-4a2b-9c3d-123456789abc', 'UUIDs stay readable');
+  assert.equal(JSON.parse(byId['8'].details_json).original_filename, 'IMG_4032_FinalVersionPhotoOfTheBuildingFront.jpg', 'long file names stay readable');
+  assert.equal(byId['9'].object_id, referenceFor(sid), 'token-shaped IDs are masked whatever the object type');
+  assert.equal(byId['9'].details_json, `plain text ${HIDDEN_VALUE}`);
+  assert.deepEqual(rows, copy, 'stored rows are not changed');
+
+  // Property check: freshly generated session IDs and CSRF tokens are always masked.
+  for (let i = 0; i < 1000; i += 1) {
+    for (const token of [randomToken(32), randomToken(24)]) {
+      const [r] = presentAuditEntries([{ action: 'x', object_type: 'misc', object_id: token, details_json: JSON.stringify({ text: `t ${token} t` }) }]);
+      assert.equal(leaks(JSON.stringify(r), token), false, `token leaked: length ${token.length}`);
+    }
+  }
+});

@@ -2342,6 +2342,83 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     loginCache.clear();
   });
 
+  await t.test('SEC-SESSION-01: activity views never expose session IDs, CSRF tokens or setup links', async () => {
+    const { resetRateLimitBuckets } = await import('../src/services/auth.js');
+    const { referenceFor } = await import('../src/lib/audit-display.js');
+    resetRateLimitBuckets();
+    loginCache.clear();
+    const form = (o) => ({ method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(o).toString() });
+    // Real sign-ins (and one sign-out) by several roles create session entries in the activity log.
+    const signIn = async (email) => {
+      const r = await fetch(`${baseUrl}/admin/login`, form({ email, password: 'SM-Staff-2026!' }));
+      const cookie = r.headers.get('set-cookie').split(';')[0];
+      const html = await (await fetch(`${baseUrl}/admin/`, { headers: { Cookie: cookie } })).text();
+      return { cookie, csrf: html.match(/data-csrf="([^"]+)"/)[1] };
+    };
+    const editor = await signIn('editor@smiaz.local');
+    const analyst = await signIn('analyst@smiaz.local');
+    await fetch(`${baseUrl}/admin/logout`, { method: 'POST', redirect: 'manual', headers: { Cookie: analyst.cookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `csrf_token=${encodeURIComponent(analyst.csrf)}` });
+    const admin = await signIn('admin@smiaz.local');
+
+    // Secrets that must never appear: every session ID ever logged or live, other users' CSRF tokens, and a setup link.
+    const loggedSessions = (await db.prepare(`SELECT DISTINCT object_id FROM audit_log WHERE object_type = 'session'`).all()).map((r) => r.object_id);
+    const liveSessions = (await db.prepare('SELECT session_id, csrf_token FROM sessions').all());
+    const linkRes = await (
+      await fetch(`${baseUrl}/admin/api/users/usr-editor-01/setup-link`, {
+        method: 'POST',
+        headers: { Cookie: admin.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': admin.csrf },
+        body: JSON.stringify({ csrf_token: admin.csrf }),
+      })
+    ).json();
+    const rawLink = new URL(linkRes.setup_url, baseUrl).searchParams.get('token');
+    const secrets = [...new Set([...loggedSessions, ...liveSessions.map((s) => s.session_id), ...liveSessions.map((s) => s.csrf_token).filter((c) => c !== admin.csrf), rawLink])];
+    assert.ok(loggedSessions.length >= 3, 'sign-ins were logged');
+    assert.ok(loggedSessions.includes(decodeURIComponent(editor.cookie.split('=')[1])), 'the stored record keeps the real session ID (not modified)');
+    const leaked = (body) => secrets.find((s) => body.includes(s) || body.includes(encodeURIComponent(s)) || body.includes(s.slice(0, 12)));
+
+    const pages = ['/admin/reviews', '/admin/reviews?domain=auth', '/admin/reviews?page=2', '/admin/users', '/admin/'];
+    const users = (await db.prepare('SELECT user_id FROM users').all()).map((u) => u.user_id);
+    for (const id of users) pages.push(`/admin/users?tab=directory&user=${id}`);
+    for (const page of pages) {
+      const body = await (await fetch(`${baseUrl}${page}`, { headers: { Cookie: admin.cookie } })).text();
+      assert.equal(leaked(body), undefined, `secret exposed on ${page}`);
+    }
+    for (const id of users) {
+      const body = await (await fetch(`${baseUrl}/admin/api/users/${id}`, { headers: { Cookie: admin.cookie } })).text();
+      assert.equal(leaked(body), undefined, `secret exposed by /admin/api/users/${id}`);
+    }
+
+    // Sign-in entries are still listed, with a reference in place of the session ID.
+    const editorSid = decodeURIComponent(editor.cookie.split('=')[1]);
+    const authHtml = await (await fetch(`${baseUrl}/admin/reviews?domain=auth`, { headers: { Cookie: admin.cookie } })).text();
+    assert.ok(authHtml.includes('login_success'));
+    assert.ok(authHtml.includes(`session:${referenceFor(editorSid)}`), 'session entries show a reference');
+
+    // Search cannot be used to guess a session ID piece by piece.
+    for (const fragment of [editorSid.slice(0, 6), editorSid.slice(10, 20), editorSid]) {
+      const html = await (await fetch(`${baseUrl}/admin/reviews?q=${encodeURIComponent(fragment)}`, { headers: { Cookie: admin.cookie } })).text();
+      assert.equal(html.includes(referenceFor(editorSid)), false, 'searching for part of a session ID finds nothing');
+    }
+    // Searching for the shown reference does find the entries.
+    const refHtml = await (await fetch(`${baseUrl}/admin/reviews?q=${referenceFor(editorSid)}`, { headers: { Cookie: admin.cookie } })).text();
+    assert.ok(refHtml.includes(referenceFor(editorSid)));
+
+    // Approver and Publisher can also open the activity log: they must not see anyone's session ID, including
+    // the administrator's live session.
+    const publisher = await signIn('publisher@smiaz.local');
+    const adminSid = decodeURIComponent(admin.cookie.split('=')[1]);
+    for (const page of ['/admin/reviews', '/admin/reviews?domain=auth', '/admin/reviews?page=2']) {
+      const res = await fetch(`${baseUrl}${page}`, { headers: { Cookie: publisher.cookie } });
+      assert.equal(res.status, 200);
+      const body = await res.text();
+      assert.equal(body.includes(adminSid.slice(0, 12)), false, `administrator session exposed to publisher on ${page}`);
+      assert.equal(leaked(body.replace(publisher.csrf, '')), undefined, `secret exposed to publisher on ${page}`);
+    }
+    // Roles without activity-log access are still refused.
+    assert.equal((await fetch(`${baseUrl}/admin/reviews`, { headers: { Cookie: editor.cookie } })).status, 403);
+    loginCache.clear();
+  });
+
   await t.test('STAGE-5-7-UX-REGRESSION: PDF URL, scoped overview/analytics, jobs tabs, plain headings & public copy', async () => {
     // 1. Capabilities PDF never prints undefined/credentials/
     const pdfRes = await fetch(`${baseUrl}/credentials/capabilities.pdf`);

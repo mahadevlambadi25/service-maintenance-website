@@ -71,6 +71,7 @@ How the links behave:
 | Authorisation | Unchanged: 7 roles, individual CRM permissions, record-level checks on every request. |
 | Last administrator | The last active Platform Administrator cannot be deactivated or demoted. |
 | Audit log | `login_success`, `login_failed`, `login_locked`, `account_link_issued`, `account_setup_completed`, `password_reset_completed`, `logout`. Earlier MFA-related audit entries are kept unchanged. |
+| Credentials in activity views | Session IDs are never shown: sign-in and sign-out entries show a short reference (`session:ref-1a2b3c4d`) derived from a one-way hash, so the two entries of one session can still be matched. Detail fields holding tokens are shown as `[hidden]`, and any token-shaped value is masked. Search runs on the masked values. Applies to Reviews & Activity (Platform Administrators and Approvers & Publishers), user Activity History and the user-details API. Stored records are unchanged. |
 
 ## What was removed
 

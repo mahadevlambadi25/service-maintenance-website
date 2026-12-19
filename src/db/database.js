@@ -1072,6 +1072,9 @@ export async function migrateSchema(db) {
     ['properties', 'updated_at', 'TEXT'],
     // Per-user CRM permissions granted by a Platform Administrator (empty = no CRM access).
     ['users', 'crm_permissions_json', "TEXT NOT NULL DEFAULT '[]'"],
+    // Hiring reviews: 'note' = progress note, 'review' = submitted review (completes the review), with a recommendation.
+    ['application_notes', 'note_kind', "TEXT NOT NULL DEFAULT 'note'"],
+    ['application_notes', 'recommendation', 'TEXT'],
   ];
 
   for (const [table, column, definition] of additiveColumns) {

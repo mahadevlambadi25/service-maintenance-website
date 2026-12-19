@@ -66,6 +66,19 @@ import { recordAnalyticsEvent } from '../services/analytics.js';
 import { createFullBackup, restoreFromBackup, verifyBackupIntegrity } from '../services/backup-service.js';
 import { setCrmFaultMode, syncDealMilestoneToFreshsales } from '../services/crm-adapter.js';
 import { logActivity, recordLeadMilestone } from '../services/crm.js';
+import {
+  APPLICATION_STAGES,
+  FINAL_STAGES,
+  RECOMMENDATIONS,
+  jobOwnerIds,
+  jobStatusLabel,
+  markHiringNotificationsRead,
+  notifyHiring,
+  parseReviewerIds,
+  recommendationLabel,
+  setJobReviewers,
+  validateReviewerIds,
+} from '../services/hiring.js';
 import { getMailerStatus, sendEmailViaMicrosoftGraph } from '../services/mailer.js';
 import { processDeliveryQueues } from '../services/delivery-worker.js';
 import { createObjectStore } from '../services/object-store.js';
@@ -1727,6 +1740,21 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 422, { ok: false, message: 'Close time must be after publish time.' });
       return true;
     }
+    // Required details, a unique web address, and reviewers that are real, active Hiring Reviewers (no default reviewer).
+    const jobErrors = {};
+    const requiredJobFields = { title: 'Job title', slug: 'Web address', work_area: 'Location', schedule_text: 'Schedule', pay_info: 'Pay information', responsibilities_html: 'Responsibilities', qualifications_html: 'Qualifications' };
+    for (const [key, label] of Object.entries(requiredJobFields)) {
+      if (!String(fields[key] ?? '').trim()) jobErrors[key] = `${label} is required.`;
+    }
+    const newSlug = String(fields.slug || '').toLowerCase().trim();
+    if (newSlug && !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(newSlug)) jobErrors.slug = 'Use lowercase letters, numbers and single hyphens only.';
+    else if (newSlug && (await db.prepare('SELECT requisition_id FROM jobs WHERE slug = ?').get(newSlug))) jobErrors.slug = 'Another job already uses this web address.';
+    const createReviewers = await validateReviewerIds(db, fields.reviewer_ids ?? fields.assigned_reviewers ?? []);
+    if (!createReviewers.ok) jobErrors.reviewer_ids = createReviewers.message;
+    if (Object.keys(jobErrors).length) {
+      sendJson(res, 422, { ok: false, message: 'Please correct the highlighted fields.', errors: jobErrors });
+      return true;
+    }
     const reqId = `REQ-${Date.now().toString().slice(-6)}`;
     const cycleId = `CYCLE-${generateUuid().slice(0, 8)}`;
     await db.prepare(
@@ -1739,31 +1767,72 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     ).run(
       reqId,
       cycleId,
-      String(fields.slug).toLowerCase().trim(),
+      newSlug,
       String(fields.title).trim(),
-      fields.role_family,
-      fields.employment_type,
-      fields.work_area,
-      fields.schedule_text,
+      String(fields.role_family || 'Maintenance Technician').trim(),
+      ['Full-time', 'Part-time', 'Seasonal'].includes(fields.employment_type) ? fields.employment_type : 'Full-time',
+      String(fields.work_area).trim(),
+      String(fields.schedule_text).trim(),
       String(fields.travel_requirements || '').trim(),
       sanitizeRichHtml(fields.responsibilities_html),
       sanitizeRichHtml(fields.qualifications_html),
-      fields.pay_info,
+      String(fields.pay_info).trim(),
       String(fields.benefits_info || 'Standard approved company benefits').trim(),
       publishIso,
       closeIso,
       fields.resume_policy === 'required' ? 'required' : 'optional',
       session.user_id,
       fields.backup_owner_id || session.user_id,
-      JSON.stringify(
-        fields.assigned_reviewers
-          ? String(fields.assigned_reviewers).split(',').map((s) => s.trim()).filter(Boolean)
-          : ['usr-hiring-reviewer-01']
-      ),
+      JSON.stringify(createReviewers.ids),
       nowIso
     );
-    await recordAudit(db, session, 'hiring', 'create_vacancy_draft', 'job', reqId);
-    sendJson(res, 201, { ok: true, requisition_id: reqId, opening_cycle_id: cycleId });
+    await recordAudit(db, session, 'hiring', 'create_vacancy_draft', 'job', reqId, { reviewers: createReviewers.ids });
+    if (createReviewers.ids.length) {
+      await notifyHiring(db, createReviewers.ids, {
+        type: 'job_assigned',
+        title: `You were assigned to review "${String(fields.title).trim()}"`,
+        body: 'Applications assigned to you for this job will appear in your Applicant Inbox once it is published.',
+        link: '/admin/jobs',
+      });
+    }
+    sendJson(res, 201, {
+      ok: true,
+      requisition_id: reqId,
+      opening_cycle_id: cycleId,
+      message: 'Draft saved. Preview it, then publish when ready.',
+      redirect_url: `/admin/jobs?job=${encodeURIComponent(reqId)}`,
+    });
+    return true;
+  }
+
+  // Assign / reassign / remove the reviewers of a job (Hiring Owner of that job only).
+  const jobReviewersMatch = pathname.match(/^\/admin\/api\/jobs\/([a-zA-Z0-9-]+)\/reviewers$/);
+  if (jobReviewersMatch) {
+    if (!hasPermission(session, PERMISSIONS.MANAGE_VACANCIES)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden: Hiring Owner required.' });
+      return true;
+    }
+    const job = await db.prepare('SELECT * FROM jobs WHERE requisition_id = ?').get(jobReviewersMatch[1]);
+    if (!job || !canAccessJobRecord(session, job)) {
+      sendJson(res, 404, { ok: false, message: 'Vacancy not found.' });
+      return true;
+    }
+    if (job.status === 'Archived') {
+      sendJson(res, 409, { ok: false, message: 'Restore this job from the archive before changing its reviewers.' });
+      return true;
+    }
+    const v = await validateReviewerIds(db, fields.reviewer_ids ?? []);
+    if (!v.ok) {
+      sendJson(res, 422, { ok: false, message: v.message, errors: { reviewer_ids: v.message } });
+      return true;
+    }
+    const r = await setJobReviewers(db, session, job, v.ids);
+    const parts = [];
+    if (r.added.length) parts.push(`${r.added.length} reviewer${r.added.length === 1 ? '' : 's'} added`);
+    if (r.removed.length) parts.push(`${r.removed.length} removed`);
+    if (r.reassigned) parts.push(`${r.reassigned} application${r.reassigned === 1 ? '' : 's'} assigned`);
+    if (r.unassigned) parts.push(`${r.unassigned} application${r.unassigned === 1 ? '' : 's'} waiting for a reviewer`);
+    sendJson(res, 200, { ok: true, ...r, message: parts.length ? `Reviewers saved: ${parts.join(', ')}.` : 'Reviewers saved. No changes.' });
     return true;
   }
 
@@ -1777,6 +1846,10 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     const job = await db.prepare('SELECT * FROM jobs WHERE requisition_id = ?').get(reqId);
     if (!job || !canAccessJobRecord(session, job)) {
       sendJson(res, 404, { ok: false, message: 'Vacancy not found.' });
+      return true;
+    }
+    if (job.status === 'Archived') {
+      sendJson(res, 409, { ok: false, message: 'Restore this job from the archive before scheduling it.' });
       return true;
     }
     const publishIso = phoenixLocalToUtcIso(fields.publish_phoenix || fields.publish_at);
@@ -1805,7 +1878,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     return true;
   }
 
-  const jobStateMatch = pathname.match(/^\/admin\/api\/jobs\/([a-zA-Z0-9-]+)\/(open|pause|close|reopen)$/);
+  const jobStateMatch = pathname.match(/^\/admin\/api\/jobs\/([a-zA-Z0-9-]+)\/(open|pause|close|reopen|archive|unarchive)$/);
   if (jobStateMatch) {
     if (!hasPermission(session, PERMISSIONS.MANAGE_VACANCIES)) {
       sendJson(res, 403, { ok: false, message: 'Forbidden' });
@@ -1817,7 +1890,25 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 404, { ok: false, message: 'Vacancy not found.' });
       return true;
     }
-    if (action === 'open') {
+    // Draft -> Published -> Closed -> Archived (Scheduled / Paused in between; Archived can be restored).
+    const allowedFrom = {
+      open: ['Draft', 'Scheduled', 'Paused'],
+      pause: ['Open'],
+      close: ['Open', 'Paused', 'Scheduled'],
+      reopen: ['Closed'],
+      archive: ['Closed', 'Draft'],
+      unarchive: ['Archived'],
+    };
+    if (!allowedFrom[action].includes(job.status)) {
+      sendJson(res, 409, { ok: false, message: `This action is not available while the job is ${jobStatusLabel(job.status)}.` });
+      return true;
+    }
+    if (action === 'archive') {
+      (await db.prepare(`UPDATE jobs SET status = 'Archived', updated_at = ? WHERE requisition_id = ?`).run(nowIso, reqId));
+    } else if (action === 'unarchive') {
+      const restored = job.publish_at ? 'Closed' : 'Draft';
+      (await db.prepare(`UPDATE jobs SET status = ?, updated_at = ? WHERE requisition_id = ?`).run(restored, nowIso, reqId));
+    } else if (action === 'open') {
       (await db.prepare(`UPDATE jobs SET status = 'Open', publish_at = COALESCE(publish_at, ?), updated_at = ? WHERE requisition_id = ?`).run(nowIso, nowIso, reqId));
     } else if (action === 'pause') {
       (await db.prepare(`UPDATE jobs SET status = 'Paused', updated_at = ? WHERE requisition_id = ?`).run(nowIso, reqId));
@@ -1834,8 +1925,17 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       );
     }
     await bumpPublicCache(db);
-    await recordAudit(db, session, 'hiring', `vacancy_${action}`, 'job', reqId);
-    sendJson(res, 200, { ok: true });
+    const statusAfter = (await db.prepare('SELECT status FROM jobs WHERE requisition_id = ?').get(reqId))?.status;
+    await recordAudit(db, session, 'hiring', `vacancy_${action}`, 'job', reqId, { from: job.status, to: statusAfter });
+    const doneMsg = {
+      open: parseReviewerIds(job).length ? 'Job published. It is now live on the Careers page.' : 'Job published. Assign a reviewer so applications can be reviewed.',
+      pause: 'Job paused. It no longer accepts applications.',
+      close: 'Job closed. Submitted applications are kept.',
+      reopen: 'Job reopened with a new application cycle.',
+      archive: 'Job archived. It is hidden from the Careers page and from reviewers.',
+      unarchive: `Job restored as ${jobStatusLabel(statusAfter)}.`,
+    };
+    sendJson(res, 200, { ok: true, status: statusAfter, message: doneMsg[action] });
     return true;
   }
 
@@ -1875,17 +1975,27 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 422, { ok: false, message: 'Closing time must be after publish time.' });
       return true;
     }
-    const reviewersJson =
-      fields.assigned_reviewers !== undefined
-        ? JSON.stringify(
-            Array.isArray(fields.assigned_reviewers)
-              ? fields.assigned_reviewers
-              : String(fields.assigned_reviewers)
-                  .split(',')
-                  .map((s) => s.trim())
-                  .filter(Boolean)
-          )
-        : job.assigned_reviewers_json;
+    if (job.status === 'Archived') {
+      sendJson(res, 409, { ok: false, message: 'Restore this job from the archive before editing it.' });
+      return true;
+    }
+    for (const key of ['title', 'work_area', 'schedule_text', 'pay_info', 'responsibilities_html', 'qualifications_html']) {
+      if (fields[key] !== undefined && !String(fields[key]).trim()) {
+        sendJson(res, 422, { ok: false, message: 'Please fill in the required fields.', errors: { [key]: 'This field is required.' } });
+        return true;
+      }
+    }
+    // Reviewer changes go through the validated assignment path (active Hiring Reviewers only, with redistribution).
+    let editReviewers = null;
+    if (fields.assigned_reviewers !== undefined || fields.reviewer_ids !== undefined) {
+      const v = await validateReviewerIds(db, fields.reviewer_ids ?? fields.assigned_reviewers);
+      if (!v.ok) {
+        sendJson(res, 422, { ok: false, message: v.message, errors: { reviewer_ids: v.message } });
+        return true;
+      }
+      editReviewers = v.ids;
+    }
+    const reviewersJson = job.assigned_reviewers_json;
     const nextFormRev = Number(job.form_revision || 1) + 1;
 
     await db.prepare(
@@ -1917,7 +2027,11 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     );
     await bumpPublicCache(db);
     await recordAudit(db, session, 'hiring', 'edit_vacancy', 'job', reqId, { form_revision: nextFormRev });
-    sendJson(res, 200, { ok: true, form_revision: nextFormRev });
+    const currentReviewers = parseReviewerIds(job);
+    if (editReviewers && (editReviewers.length !== currentReviewers.length || editReviewers.some((id) => !currentReviewers.includes(id)))) {
+      await setJobReviewers(db, session, { ...job, updated_at: nowIso }, editReviewers);
+    }
+    sendJson(res, 200, { ok: true, form_revision: nextFormRev, message: 'Job details saved.' });
     return true;
   }
 
@@ -2030,10 +2144,33 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 403, { ok: false, message: 'Forbidden: outside assigned recruiting scope.' });
       return true;
     }
-    const nextStage = String(fields.stage || app.stage);
-    const assignedRev = hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) && fields.assigned_reviewer_id !== undefined
-      ? (fields.assigned_reviewer_id || null)
-      : app.assigned_reviewer_id;
+    const appJob = await db.prepare('SELECT * FROM jobs WHERE requisition_id = ?').get(app.requisition_id);
+    // The Hiring Owner of the job makes the decision (status) and assigns the reviewer; reviewers add notes.
+    const isJobOwner = hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) && jobOwnerIds(appJob).includes(session.user_id);
+    const requestedStage = fields.stage !== undefined && fields.stage !== '' ? String(fields.stage) : app.stage;
+    if (requestedStage !== app.stage && !isJobOwner) {
+      sendJson(res, 403, { ok: false, message: 'Only the Hiring Owner can change an application status. Submit your review with a recommendation instead.' });
+      return true;
+    }
+    if (!APPLICATION_STAGES.includes(requestedStage)) {
+      sendJson(res, 422, { ok: false, message: 'Choose a valid application status.', errors: { stage: 'Choose a valid application status.' } });
+      return true;
+    }
+    let assignedRev = app.assigned_reviewer_id;
+    if (isJobOwner && fields.assigned_reviewer_id !== undefined) {
+      const wanted = String(fields.assigned_reviewer_id || '') || null;
+      if (wanted) {
+        const v = await validateReviewerIds(db, [wanted]);
+        if (!v.ok || !parseReviewerIds(appJob).includes(wanted)) {
+          sendJson(res, 422, { ok: false, message: 'Choose one of the reviewers assigned to this job.', errors: { assigned_reviewer_id: 'Choose one of the reviewers assigned to this job.' } });
+          return true;
+        }
+      }
+      assignedRev = wanted;
+    }
+    const noteText = String(fields.note_text || '').trim().slice(0, 4000);
+    // A reviewer's first note moves a new application into review.
+    const nextStage = !isJobOwner && noteText && app.stage === 'Received' ? 'Under review' : requestedStage;
 
     await db.prepare(`UPDATE applications SET stage = ?, assigned_reviewer_id = ?, updated_at = ? WHERE application_id = ?`).run(
       nextStage,
@@ -2041,14 +2178,99 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       nowIso,
       app.application_id
     );
-    if (fields.note_text && String(fields.note_text).trim()) {
+    if (noteText) {
       (await db.prepare(
-        `INSERT INTO application_notes (note_id, application_id, author_id, author_name, note_text, stage_change_from, stage_change_to, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(generateUuid(), app.application_id, session.user_id, session.full_name, String(fields.note_text).trim(), app.stage, nextStage, nowIso));
+        `INSERT INTO application_notes (note_id, application_id, author_id, author_name, note_text, stage_change_from, stage_change_to, note_kind, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'note', ?)`
+      ).run(generateUuid(), app.application_id, session.user_id, session.full_name, noteText, app.stage, nextStage, nowIso));
     }
-    await recordAudit(db, session, 'hiring', 'review_application', 'application', app.application_id, { stage: nextStage });
-    sendJson(res, 200, { ok: true });
+    await recordAudit(db, session, 'hiring', 'review_application', 'application', app.application_id, {
+      requisition_id: app.requisition_id,
+      stage: nextStage,
+      ...(nextStage !== app.stage ? { stage_from: app.stage } : {}),
+      ...(noteText ? { note_added: true } : {}),
+    });
+    const link = `/admin/jobs?app=${encodeURIComponent(app.application_id)}#app-detail-panel`;
+    if (assignedRev !== app.assigned_reviewer_id) {
+      await recordAudit(db, session, 'hiring', 'assign_application_reviewer', 'application', app.application_id, {
+        requisition_id: app.requisition_id,
+        from: app.assigned_reviewer_id || null,
+        to: assignedRev,
+      });
+      if (assignedRev) await notifyHiring(db, [assignedRev], { type: 'application_assigned', title: `An application for "${appJob.title}" was assigned to you`, link });
+      if (app.assigned_reviewer_id && app.assigned_reviewer_id !== session.user_id) {
+        await notifyHiring(db, [app.assigned_reviewer_id], { type: 'reassigned', title: `An application for "${appJob.title}" was reassigned to another reviewer`, link: '/admin/jobs' });
+      }
+    }
+    if (isJobOwner && nextStage !== app.stage && assignedRev && assignedRev !== session.user_id) {
+      await notifyHiring(db, [assignedRev], { type: 'status_changed', title: `Application status changed to "${nextStage}" for "${appJob.title}"`, link });
+    }
+    sendJson(res, 200, {
+      ok: true,
+      stage: nextStage,
+      message: nextStage !== app.stage ? `Status changed to "${nextStage}".` : noteText ? 'Note saved.' : 'Saved.',
+    });
+    return true;
+  }
+
+  // Assigned reviewer submits the review: evaluation notes + recommendation; this completes their review.
+  const appFeedbackMatch = pathname.match(/^\/admin\/api\/applications\/([a-zA-Z0-9-]+)\/feedback$/);
+  if (appFeedbackMatch) {
+    if (!hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden' });
+      return true;
+    }
+    const app = await db.prepare('SELECT * FROM applications WHERE application_id = ?').get(appFeedbackMatch[1]);
+    if (!app || !await canAccessApplicationRecord(db, session, app)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden: outside assigned recruiting scope.' });
+      return true;
+    }
+    if (app.assigned_reviewer_id !== session.user_id) {
+      sendJson(res, 403, { ok: false, message: 'Only the reviewer assigned to this application can submit its review.' });
+      return true;
+    }
+    const recommendation = String(fields.recommendation || '');
+    const notes = String(fields.evaluation_notes || '').trim().slice(0, 4000);
+    const errs = {};
+    if (!RECOMMENDATIONS.some((r) => r.key === recommendation)) errs.recommendation = 'Choose a recommendation.';
+    if (notes.length < 10) errs.evaluation_notes = 'Add evaluation notes (at least 10 characters).';
+    if (Object.keys(errs).length) {
+      sendJson(res, 422, { ok: false, message: 'Please complete the review form.', errors: errs });
+      return true;
+    }
+    if (FINAL_STAGES.has(app.stage)) {
+      sendJson(res, 409, { ok: false, message: `A decision has already been made for this application (${app.stage}).` });
+      return true;
+    }
+    const nextStage = app.stage === 'Received' ? 'Under review' : app.stage;
+    await db.prepare('UPDATE applications SET stage = ?, updated_at = ? WHERE application_id = ?').run(nextStage, nowIso, app.application_id);
+    await db.prepare(
+      `INSERT INTO application_notes (note_id, application_id, author_id, author_name, note_text, stage_change_from, stage_change_to, note_kind, recommendation, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'review', ?, ?)`
+    ).run(generateUuid(), app.application_id, session.user_id, session.full_name, notes, app.stage, nextStage, recommendation, nowIso);
+    await recordAudit(db, session, 'hiring', 'submit_review', 'application', app.application_id, {
+      requisition_id: app.requisition_id,
+      recommendation,
+    });
+    const fbJob = await db.prepare('SELECT * FROM jobs WHERE requisition_id = ?').get(app.requisition_id);
+    await notifyHiring(db, jobOwnerIds(fbJob), {
+      type: 'review_submitted',
+      title: `Review submitted for "${fbJob.title}": ${recommendationLabel(recommendation)}`,
+      body: `By ${session.full_name}. Open the application to make your decision.`,
+      link: `/admin/jobs?app=${encodeURIComponent(app.application_id)}#app-detail-panel`,
+    });
+    sendJson(res, 200, { ok: true, message: 'Review submitted. The Hiring Owner has been notified.' });
+    return true;
+  }
+
+  // Hiring in-app notifications: mark all read (own notifications only).
+  if (pathname === '/admin/api/hiring/notifications/read-all') {
+    if (!hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) && !hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden' });
+      return true;
+    }
+    await markHiringNotificationsRead(db, session.user_id);
+    sendJson(res, 200, { ok: true, message: 'All hiring notifications marked as read.' });
     return true;
   }
 

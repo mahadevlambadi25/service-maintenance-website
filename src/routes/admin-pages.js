@@ -32,6 +32,21 @@ import { getCatalogState } from '../services/catalog-state.js';
 import * as PublicPages from '../views/public-pages.js';
 import { getCanonicalSettings } from './public.js';
 import { presentAuditEntries } from '../lib/audit-display.js';
+import {
+  FINAL_STAGES,
+  countUnreadHiringNotifications,
+  isHiringReviewerUser,
+  jobStatusLabel,
+  latestReviewOf,
+  listActiveReviewers,
+  listHiringNotifications,
+  markHiringNotificationsRead,
+  parseReviewerIds,
+  recommendationLabel,
+  reviewStatusOf,
+} from '../services/hiring.js';
+import * as HiringViews from '../views/admin-hiring-views.js';
+import { hiringActionLabel } from '../views/admin-hiring-views.js';
 
 function sendHtml(res, status, html, headers = {}) {
   res.writeHead(status, {
@@ -185,17 +200,51 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
   }
 
   const crmUnread = crmAccess(session).any ? await countUnreadNotifications(db, session.user_id).catch(() => 0) : null;
+  const hiringUnread =
+    hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS)
+      ? await countUnreadHiringNotifications(db, session.user_id).catch(() => 0)
+      : null;
   const renderShell = (opts) =>
     AdminViews.renderAdminShell({
       user: session,
       csrfToken: session.csrf_token,
       nonce,
       crmUnread,
+      hiringUnread,
       ...opts,
     });
 
   // 2. Staff Preview Mode (/admin/preview) — Desktop / Mobile (390px) & As-Of Phoenix time without firing analytics!
   if (pathname === '/admin/preview') {
+    // Job preview for its Hiring Owner: shows the Careers page exactly as it will look once published.
+    const previewJobId = urlObj.searchParams.get('job');
+    if (previewJobId) {
+      const pj = await db.prepare('SELECT * FROM jobs WHERE requisition_id = ?').get(previewJobId);
+      if (!hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) || !pj || !canAccessJobRecord(session, pj)) {
+        forbidden(res, session, session.csrf_token, nonce);
+        return true;
+      }
+      const vp = urlObj.searchParams.get('viewport') === 'mobile' ? 'mobile' : 'desktop';
+      const dUrl = new URLSearchParams(urlObj.searchParams);
+      dUrl.set('viewport', 'desktop');
+      const mUrl = new URLSearchParams(urlObj.searchParams);
+      mUrl.set('viewport', 'mobile');
+      sendHtml(
+        res,
+        200,
+        renderPublicLayout({
+          title: `[PREVIEW] ${pj.title}`,
+          metaDescription: 'Job preview',
+          canonicalPath: `/careers/${pj.slug}/`,
+          noindex: true,
+          settings: await getCanonicalSettings(db),
+          previewInfo: { label: `Job preview (${jobStatusLabel(pj.status)}, not public until published)`, viewport: vp, desktopUrl: `/admin/preview?${dUrl}`, mobileUrl: `/admin/preview?${mUrl}` },
+          nonce,
+          bodyHtml: PublicPages.renderJobDetailPage({ job: { ...pj, status: 'Open', is_private_test: 0 }, settings: await getCanonicalSettings(db) }),
+        })
+      );
+      return true;
+    }
     const projectSlug = urlObj.searchParams.get('project');
     if (projectSlug) {
       if (!hasPermission(session, PERMISSIONS.EDIT_PROJECTS) && !hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS)) {
@@ -364,11 +413,17 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
 
     let scopedOpenJobs = 0;
     let scopedReceivedApps = 0;
+    const hiringIsOwner = hasPermission(session, PERMISSIONS.MANAGE_VACANCIES);
     if (showHiring) {
-      const allOpen = await db.prepare(`SELECT * FROM jobs WHERE status = 'Open' AND is_private_test = 0`).all();
-      scopedOpenJobs = allOpen.filter((j) => canAccessJobRecord(session, j)).length;
-      const allRecvApps = await db.prepare(`SELECT * FROM applications WHERE stage = 'Received'`).all();
-      for (const a of allRecvApps) {
+      // Owner: published jobs + applications whose review is not complete. Reviewer: assigned jobs + own pending reviews.
+      const hiringJobs = (await db.prepare('SELECT * FROM jobs').all()).filter((j) => canAccessJobRecord(session, j));
+      scopedOpenJobs = hiringIsOwner ? hiringJobs.filter((j) => j.status === 'Open' && !j.is_private_test).length : hiringJobs.filter((j) => j.status !== 'Archived').length;
+      const openApps = (await db.prepare('SELECT * FROM applications').all()).filter((a) => !FINAL_STAGES.has(a.stage));
+      const reviewed = new Set(
+        (await db.prepare(`SELECT application_id, author_id FROM application_notes WHERE note_kind = 'review'`).all()).map((n) => `${n.application_id}|${n.author_id}`)
+      );
+      for (const a of openApps) {
+        if (a.assigned_reviewer_id && reviewed.has(`${a.application_id}|${a.assigned_reviewer_id}`)) continue;
         if (await canAccessApplicationRecord(db, session, a)) scopedReceivedApps += 1;
       }
     }
@@ -385,6 +440,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       liveCampaigns: showCampaigns ? (await db.prepare(`SELECT COUNT(*) as c FROM campaigns WHERE activation_state = 'Live'`).get()).c : 0,
       liveProjects: showProjects ? (await db.prepare(`SELECT COUNT(*) as c FROM projects WHERE activation_state = 'Live' AND is_private_test = 0`).get()).c : 0,
       openJobs: scopedOpenJobs,
+      hiringIsOwner,
       unassignedApps: scopedReceivedApps,
       // Delivery problems are a system issue: shown to administrators only, as an alert rather than a KPI.
       deliveryIssues: crmAcc.admin
@@ -412,8 +468,10 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     }
     if (hasPermission(session, PERMISSIONS.MANAGE_VACANCIES)) {
       quickActions.push({ label: 'Manage Job Openings', href: '/admin/jobs?tab=vacancies', primary: quickActions.length === 0 });
+      quickActions.push({ label: 'Applicant Inbox', href: '/admin/jobs?tab=applications', primary: false });
     } else if (hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS)) {
-      quickActions.push({ label: 'Review Assigned Applicants', href: '/admin/jobs?tab=applications', primary: quickActions.length === 0 });
+      quickActions.push({ label: 'My Assigned Jobs', href: '/admin/jobs?tab=assigned', primary: quickActions.length === 0 });
+      quickActions.push({ label: 'Review Assigned Applicants', href: '/admin/jobs?tab=applications&review=pending', primary: false });
     }
     // CRM users without lead or follow-up work (e.g. reports only) get a direct shortcut instead of an empty work panel.
     if (crmAcc.any && !crmAcc.admin && !crmAcc.areas.length && !crmAcc.followups) {
@@ -912,16 +970,18 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     return true;
   }
 
-  // 7. Jobs & Protected Applications (Strict Hiring Isolation + search, filter & pagination!)
+  // 7. Careers & Applications: Hiring Owner workspace (jobs, reviewers, decisions) and Hiring Reviewer workspace
+  //    (assigned jobs and applications only). Every record passes the server-side access checks.
   if (pathname === '/admin/jobs') {
     if (!hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) && !hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS)) {
       forbidden(res, session, session.csrf_token, nonce);
       return true;
     }
+    const isOwner = hasPermission(session, PERMISSIONS.MANAGE_VACANCIES);
+    const sp = urlObj.searchParams;
 
     const allJobs = await db.prepare('SELECT * FROM jobs ORDER BY updated_at DESC').all();
-    const jobs = allJobs.filter((j) => canAccessJobRecord(session, j));
-    const selectedJob = jobs.find((j) => j.requisition_id === urlObj.searchParams.get('job')) || null;
+    const scopedJobs = allJobs.filter((j) => canAccessJobRecord(session, j));
 
     const allApps = await db
       .prepare(
@@ -939,16 +999,117 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     for (const a of allApps) {
       if (await canAccessApplicationRecord(db, session, a)) scopedApps.push(a);
     }
+    const scopedIds = new Set(scopedApps.map((a) => a.application_id));
+    const allNotes = (await db.prepare('SELECT * FROM application_notes ORDER BY created_at DESC').all()).filter((n) => scopedIds.has(n.application_id));
+    const users = await db.prepare('SELECT user_id, full_name, active, role, extra_roles_json FROM users').all();
+    const userById = new Map(users.map((u) => [u.user_id, u]));
+    const nameOf = (id) => userById.get(id)?.full_name || 'Former staff member';
+    for (const a of scopedApps) {
+      a.review_status = reviewStatusOf(a, allNotes);
+      a.latest_review = latestReviewOf(a, allNotes);
+      a.reviewer_name = a.assigned_reviewer_id ? nameOf(a.assigned_reviewer_id) : '';
+    }
+    const isPendingReview = (a) => !FINAL_STAGES.has(a.stage) && a.review_status !== 'completed';
 
-    const q = String(urlObj.searchParams.get('q') || '').trim().toLowerCase();
-    const reqFilter = String(urlObj.searchParams.get('req') || '').trim();
-    const stageFilter = String(urlObj.searchParams.get('stage') || '').trim();
-    const revFilter = String(urlObj.searchParams.get('reviewer') || '').trim();
-    const attFilter = String(urlObj.searchParams.get('att') || '').trim();
+    // Per-job progress and per-reviewer workload.
+    const enrichJob = (j) => {
+      const apps = scopedApps.filter((a) => a.requisition_id === j.requisition_id);
+      const reviewers = parseReviewerIds(j).map((id) => {
+        const mine = apps.filter((a) => a.assigned_reviewer_id === id);
+        return {
+          user_id: id,
+          name: nameOf(id),
+          active: Boolean(userById.get(id)?.active) && isHiringReviewerUser(userById.get(id)),
+          assigned: mine.length,
+          pending: mine.filter(isPendingReview).length,
+          completed: mine.filter((a) => a.review_status === 'completed').length,
+        };
+      });
+      const mineForMe = apps.filter((a) => a.assigned_reviewer_id === session.user_id);
+      return {
+        ...j,
+        reviewers,
+        stats: {
+          total: apps.length,
+          pending: apps.filter(isPendingReview).length,
+          completed: apps.filter((a) => a.review_status === 'completed').length,
+          unassigned: apps.filter((a) => !a.assigned_reviewer_id && !FINAL_STAGES.has(a.stage)).length,
+          decided: apps.filter((a) => FINAL_STAGES.has(a.stage)).length,
+        },
+        mine: {
+          assigned: mineForMe.length,
+          pending: mineForMe.filter(isPendingReview).length,
+          completed: mineForMe.filter((a) => a.review_status === 'completed').length,
+        },
+      };
+    };
+    const jobsEnriched = scopedJobs.map(enrichJob);
 
+    // Job list filters (owner): search + status; archived jobs only when asked for.
+    const jq = String(sp.get('jq') || '').trim().toLowerCase();
+    const jstatus = String(sp.get('jstatus') || '').trim();
+    const listedJobs = jobsEnriched.filter((j) => {
+      if (jstatus ? j.status !== jstatus : j.status === 'Archived') return false;
+      if (jq && !`${j.title} ${j.work_area} ${j.role_family} ${j.requisition_id}`.toLowerCase().includes(jq)) return false;
+      return true;
+    });
+
+    let selectedJob = isOwner ? jobsEnriched.find((j) => j.requisition_id === sp.get('job')) || null : null;
+    if (sp.get('job') && isOwner && !selectedJob) {
+      forbidden(res, session, session.csrf_token, nonce);
+      return true;
+    }
+
+    // Activity history (owner only): hiring audit entries for the job, its applications and their resumes.
+    const describeAudit = (row) => {
+      let det = {};
+      try { det = JSON.parse(row.details_json || '{}'); } catch {}
+      const parts = [];
+      if (det.from && det.to && row.action.startsWith('vacancy_')) parts.push(`${jobStatusLabel(det.from)} → ${jobStatusLabel(det.to)}`);
+      if (Array.isArray(det.added) && det.added.length) parts.push(`Added: ${det.added.map(nameOf).join(', ')}`);
+      if (Array.isArray(det.removed) && det.removed.length) parts.push(`Removed: ${det.removed.map(nameOf).join(', ')}`);
+      if (det.applications_reassigned) parts.push(`${det.applications_reassigned} application(s) reassigned`);
+      if (row.action === 'assign_application_reviewer') parts.push(`${det.from ? nameOf(det.from) : 'Nobody'} → ${det.to ? nameOf(det.to) : 'Nobody'}`);
+      if (det.stage_from && det.stage) parts.push(`Status: ${det.stage_from} → ${det.stage}`);
+      if (det.note_added) parts.push('Note added');
+      if (det.recommendation) parts.push(recommendationLabel(det.recommendation));
+      if (det.form_revision) parts.push(`Revision ${det.form_revision}`);
+      const appRow = scopedApps.find((a) => a.application_id === row.object_id || a.application_id === det.application_id);
+      if (appRow) parts.unshift(`Applicant: ${appRow.applicant_name}`);
+      let label = hiringActionLabel(row.action);
+      if (row.action === 'review_application') label = det.stage_from ? 'Changed an application status' : det.note_added ? 'Added a note to an application' : label;
+      return { actor_name: row.actor_name, created_at: row.created_at, label, detail: parts.join(' · ') };
+    };
+    const hiringAuditFor = async (objectIds, applicationIds = []) => {
+      const rows = await db.prepare(`SELECT * FROM audit_log WHERE domain = 'hiring' ORDER BY created_at DESC LIMIT 2000`).all();
+      const ids = new Set(objectIds);
+      const appIdSet = new Set(applicationIds);
+      return rows
+        .filter((r) => {
+          if (ids.has(r.object_id)) return true;
+          let det = {};
+          try { det = JSON.parse(r.details_json || '{}'); } catch {}
+          return appIdSet.has(det.application_id);
+        })
+        .slice(0, 60)
+        .map(describeAudit);
+    };
+    if (selectedJob) {
+      const jobAppIds = allApps.filter((a) => a.requisition_id === selectedJob.requisition_id).map((a) => a.application_id);
+      selectedJob = { ...selectedJob, activity: await hiringAuditFor([selectedJob.requisition_id, ...jobAppIds], jobAppIds) };
+    }
+
+    // Applicant inbox filters.
+    const q = String(sp.get('q') || '').trim().toLowerCase();
+    const reqFilter = String(sp.get('req') || '').trim();
+    const stageFilter = String(sp.get('stage') || '').trim();
+    const revFilter = isOwner ? String(sp.get('reviewer') || '').trim() : '';
+    const reviewFilter = String(sp.get('review') || '').trim();
+    const attFilter = String(sp.get('att') || '').trim();
     const filteredApps = scopedApps.filter((a) => {
       if (reqFilter && a.requisition_id !== reqFilter) return false;
       if (stageFilter && a.stage !== stageFilter) return false;
+      if (reviewFilter && a.review_status !== reviewFilter) return false;
       if (revFilter === 'unassigned' && a.assigned_reviewer_id) return false;
       if (revFilter && revFilter !== 'unassigned' && a.assigned_reviewer_id !== revFilter) return false;
       if (attFilter === 'clean' && a.att_scan_state !== 'clean') return false;
@@ -959,9 +1120,9 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       }
       return true;
     });
-    const pagedApps = paginateRows(filteredApps, urlObj.searchParams.get('page') || '1', 15);
+    const pagedApps = paginateRows(filteredApps, sp.get('page') || '1', 15);
 
-    const selAppId = urlObj.searchParams.get('app');
+    const selAppId = sp.get('app');
     let selectedApp = scopedApps.find((a) => a.application_id === selAppId) || null;
     if (selAppId && !selectedApp) {
       forbidden(res, session, session.csrf_token, nonce);
@@ -973,74 +1134,104 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       try { snapshot = JSON.parse(selectedApp.snapshot_json || '{}'); } catch {}
       try { answers = JSON.parse(selectedApp.answers_json || '{}'); } catch {}
       const attachments = await db.prepare('SELECT * FROM application_attachments WHERE application_id = ? AND deleted_at IS NULL').all(selectedApp.application_id);
-      const notes = await db.prepare('SELECT * FROM application_notes WHERE application_id = ? ORDER BY created_at DESC').all(selectedApp.application_id);
-      selectedApp = { ...selectedApp, snapshot, answers, attachments, notes };
+      const notes = allNotes.filter((n) => n.application_id === selectedApp.application_id);
+      const appJob = jobsEnriched.find((j) => j.requisition_id === selectedApp.requisition_id) || enrichJob(allJobs.find((j) => j.requisition_id === selectedApp.requisition_id));
+      const attIds = (await db.prepare('SELECT attachment_id FROM application_attachments WHERE application_id = ?').all(selectedApp.application_id)).map((r) => r.attachment_id);
+      selectedApp = {
+        ...selectedApp,
+        snapshot,
+        answers,
+        attachments,
+        notes,
+        reviewer_options: appJob ? appJob.reviewers.filter((r) => r.active) : [],
+        can_submit_review: selectedApp.assigned_reviewer_id === session.user_id,
+        activity: isOwner ? await hiringAuditFor([selectedApp.application_id, ...attIds], [selectedApp.application_id]) : [],
+      };
     }
 
-    const allActiveUsers = await db
-      .prepare('SELECT user_id, full_name, role, extra_roles_json, active FROM users WHERE active = 1 ORDER BY full_name ASC')
-      .all();
-    const reviewers = allActiveUsers.filter(
-      (u) => hasPermission(u, PERMISSIONS.REVIEW_APPLICATIONS) || hasPermission(u, PERMISSIONS.MANAGE_VACANCIES)
-    );
-
-    const rawJobsTab = String(urlObj.searchParams.get('tab') || '').trim();
-    const hasAppFilter = Boolean(urlObj.searchParams.get('app') || q || reqFilter || stageFilter || revFilter || attFilter || urlObj.searchParams.get('page'));
-    const jobsTab = rawJobsTab === 'applications' || rawJobsTab === 'vacancies'
-      ? rawJobsTab
-      : hasAppFilter || !hasPermission(session, PERMISSIONS.MANAGE_VACANCIES)
+    const rawTab = String(sp.get('tab') || '').trim();
+    const validTabs = isOwner ? ['vacancies', 'applications', 'notifications'] : ['assigned', 'applications', 'notifications'];
+    const jobsTab = validTabs.includes(rawTab)
+      ? rawTab
+      : selAppId || q || reqFilter || stageFilter || reviewFilter || revFilter || attFilter || sp.get('page')
         ? 'applications'
-        : 'vacancies';
+        : validTabs[0];
 
-    const notesForApps = await db
-      .prepare('SELECT application_id, MIN(created_at) as first_note_at FROM application_notes GROUP BY application_id')
-      .all();
-    const firstNoteMap = new Map(notesForApps.map((r) => [r.application_id, r.first_note_at]));
-    const hiringByJobMap = new Map(
-      jobs.map((j) => [
-        j.requisition_id,
-        { requisition_id: j.requisition_id, title: j.title, status: j.status, total: 0, pendingReview: 0, reviewHoursSum: 0, reviewedCount: 0 },
-      ])
-    );
-    for (const a of scopedApps) {
-      const entry = hiringByJobMap.get(a.requisition_id);
-      if (!entry) continue;
-      entry.total += 1;
-      if (a.stage === 'Received') entry.pendingReview += 1;
-      const fn = firstNoteMap.get(a.application_id);
-      if (fn) {
-        entry.reviewHoursSum += Math.max(0, (new Date(fn).getTime() - new Date(a.received_at).getTime()) / 3_600_000);
-        entry.reviewedCount += 1;
-      }
-    }
-    const hiringMetrics = Array.from(hiringByJobMap.values()).map((r) => ({
-      ...r,
-      avgReviewHours: r.reviewedCount > 0 ? Math.round((r.reviewHoursSum / r.reviewedCount) * 10) / 10 : null,
-    }));
+    const notifications = jobsTab === 'notifications' ? await listHiringNotifications(db, session.user_id) : [];
+    const unread = await countUnreadHiringNotifications(db, session.user_id);
+
+    const kpis = isOwner
+      ? {
+          totalJobs: scopedJobs.length,
+          archived: scopedJobs.filter((j) => j.status === 'Archived').length,
+          draft: scopedJobs.filter((j) => j.status === 'Draft' || j.status === 'Scheduled').length,
+          published: scopedJobs.filter((j) => j.status === 'Open').length,
+          closed: scopedJobs.filter((j) => j.status === 'Closed' || j.status === 'Paused').length,
+          totalApps: scopedApps.length,
+          pending: scopedApps.filter(isPendingReview).length,
+          unassigned: scopedApps.filter((a) => !a.assigned_reviewer_id && !FINAL_STAGES.has(a.stage)).length,
+          completed: scopedApps.filter((a) => a.review_status === 'completed').length,
+        }
+      : {
+          assignedJobs: scopedJobs.length,
+          totalAssigned: scopedApps.length,
+          pending: scopedApps.filter((a) => isPendingReview(a) && a.review_status !== 'in_progress').length,
+          inProgress: scopedApps.filter((a) => !FINAL_STAGES.has(a.stage) && a.review_status === 'in_progress').length,
+          completed: scopedApps.filter((a) => a.review_status === 'completed').length,
+        };
+
+    const reviewerOptionsForFilter = [];
+    const seenRev = new Set();
+    for (const j of jobsEnriched) for (const r of j.reviewers) if (!seenRev.has(r.user_id)) { seenRev.add(r.user_id); reviewerOptionsForFilter.push(r); }
 
     sendHtml(
       res,
       200,
       renderShell({
-        title: 'Careers & Protected Applications',
-        subtitle: 'Manage job openings, schedules in Phoenix time, and review assigned applicants privately.',
+        title: 'Careers & Applications',
+        subtitle: isOwner
+          ? 'Create and publish jobs, assign reviewers, and make hiring decisions.'
+          : 'Review the candidates assigned to you and send your recommendation to the Hiring Owner.',
         currentSection: 'jobs',
-        bodyHtml: AdminViews.renderAdminJobsView({
+        bodyHtml: HiringViews.renderHiringWorkspace({
+          isOwner,
+          canExport: hasPermission(session, PERMISSIONS.EXPORT_APPLICATIONS),
           tab: jobsTab,
-          jobs,
+          kpis,
+          jobs: isOwner ? listedJobs : jobsEnriched.filter((j) => j.status !== 'Archived'),
+          jobsForFilter: jobsEnriched.filter((j) => j.status !== 'Archived' || reqFilter === j.requisition_id),
+          jobFilters: { jq: sp.get('jq') || '', jstatus },
           selectedJob,
+          activeReviewers: isOwner ? await listActiveReviewers(db) : [],
           applications: pagedApps.items,
-          totalScopedAppsCount: scopedApps.length,
-          hiringMetrics,
           appsMeta: pagedApps,
-          filters: { q, req: reqFilter, stage: stageFilter, reviewer: revFilter, att: attFilter },
+          filters: { q: sp.get('q') || '', req: reqFilter, stage: stageFilter, review: reviewFilter, reviewer: revFilter },
           selectedApp,
-          reviewers,
-          user: session,
+          scopedCount: scopedApps.length,
+          allReviewed: scopedApps.length > 0 && scopedApps.every((a) => a.review_status === 'completed' || FINAL_STAGES.has(a.stage)),
+          reviewerOptionsForFilter,
+          notifications,
+          unread,
           csrfToken: session.csrf_token,
         }),
       })
     );
+    return true;
+  }
+
+  // Hiring notification: mark read, then open its link (hiring workspace links only).
+  const hiringNotifMatch = pathname.match(/^\/admin\/jobs\/notifications\/([a-zA-Z0-9-]+)$/);
+  if (hiringNotifMatch) {
+    if (!hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) && !hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS)) {
+      forbidden(res, session, session.csrf_token, nonce);
+      return true;
+    }
+    const n = await db
+      .prepare(`SELECT * FROM crm_notifications WHERE notification_id = ? AND user_id = ? AND notification_type LIKE 'hiring_%'`)
+      .get(hiringNotifMatch[1], session.user_id);
+    if (n) await markHiringNotificationsRead(db, session.user_id, n.notification_id);
+    const target = n && typeof n.link === 'string' && n.link.startsWith('/admin/jobs') ? n.link : '/admin/jobs?tab=notifications';
+    redirect(res, target);
     return true;
   }
 

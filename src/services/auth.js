@@ -159,6 +159,8 @@ export function canAccessJobRecord(user, job) {
     }
   }
   if (roles.includes(ROLES.HIRING_REVIEWER)) {
+    // Archived jobs are hidden from reviewers; the Hiring Owner keeps them.
+    if (job.status === 'Archived') return false;
     let assigned = [];
     try {
       assigned = JSON.parse(job.assigned_reviewers_json || '[]');
@@ -184,14 +186,16 @@ export async function canAccessApplicationRecord(db, user, application) {
     }
   }
   if (roles.includes(ROLES.HIRING_REVIEWER)) {
-    if (application.assigned_reviewer_id === user.user_id) return true;
+    // A reviewer sees only applications assigned to them, and only while they remain a reviewer on the job:
+    // removing a reviewer from a job revokes their access to its applications immediately.
+    if (job.status === 'Archived') return false;
     let assigned = [];
     try {
       assigned = JSON.parse(job.assigned_reviewers_json || '[]');
     } catch {
       assigned = [];
     }
-    return assigned.includes(user.user_id);
+    return assigned.includes(user.user_id) && application.assigned_reviewer_id === user.user_id;
   }
   return false;
 }

@@ -91,9 +91,9 @@ const ROLE_GUIDE = {
   [ROLES.HIRING_OWNER]: {
     purpose: 'Runs job openings and coordinates applicant reviews from opening through closure.',
     canDo: [
-      'Create, edit, schedule, open, pause, reopen, and close assigned job vacancies',
-      'Review candidate answers and virus-scanned resumes securely',
-      'Assign Hiring Reviewers, update stages, record notes, and export applicant CSVs',
+      'Create, preview, publish, pause, close, reopen, and archive their job openings',
+      'Assign one or more Hiring Reviewers per job and track each reviewer\'s progress',
+      'Read submitted reviews, make the final decision on each candidate, and export applicant CSVs',
     ],
     cannotDo: [
       'Cannot publish website pages, projects, or seasonal campaigns',
@@ -119,12 +119,12 @@ const ROLE_GUIDE = {
   [ROLES.HIRING_REVIEWER]: {
     purpose: 'Screens candidates assigned to specific open positions.',
     canDo: [
-      'View applicant details, immutable submission snapshots, and scanned resumes for assigned jobs',
-      'Record factual interview notes and update review stages',
+      'View the applications assigned to them, including submitted answers and scanned resumes',
+      'Record evaluation notes and submit a review with a recommendation to the Hiring Owner',
     ],
     cannotDo: [
-      'Cannot view candidates from unassigned job requisitions',
-      'Cannot create/close vacancies, assign other reviewers, or export applicant CSVs',
+      'Cannot view jobs or applications that are not assigned to them',
+      'Cannot create, publish, edit, or close jobs, change an application status, assign reviewers, or export applicant CSVs',
     ],
     modules: ['Overview', 'Careers & Applications'],
     extraPerms: 'Requires Hiring Owner role to manage job openings or export CSV lists.',
@@ -347,7 +347,7 @@ export function renderAccountSetupPage({ nonce = '', token = '', email = '', pur
   });
 }
 
-export function renderAdminShell({ title, subtitle = '', user, csrfToken, currentSection, bodyHtml, nonce = '', flash = '', crmUnread = null }) {
+export function renderAdminShell({ title, subtitle = '', user, csrfToken, currentSection, bodyHtml, nonce = '', flash = '', crmUnread = null, hiringUnread = null }) {
   const navIcons = {
     overview: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>',
     pages: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
@@ -430,6 +430,9 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
         <div class="admin-topbar__meta">
           ${crmUnread !== null && crmUnread !== undefined
       ? `<a href="/admin/crm/notifications" class="admin-meta-pill admin-notif-pill" aria-label="CRM notifications: ${escapeHtml(crmUnread)} unread">Notifications${Number(crmUnread) > 0 ? ` <span class="badge badge--warn">${escapeHtml(crmUnread)}</span>` : ''}</a>`
+      : ''}
+          ${hiringUnread !== null && hiringUnread !== undefined
+      ? `<a href="/admin/jobs?tab=notifications" class="admin-meta-pill admin-notif-pill" aria-label="Hiring notifications: ${escapeHtml(hiringUnread)} unread">${crmUnread !== null && crmUnread !== undefined ? 'Hiring notifications' : 'Notifications'}${Number(hiringUnread) > 0 ? ` <span class="badge badge--warn">${escapeHtml(hiringUnread)}</span>` : ''}</a>`
       : ''}
           <span class="admin-meta-pill">America/Phoenix &middot; ${escapeHtml(formatPhoenixDateTime(new Date(), false))}</span>
         </div>
@@ -663,8 +666,8 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
       : ''
     }
     ${stats.showHiring
-      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.openJobs}</span><span class="kpi-card__label">Open Vacancies</span><span class="kpi-card__hint">Active Careers postings</span></div>
-           <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${stats.unassignedApps}</span><span class="kpi-card__label">Applications Received</span><span class="kpi-card__hint">Isolated recruiting queue</span></div>`
+      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.openJobs}</span><span class="kpi-card__label">${stats.hiringIsOwner ? 'Published Jobs' : 'Assigned Jobs'}</span><span class="kpi-card__hint">${stats.hiringIsOwner ? 'Live on the Careers page' : 'Jobs you review'}</span></div>
+           <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${stats.unassignedApps}</span><span class="kpi-card__label">Pending Reviews</span><span class="kpi-card__hint">${stats.hiringIsOwner ? 'Waiting for reviewer feedback' : 'Assigned to you, not yet reviewed'}</span></div>`
       : ''
     }
     ${stats.showAnalytics
@@ -2479,326 +2482,6 @@ export function renderAdminProjectsView({
           </div>`
     }
   </section>`;
-}
-
-export function renderAdminJobsView({
-  jobs,
-  selectedJob = null,
-  applications,
-  appsMeta = null,
-  filters = {},
-  selectedApp,
-  reviewers,
-  user,
-  csrfToken,
-  tab = 'vacancies',
-  totalScopedAppsCount = 0,
-}) {
-  const isOwner = hasPermission(user, PERMISSIONS.MANAGE_VACANCIES);
-  const canExport = hasPermission(user, PERMISSIONS.EXPORT_APPLICATIONS);
-  const pendingCount = totalScopedAppsCount;
-
-  const openJobsCount = jobs.filter((j) => j.status === 'Open').length;
-  const draftJobsCount = jobs.filter((j) => j.status === 'Draft' || j.status === 'Scheduled').length;
-  const pausedJobsCount = jobs.filter((j) => j.status === 'Paused').length;
-
-  return `
-  <!-- Hiring Workspace Header & KPI Strip -->
-  ${renderAdminKpiStrip([
-    { value: jobs.length, label: 'Total Openings', hint: `${openJobsCount} live on website` },
-    { value: openJobsCount, label: 'Accepting Applications', hint: 'Live public requisitions', accent: true },
-    { value: pendingCount, label: 'Candidate Inbox', hint: 'Scoped to your review role' },
-    { value: isOwner ? 'Hiring Owner' : 'Hiring Reviewer', label: 'Your Scope', hint: isOwner ? 'Full vacancy & export rights' : 'Review & stage assignment' },
-  ])}
-
-  <nav class="admin-tabs" aria-label="Careers workspace" style="margin-bottom:1.25rem;">
-    <a href="/admin/jobs?tab=vacancies" class="admin-tab${tab === 'vacancies' ? ' is-active' : ''}">Job Openings (${jobs.length})</a>
-    <a href="/admin/jobs?tab=applications" class="admin-tab${tab === 'applications' ? ' is-active' : ''}">Applicant Inbox${pendingCount > 0 ? ` <span class="badge badge--warn">${pendingCount}</span>` : ''}</a>
-  </nav>
-
-  ${tab === 'vacancies' ? `
-  <section class="admin-card">
-    <div class="admin-card__header">
-      <div>
-        <h2>Job Openings &amp; Requisitions</h2>
-        <p class="muted" style="margin:0;font-size:0.85rem;">Opening schedules run in <strong>America/Phoenix</strong> time. Requisition IDs and cycle references are read-only and immutable.</p>
-      </div>
-      ${canExport
-        ? `<a href="/admin/api/applications/export.csv" class="btn btn--secondary">Export Applicant List (CSV)</a>`
-        : ''
-      }
-    </div>
-
-    <div class="admin-desktop-only">
-      <div class="table-scroll" tabindex="0" role="region" aria-label="Vacancies Table">
-        <table class="data-table">
-          <thead><tr><th>Req / Cycle</th><th>Title</th><th>Status &amp; Schedule</th><th>Work Area</th><th>Actions</th></tr></thead>
-          <tbody>
-            ${jobs
-        .map(
-          (j) => `<tr>
-                  <td><code>${escapeHtml(j.requisition_id)}</code><br><small class="muted">${escapeHtml(j.opening_cycle_id)}</small></td>
-                  <td><strong>${escapeHtml(j.title)}</strong>${j.is_private_test ? ' <span class="badge badge--warn">PRIVATE TEST</span>' : ''}</td>
-                  <td>
-                    <span class="badge ${j.status === 'Open' ? 'badge--live' : j.status === 'Paused' ? 'badge--warn' : 'badge--info'}">${escapeHtml(j.status)}</span>
-                    ${j.publish_at ? `<br><small class="muted">Publish: ${escapeHtml(formatPhoenixDateTime(j.publish_at, false))}</small>` : ''}
-                    ${j.close_at ? `<br><small class="muted">Close: ${escapeHtml(formatPhoenixDateTime(j.close_at, false))}</small>` : ''}
-                  </td>
-                  <td>${escapeHtml(j.work_area)}</td>
-                  <td>
-                    <div class="admin-action-group">
-                      ${isOwner ? `<a href="/admin/jobs?job=${encodeURIComponent(j.requisition_id)}#job-editor-box" class="btn btn--secondary btn--compact">Edit / Schedule</a>` : ''}
-                      ${isOwner && (j.status === 'Draft' || j.status === 'Paused' || j.status === 'Scheduled')
-              ? `<button type="button" class="btn btn--primary btn--compact js-action-btn" data-url="/admin/api/jobs/${escapeHtml(j.requisition_id)}/open">Open Role</button>`
-              : ''
-            }
-                      ${isOwner && j.status === 'Open'
-              ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/jobs/${escapeHtml(j.requisition_id)}/pause">Pause</button>
-                             <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/jobs/${escapeHtml(j.requisition_id)}/close" data-confirm-title="Close Job Vacancy?" data-confirm="Closing &quot;${escapeHtml(j.title)}&quot; immediately blocks new applications while preserving submitted applicant records.">Close Role</button>`
-              : ''
-            }
-                      ${isOwner && j.status === 'Closed'
-              ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/jobs/${escapeHtml(j.requisition_id)}/reopen">Reopen</button>`
-              : ''
-            }
-                    </div>
-                  </td>
-                </tr>`
-        )
-        .join('')}
-          </tbody>
-        </table>
-      </div>
-    </div>
-    <div class="admin-mobile-cards">
-      ${jobs
-        .map(
-          (j) => `<div class="admin-mobile-card">
-            <div class="admin-mobile-card__top"><span class="admin-mobile-card__title">${escapeHtml(j.title)}</span><span class="badge ${j.status === 'Open' ? 'badge--live' : j.status === 'Paused' ? 'badge--warn' : 'badge--info'}">${escapeHtml(j.status)}</span></div>
-            <div class="admin-mobile-card__meta"><code>${escapeHtml(j.requisition_id)}</code> &middot; ${escapeHtml(j.work_area)}</div>
-            <div class="admin-mobile-card__actions">
-              ${isOwner ? `<a href="/admin/jobs?job=${encodeURIComponent(j.requisition_id)}#job-editor-box" class="btn btn--secondary btn--compact">Edit / Schedule</a>` : ''}
-              ${isOwner && (j.status === 'Draft' || j.status === 'Paused' || j.status === 'Scheduled') ? `<button type="button" class="btn btn--primary btn--compact js-action-btn" data-url="/admin/api/jobs/${escapeHtml(j.requisition_id)}/open">Open Role</button>` : ''}
-              ${isOwner && j.status === 'Open' ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/jobs/${escapeHtml(j.requisition_id)}/close" data-confirm-title="Close Job Vacancy?" data-confirm="Closing &quot;${escapeHtml(j.title)}&quot; blocks new applications.">Close Role</button>` : ''}
-            </div>
-          </div>`
-        )
-        .join('')}
-    </div>
-
-    ${isOwner && selectedJob
-        ? `<div id="job-editor-box" class="panel panel--light" style="margin-top:1.25rem;">
-            <h3>Edit Vacancy: ${escapeHtml(selectedJob.title)} (<code>${escapeHtml(selectedJob.requisition_id)}</code>)</h3>
-            <form method="POST" action="/admin/api/jobs/${escapeHtml(selectedJob.requisition_id)}" class="js-ajax-form">
-              <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-              <div class="grid-3">
-                <div class="field"><label for="ej-title">Title</label><input id="ej-title" name="title" value="${escapeHtml(selectedJob.title)}" required></div>
-                <div class="field"><label for="ej-type">Employment Type</label>
-                  <select id="ej-type" name="employment_type">
-                    ${['Full-time', 'Part-time', 'Seasonal'].map((et) => `<option value="${et}"${selectedJob.employment_type === et ? ' selected' : ''}>${et}</option>`).join('')}
-                  </select>
-                </div>
-                <div class="field"><label for="ej-area">Work Area</label><input id="ej-area" name="work_area" value="${escapeHtml(selectedJob.work_area)}" required></div>
-              </div>
-              <div class="grid-3">
-                <div class="field"><label for="ej-sched">Schedule Text</label><input id="ej-sched" name="schedule_text" value="${escapeHtml(selectedJob.schedule_text)}" required></div>
-                <div class="field"><label for="ej-pay">Approved Pay Info</label><input id="ej-pay" name="pay_info" value="${escapeHtml(selectedJob.pay_info)}" required></div>
-                <div class="field"><label for="ej-res">Resume Policy</label>
-                  <select id="ej-res" name="resume_policy">
-                    <option value="optional"${selectedJob.resume_policy === 'optional' ? ' selected' : ''}>Optional (experience substitute)</option>
-                    <option value="required"${selectedJob.resume_policy === 'required' ? ' selected' : ''}>Required</option>
-                  </select>
-                </div>
-              </div>
-              <div class="grid-2">
-                <div class="field"><label for="ej-resp">Responsibilities HTML</label><textarea id="ej-resp" name="responsibilities_html" style="min-height:4rem;" required>${escapeHtml(selectedJob.responsibilities_html)}</textarea></div>
-                <div class="field"><label for="ej-qual">Qualifications HTML</label><textarea id="ej-qual" name="qualifications_html" style="min-height:4rem;" required>${escapeHtml(selectedJob.qualifications_html)}</textarea></div>
-              </div>
-              <div class="admin-action-group">
-                <button type="submit" class="btn btn--primary">Save Vacancy Changes</button>
-                <a href="/admin/jobs" class="btn btn--secondary">Done Editing</a>
-              </div>
-            </form>
-
-            <h4 style="margin-top:1.25rem;">Schedule Publish / Close Window (America/Phoenix)</h4>
-            <form method="POST" action="/admin/api/jobs/${escapeHtml(selectedJob.requisition_id)}/schedule" class="js-ajax-form" style="display:flex;flex-wrap:wrap;gap:0.75rem;align-items:flex-end;">
-              <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-              <div class="field" style="margin:0;"><label for="sj-pub">Publish At (Phoenix)</label><input type="datetime-local" id="sj-pub" name="publish_phoenix" value="${selectedJob.publish_at ? escapeHtml(utcIsoToPhoenixInput(selectedJob.publish_at)) : ''}" required></div>
-              <div class="field" style="margin:0;"><label for="sj-cls">Auto-Close At (Optional Phoenix)</label><input type="datetime-local" id="sj-cls" name="close_phoenix" value="${selectedJob.close_at ? escapeHtml(utcIsoToPhoenixInput(selectedJob.close_at)) : ''}"></div>
-              <button type="submit" class="btn btn--secondary">Save Schedule</button>
-            </form>
-          </div>`
-        : ''
-      }
-
-    ${isOwner
-        ? `<details class="admin-accordion">
-            <summary>+ Create New Draft Vacancy</summary>
-            <form method="POST" action="/admin/api/jobs" class="js-ajax-form">
-              <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-              <div class="grid-2">
-                <div class="field"><label for="jb-title">Role Title</label><input id="jb-title" name="title" required></div>
-                <div class="field"><label for="jb-slug">Slug (/careers/{slug}/)</label><input id="jb-slug" name="slug" pattern="[a-z0-9-]+" required></div>
-              </div>
-              <div class="grid-3">
-                <div class="field"><label for="jb-family">Role Family</label><input id="jb-family" name="role_family" value="Maintenance Technician" required></div>
-                <div class="field"><label for="jb-type">Employment Type</label><select id="jb-type" name="employment_type"><option value="Full-time">Full-time</option><option value="Part-time">Part-time</option></select></div>
-                <div class="field"><label for="jb-area">Work Area</label><input id="jb-area" name="work_area" value="Greater Phoenix" required></div>
-              </div>
-              <div class="grid-2">
-                <div class="field"><label for="jb-sched">Schedule</label><input id="jb-sched" name="schedule_text" value="Monday - Friday, 7:00 AM - 3:30 PM (America/Phoenix)" required></div>
-                <div class="field"><label for="jb-pay">Owner-Approved Pay Info</label><input id="jb-pay" name="pay_info" required></div>
-              </div>
-              <div class="field"><label for="jb-resp">Responsibilities</label><textarea id="jb-resp" name="responsibilities_html" style="min-height:4rem;" required></textarea></div>
-              <div class="field"><label for="jb-qual">Qualifications</label><textarea id="jb-qual" name="qualifications_html" style="min-height:4rem;" required></textarea></div>
-              <button type="submit" class="btn btn--primary">Create Draft Vacancy</button>
-            </form>
-          </details>`
-        : ''
-      }
-  </section>
-  ` : ''}
-
-  ${tab === 'applications' ? `
-  <div class="admin-split">
-    <section class="admin-card">
-      <h2>Applicant Inbox</h2>
-      <form method="GET" action="/admin/jobs" class="admin-filter-bar">
-        <div class="field" style="flex:1;min-width:10rem;"><label for="app-q">Search applicant / ID</label><input id="app-q" name="q" type="search" value="${escapeHtml(filters.q || '')}"></div>
-        <div class="field"><label for="app-req">Vacancy</label>
-          <select id="app-req" name="req">
-            <option value="">All scoped roles</option>
-            ${jobs.map((j) => `<option value="${escapeHtml(j.requisition_id)}"${filters.req === j.requisition_id ? ' selected' : ''}>${escapeHtml(j.title)}</option>`).join('')}
-          </select>
-        </div>
-        <div class="field"><label for="app-stf">Stage</label>
-          <select id="app-stf" name="stage">
-            <option value="">All stages</option>
-            ${['Received', 'Under review', 'Contacting', 'Interview', 'Offer', 'Hired', 'Not selected', 'Withdrawn', 'Duplicate', 'Unable to contact']
-        .map((st) => `<option value="${escapeHtml(st)}"${filters.stage === st ? ' selected' : ''}>${escapeHtml(st)}</option>`)
-        .join('')}
-          </select>
-        </div>
-        <div class="admin-action-group">
-          <button type="submit" class="btn btn--secondary">Filter</button>
-          ${filters.q || filters.req || filters.stage ? '<a href="/admin/jobs" class="btn btn--secondary">Clear</a>' : ''}
-        </div>
-      </form>
-      ${applications.length === 0
-        ? '<div class="admin-empty-state">No applications matching your authorized recruiting scope and filters.</div>'
-        : `<div class="admin-desktop-only">
-              <div class="table-scroll" tabindex="0" role="region" aria-label="Protected Applicant Inbox Table">
-                <table class="data-table">
-                  <thead><tr><th>Applicant</th><th>Role</th><th>Stage</th><th>Action</th></tr></thead>
-                  <tbody>
-                    ${applications
-          .map(
-            (a) => `<tr class="${selectedApp?.application_id === a.application_id ? 'is-selected' : ''}">
-                          <td><strong>${escapeHtml(a.applicant_name)}</strong>${a.possible_duplicate_of ? ' <span class="badge badge--warn">Duplicate?</span>' : ''}<br><small class="muted">${escapeHtml(formatPhoenixDateTime(a.received_at, false))}</small></td>
-                          <td>${escapeHtml(a.job_title)}</td>
-                          <td><span class="badge">${escapeHtml(a.stage)}</span></td>
-                          <td><a href="/admin/jobs?app=${encodeURIComponent(a.application_id)}#app-detail-panel" class="btn btn--secondary btn--compact">Review</a></td>
-                        </tr>`
-          )
-          .join('')}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            <div class="admin-mobile-cards">
-              ${applications
-          .map(
-            (a) => `<div class="admin-mobile-card${selectedApp?.application_id === a.application_id ? ' is-selected' : ''}">
-                    <div class="admin-mobile-card__top"><span class="admin-mobile-card__title">${escapeHtml(a.applicant_name)}</span><span class="badge">${escapeHtml(a.stage)}</span></div>
-                    <div class="admin-mobile-card__meta">${escapeHtml(a.job_title)} &middot; ${escapeHtml(formatPhoenixDateTime(a.received_at, false))}</div>
-                    <div class="admin-mobile-card__actions"><a href="/admin/jobs?app=${encodeURIComponent(a.application_id)}#app-detail-panel" class="btn btn--secondary btn--compact">Review Application</a></div>
-                  </div>`
-          )
-          .join('')}
-            </div>`
-      }
-      ${renderPaginationNav('/admin/jobs', appsMeta, filters)}
-    </section>
-
-    ${selectedApp
-        ? `<section id="app-detail-panel" class="admin-card">
-            <h2>Application Detail: ${escapeHtml(selectedApp.applicant_name)}</h2>
-            <p><strong>Application ID:</strong> <code>${escapeHtml(selectedApp.application_id)}</code><br>
-            <strong>Requisition / Cycle:</strong> <code>${escapeHtml(selectedApp.requisition_id)}</code> / <code>${escapeHtml(selectedApp.opening_cycle_id)}</code><br>
-            <strong>Contact (${escapeHtml(selectedApp.preferred_method)}):</strong> ${escapeHtml(selectedApp.email_normalized || selectedApp.phone_normalized || '—')}<br>
-            <strong>City / ZIP:</strong> ${escapeHtml(selectedApp.city_or_zip || '—')}</p>
-
-            <h3>Immutable Submitted Snapshot &amp; Answers</h3>
-            <div class="panel panel--light" style="font-size:0.9rem;">
-              <p><strong>Role Shown at Submission:</strong> ${escapeHtml(selectedApp.snapshot?.job_title)} (${escapeHtml(selectedApp.snapshot?.pay_info)})</p>
-              <p><strong>Relevant Experience:</strong><br>${escapeHtml(selectedApp.answers?.relevant_experience || '—')}</p>
-              <p><strong>Availability:</strong> ${escapeHtml(selectedApp.answers?.availability || '—')}</p>
-            </div>
-
-            ${selectedApp.attachments.length > 0
-          ? `<h3 style="margin-top:1rem;">Protected Attachments</h3>
-                   <ul>${selectedApp.attachments
-            .map(
-              (att) => `<li style="margin-bottom:0.75rem;">
-                         ${escapeHtml(att.original_display_name)} (${escapeHtml(att.scan_state)}) — ${att.scan_state === 'clean'
-                  ? `<a href="/admin/api/applications/${escapeHtml(selectedApp.application_id)}/attachments/${escapeHtml(att.attachment_id)}">Authenticated Download</a>`
-                  : '<span class="badge badge--err">Quarantined / Blocked</span>'
-                }
-                         ${isOwner
-                  ? `<div class="admin-action-group" style="margin-top:0.45rem;">
-                                 <form method="POST" action="/admin/api/applications/${escapeHtml(selectedApp.application_id)}/attachments/${escapeHtml(att.attachment_id)}/replace" enctype="multipart/form-data" class="js-multipart-form admin-action-group">
-                                   <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-                                   <input type="file" name="resume" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required aria-label="Replacement resume PDF or DOCX" style="max-width:210px;font-size:0.84rem;">
-                                   <button type="submit" class="btn btn--secondary btn--compact">Replace Resume</button>
-                                 </form>
-                                 <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/applications/${escapeHtml(selectedApp.application_id)}/attachments/${escapeHtml(att.attachment_id)}/delete">Delete Resume</button>
-                               </div>`
-                  : ''
-                }
-                       </li>`
-            )
-            .join('')}</ul>`
-          : ''
-        }
-
-            <form method="POST" action="/admin/api/applications/${escapeHtml(selectedApp.application_id)}/review" class="js-ajax-form" style="margin-top:1.25rem;">
-              <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-              <div class="grid-2">
-                <div class="field"><label for="app-stage">Manual Stage</label>
-                  <select id="app-stage" name="stage">
-                    ${['Received', 'Under review', 'Contacting', 'Interview', 'Offer', 'Hired', 'Not selected', 'Withdrawn', 'Duplicate', 'Unable to contact']
-          .map((st) => `<option value="${escapeHtml(st)}"${selectedApp.stage === st ? ' selected' : ''}>${escapeHtml(st)}</option>`)
-          .join('')}
-                  </select>
-                </div>
-                ${isOwner
-          ? `<div class="field"><label for="app-rev">Assign Reviewer</label>
-                        <select id="app-rev" name="assigned_reviewer_id">
-                          <option value="">Unassigned</option>
-                          ${reviewers.map((r) => `<option value="${escapeHtml(r.user_id)}"${selectedApp.assigned_reviewer_id === r.user_id ? ' selected' : ''}>${escapeHtml(r.full_name)}</option>`).join('')}
-                        </select>
-                      </div>`
-          : ''
-        }
-              </div>
-              <div class="field"><label for="app-note">Factual Job-Related Reviewer Note (Internal Only)</label>
-                <textarea id="app-note" name="note_text" style="min-height:4rem;" placeholder="Record factual review notes (does not email candidate)..."></textarea>
-              </div>
-              <button type="submit" class="btn btn--primary">Update Stage / Save Note</button>
-            </form>
-
-            ${selectedApp.notes.length > 0
-          ? `<h3 style="margin-top:1.25rem;">Internal Review Notes</h3>
-                   <ul>${selectedApp.notes
-            .map((n) => `<li><strong>${escapeHtml(n.author_name)}</strong> (${escapeHtml(formatPhoenixDateTime(n.created_at, false))}): ${escapeHtml(n.note_text)}</li>`)
-            .join('')}</ul>`
-          : ''
-        }
-          </section>`
-        : '<section class="admin-card"><div class="admin-empty-state">Select an application from the inbox to inspect its snapshot, resume attachment, and review controls.</div></section>'
-      }
-  </div>
-  ` : ''}`;
 }
 
 export function renderAdminAnalyticsView({ summary, user = null, range = summary.range || 'all' }) {

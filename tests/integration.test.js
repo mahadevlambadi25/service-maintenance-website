@@ -2170,7 +2170,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     const { ROLES } = await import('../src/config.js');
     resetRateLimitBuckets();
     const form = (o) => ({ method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(o).toString() });
-    const NO_MFA = /\b(MFA|TOTP|two-step|two-factor|2FA|authenticator|recovery code)/i;
+    const NO_MFA = /\b(MFA|TOTP|two-step|two-factor|2FA|authenticator|recovery codes?)\b/i; // closing \b: random hex IDs such as "-2fa2" are not wording
 
     // 1. Login page: branding, email, password, show/hide, Sign in. Nothing else, and no MFA wording.
     const loginHtml = await (await fetch(`${baseUrl}/admin/login`)).text();
@@ -2340,6 +2340,227 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     const keptDetails = await db.prepare(`SELECT details_json FROM audit_log WHERE audit_id = 'legacy-hist-audit-3'`).get();
     assert.ok(keptDetails.details_json.includes('mfa_required'), 'historical records are not modified');
     loginCache.clear();
+  });
+
+  await t.test('HIRE-WORKFLOW-01: owner/reviewer separation, assignment, review, decision, reassignment and revocation', async () => {
+    const { resetRateLimitBuckets, hasPermission } = await import('../src/services/auth.js');
+    const { hashPassword } = await import('../src/lib/crypto.js');
+    const { ROLES } = await import('../src/config.js');
+    resetRateLimitBuckets();
+    loginCache.clear();
+    const nowIso = new Date().toISOString();
+    const addUser = (id, email, name, role, active = 1) =>
+      db
+        .prepare(
+          `INSERT INTO users (user_id, email, full_name, password_hash, role, extra_roles_json, totp_secret, mfa_enabled, active, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, '[]', '', 0, ?, ?, ?) ON CONFLICT (user_id) DO NOTHING`
+        )
+        .run(id, email, name, hashPassword('SM-Staff-2026!'), role, active, nowIso, nowIso);
+    await addUser('usr-hw-rev-b', 'hw-rev-b@smiaz.local', 'Workflow Reviewer B', ROLES.HIRING_REVIEWER);
+    await addUser('usr-hw-rev-c', 'hw-rev-c@smiaz.local', 'Workflow Reviewer C', ROLES.HIRING_REVIEWER);
+    await addUser('usr-hw-rev-off', 'hw-rev-off@smiaz.local', 'Workflow Reviewer Off', ROLES.HIRING_REVIEWER, 0);
+    await addUser('usr-hw-owner-2', 'hw-owner-2@smiaz.local', 'Workflow Owner 2', ROLES.HIRING_OWNER);
+
+    const owner = await loginAs(baseUrl, 'hiring@smiaz.local');
+    const revA = await loginAs(baseUrl, 'reviewer@smiaz.local'); // usr-hiring-reviewer-01
+    const revB = await loginAs(baseUrl, 'hw-rev-b@smiaz.local');
+    const revC = await loginAs(baseUrl, 'hw-rev-c@smiaz.local');
+    const owner2 = await loginAs(baseUrl, 'hw-owner-2@smiaz.local');
+    const editor = await loginAs(baseUrl, 'editor@smiaz.local');
+    const post = (who, url, body = {}) =>
+      fetch(`${baseUrl}${url}`, {
+        method: 'POST',
+        headers: { Cookie: who.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': who.csrf },
+        body: JSON.stringify({ csrf_token: who.csrf, ...body }),
+      });
+    const page = async (who, url) => {
+      const r = await fetch(`${baseUrl}${url}`, { headers: { Cookie: who.cookie }, redirect: 'manual' });
+      return { status: r.status, html: r.status === 200 ? await r.text() : '' };
+    };
+    const jobFields = {
+      title: 'Workflow Porter Tempe',
+      slug: 'workflow-porter-tempe',
+      role_family: 'Day Porter',
+      employment_type: 'Full-time',
+      work_area: 'Tempe',
+      schedule_text: 'M-F 6:30 AM - 3 PM',
+      pay_info: '$19/hr',
+      responsibilities_html: '<p>Keep common areas clean.</p>',
+      qualifications_html: '<p>Porter experience preferred.</p>',
+    };
+
+    // 1. Create: validation, no hard-coded reviewer, reviewers must be active Hiring Reviewers.
+    const missing = await post(owner, '/admin/api/jobs', { ...jobFields, title: '' });
+    assert.equal(missing.status, 422);
+    assert.ok((await missing.json()).errors.title);
+    const badRev = await post(owner, '/admin/api/jobs', { ...jobFields, reviewer_ids: ['usr-hw-rev-off'] });
+    assert.equal(badRev.status, 422, 'inactive reviewer rejected');
+    const notReviewer = await post(owner, '/admin/api/jobs', { ...jobFields, reviewer_ids: ['usr-hw-owner-2'] });
+    assert.equal(notReviewer.status, 422, 'non-reviewer rejected');
+    assert.equal((await post(revA, '/admin/api/jobs', jobFields)).status, 403, 'reviewer cannot create jobs');
+    const created = await post(owner, '/admin/api/jobs', jobFields);
+    assert.equal(created.status, 201);
+    const { requisition_id: reqId } = await created.json();
+    assert.equal((await db.prepare('SELECT assigned_reviewers_json FROM jobs WHERE requisition_id = ?').get(reqId)).assigned_reviewers_json, '[]', 'no default reviewer');
+    const dupSlug = await post(owner, '/admin/api/jobs', jobFields);
+    assert.equal(dupSlug.status, 422);
+    assert.ok((await dupSlug.json()).errors.slug);
+
+    // 2. Draft is private; the owner can preview it, nobody else can.
+    assert.equal((await fetch(`${baseUrl}/careers/workflow-porter-tempe/`)).status, 404);
+    const preview = await page(owner, `/admin/preview?job=${reqId}`);
+    assert.equal(preview.status, 200);
+    assert.ok(preview.html.includes('Workflow Porter Tempe') && preview.html.includes('Job preview'));
+    assert.equal((await page(revA, `/admin/preview?job=${reqId}`)).status, 403);
+    assert.equal((await page(owner2, `/admin/preview?job=${reqId}`)).status, 403);
+    const ownerJobs = await page(owner, `/admin/jobs?job=${reqId}`);
+    assert.ok(ownerJobs.html.includes('No reviewer assigned. Assign a reviewer to begin application reviews.'));
+    assert.ok(ownerJobs.html.includes('Draft Jobs') && ownerJobs.html.includes('Completed Reviews'));
+
+    // 3. Reviewers cannot publish, edit, close or assign.
+    for (const url of [`/admin/api/jobs/${reqId}/open`, `/admin/api/jobs/${reqId}/close`, `/admin/api/jobs/${reqId}`, `/admin/api/jobs/${reqId}/reviewers`, `/admin/api/jobs/${reqId}/archive`]) {
+      assert.equal((await post(revA, url, { title: 'x', reviewer_ids: ['usr-hiring-reviewer-01'] })).status, 403, `reviewer blocked: ${url}`);
+    }
+    assert.equal((await post(owner2, `/admin/api/jobs/${reqId}/reviewers`, { reviewer_ids: [] })).status, 404, 'other owner cannot assign');
+    assert.equal((await post(editor, `/admin/api/jobs/${reqId}/reviewers`, { reviewer_ids: [] })).status, 403);
+    assert.equal((await page(editor, '/admin/jobs')).status, 403);
+
+    // 4. Publish; invalid transitions are refused.
+    assert.equal((await post(owner, `/admin/api/jobs/${reqId}/pause`)).status, 409, 'cannot pause a draft');
+    const pub = await post(owner, `/admin/api/jobs/${reqId}/open`);
+    assert.equal(pub.status, 200);
+    assert.match((await pub.json()).message, /Assign a reviewer/);
+    assert.equal((await fetch(`${baseUrl}/careers/workflow-porter-tempe/`)).status, 200);
+
+    const job = await db.prepare('SELECT * FROM jobs WHERE requisition_id = ?').get(reqId);
+    const apply = async (key, name, withResume = false) => {
+      resetRateLimitBuckets();
+      const fd = new FormData();
+      fd.append('idempotency_key', key);
+      fd.append('requisition_id', reqId);
+      fd.append('opening_cycle_id', job.opening_cycle_id);
+      fd.append('form_revision', String(job.form_revision));
+      fd.append('name', name);
+      fd.append('preferred_contact_method', 'email');
+      fd.append('email', `${key}@example.com`);
+      fd.append('city_or_zip', '85281');
+      fd.append('relevant_experience', 'Three years of porter work in office buildings.');
+      fd.append('privacy_ack', 'on');
+      if (withResume) fd.append('resume', new Blob([Buffer.from('%PDF-1.4\nResume', 'ascii')], { type: 'application/pdf' }), 'resume.pdf');
+      const r = await fetch(`${baseUrl}/api/jobs/workflow-porter-tempe/apply`, { method: 'POST', body: fd });
+      assert.equal(r.status, 201);
+      return (await r.json()).application_id;
+    };
+    const appRow = (id) => db.prepare('SELECT * FROM applications WHERE application_id = ?').get(id);
+
+    // 5. Application before any reviewer: unassigned; owner notified in-app.
+    const app1 = await apply('hw-app-1', 'Alex Workflow');
+    assert.equal((await appRow(app1)).assigned_reviewer_id, null);
+    assert.ok(await db.prepare(`SELECT 1 FROM crm_notifications WHERE user_id = 'usr-hiring-owner-01' AND notification_type = 'hiring_application_received'`).get());
+
+    // 6. Assign reviewers A + B: waiting application is shared out; both notified.
+    const assign = await post(owner, `/admin/api/jobs/${reqId}/reviewers`, { reviewer_ids: ['usr-hiring-reviewer-01', 'usr-hw-rev-b'] });
+    assert.equal(assign.status, 200);
+    assert.equal((await appRow(app1)).assigned_reviewer_id, 'usr-hiring-reviewer-01');
+    for (const uid of ['usr-hiring-reviewer-01', 'usr-hw-rev-b']) {
+      assert.ok(await db.prepare(`SELECT 1 FROM crm_notifications WHERE user_id = ? AND notification_type = 'hiring_job_assigned'`).get(uid));
+    }
+    // New applications go to the least busy reviewer.
+    const app2 = await apply('hw-app-2', 'Blair Workflow', true);
+    const app3 = await apply('hw-app-3', 'Casey Workflow');
+    assert.equal((await appRow(app2)).assigned_reviewer_id, 'usr-hw-rev-b');
+    assert.equal((await appRow(app3)).assigned_reviewer_id, 'usr-hiring-reviewer-01');
+    const app2Att = await db.prepare('SELECT attachment_id FROM application_attachments WHERE application_id = ?').get(app2);
+
+    // 7. Reviewer dashboards: only assigned jobs and applications.
+    const aJobs = await page(revA, '/admin/jobs');
+    assert.equal(aJobs.status, 200);
+    assert.ok(aJobs.html.includes('My Assigned Jobs') && aJobs.html.includes('Workflow Porter Tempe'));
+    assert.equal(aJobs.html.includes('Create new job'), false);
+    const cJobs = await page(revC, '/admin/jobs');
+    assert.equal(cJobs.html.includes('Workflow Porter Tempe'), false, 'unassigned reviewer does not see the job');
+    assert.ok(cJobs.html.includes('No jobs assigned to you yet. Contact the Hiring Owner if you need access.'));
+    const cInbox = await page(revC, '/admin/jobs?tab=applications');
+    assert.ok(cInbox.html.includes('No applications assigned to you yet. Contact the Hiring Owner if you need access.'));
+    const aInbox = await page(revA, '/admin/jobs?tab=applications');
+    assert.ok(aInbox.html.includes('Alex Workflow') && aInbox.html.includes('Casey Workflow'));
+    assert.equal(aInbox.html.includes('Blair Workflow'), false, "B's application hidden from A");
+    assert.equal((await page(revA, `/admin/jobs?app=${app2}`)).status, 403);
+    assert.equal((await page(revC, `/admin/jobs?app=${app1}`)).status, 403);
+    assert.equal((await fetch(`${baseUrl}/admin/api/applications/${app2}/attachments/${app2Att.attachment_id}`, { headers: { Cookie: revA.cookie } })).status, 403);
+    assert.equal((await fetch(`${baseUrl}/admin/api/applications/${app2}/attachments/${app2Att.attachment_id}`, { headers: { Cookie: revB.cookie } })).status, 200, 'assigned reviewer downloads resume');
+    assert.equal((await fetch(`${baseUrl}/admin/api/applications/export.csv`, { headers: { Cookie: revA.cookie } })).status, 403);
+
+    // 8. Reviewer: no status decisions; notes and a submitted review with recommendation.
+    assert.equal((await post(revA, `/admin/api/applications/${app1}/review`, { stage: 'Hired' })).status, 403);
+    assert.equal((await post(revA, `/admin/api/applications/${app1}/review`, { note_text: 'Called references.' })).status, 200);
+    assert.equal((await appRow(app1)).stage, 'Under review');
+    const midA = await page(revA, '/admin/jobs?tab=applications');
+    assert.ok(midA.html.includes('In progress'));
+    const noRec = await post(revA, `/admin/api/applications/${app1}/feedback`, { evaluation_notes: 'Solid experience in offices.' });
+    assert.equal(noRec.status, 422);
+    assert.ok((await noRec.json()).errors.recommendation);
+    assert.equal((await post(revA, `/admin/api/applications/${app2}/feedback`, { recommendation: 'reject', evaluation_notes: 'Not mine to review.' })).status, 403);
+    const fb = await post(revA, `/admin/api/applications/${app1}/feedback`, { recommendation: 'shortlist', evaluation_notes: 'Solid experience in occupied offices; available immediately.' });
+    assert.equal(fb.status, 200);
+    assert.ok(await db.prepare(`SELECT 1 FROM crm_notifications WHERE user_id = 'usr-hiring-owner-01' AND notification_type = 'hiring_review_submitted'`).get());
+
+    // 9. Owner sees the review and decides; reviewer is notified; invalid input refused.
+    const ownerApp = await page(owner, `/admin/jobs?app=${app1}`);
+    assert.ok(ownerApp.html.includes('Recommend shortlist') && ownerApp.html.includes('Solid experience in occupied offices'));
+    assert.ok(ownerApp.html.includes('Submitted a review'), 'activity history');
+    assert.equal((await post(owner, `/admin/api/applications/${app1}/review`, { stage: 'Promoted' })).status, 422);
+    assert.equal((await post(owner, `/admin/api/applications/${app2}/review`, { assigned_reviewer_id: 'usr-hw-rev-c' })).status, 422, 'only job reviewers');
+    assert.equal((await post(owner, `/admin/api/applications/${app1}/review`, { stage: 'Interview', note_text: 'Invite to interview.' })).status, 200);
+    assert.ok(await db.prepare(`SELECT 1 FROM crm_notifications WHERE user_id = 'usr-hiring-reviewer-01' AND notification_type = 'hiring_status_changed'`).get());
+    const ownerKpi = await page(owner, '/admin/jobs?tab=applications');
+    assert.ok(ownerKpi.html.includes('Review completed'));
+
+    // 10. Remove reviewer A: access revoked at once, open applications move to B, A notified.
+    assert.equal((await post(owner, `/admin/api/jobs/${reqId}/reviewers`, { reviewer_ids: ['usr-hw-rev-b'] })).status, 200);
+    assert.equal((await page(revA, `/admin/jobs?app=${app1}`)).status, 403);
+    assert.equal((await page(revA, '/admin/jobs')).html.includes('Workflow Porter Tempe'), false);
+    assert.equal((await appRow(app1)).assigned_reviewer_id, 'usr-hw-rev-b');
+    assert.equal((await appRow(app3)).assigned_reviewer_id, 'usr-hw-rev-b');
+    assert.ok(await db.prepare(`SELECT 1 FROM crm_notifications WHERE user_id = 'usr-hiring-reviewer-01' AND notification_type = 'hiring_reassigned'`).get());
+    const bInbox = await page(revB, '/admin/jobs?tab=applications');
+    assert.ok(bInbox.html.includes('Alex Workflow') && bInbox.html.includes('Blair Workflow') && bInbox.html.includes('Casey Workflow'));
+    // Earlier review stays on record for the owner.
+    assert.ok((await page(owner, `/admin/jobs?app=${app1}`)).html.includes('Recommend shortlist'));
+    const jobDetail = await page(owner, `/admin/jobs?job=${reqId}`);
+    assert.ok(jobDetail.html.includes('Changed the job reviewers') && jobDetail.html.includes('Published the job'));
+
+    // 11. Close and archive: hidden from reviewers, kept for the owner; restore works.
+    assert.equal((await post(owner, `/admin/api/jobs/${reqId}/close`)).status, 200);
+    assert.equal((await post(owner, `/admin/api/jobs/${reqId}/archive`)).status, 200);
+    assert.equal((await page(revB, `/admin/jobs?app=${app2}`)).status, 403);
+    assert.equal((await page(revB, '/admin/jobs')).html.includes('Workflow Porter Tempe'), false);
+    assert.equal((await page(owner, `/admin/jobs?app=${app2}`)).status, 200);
+    assert.equal((await fetch(`${baseUrl}/careers/workflow-porter-tempe/`)).status, 404);
+    assert.equal((await post(owner, `/admin/api/jobs/${reqId}/open`)).status, 409, 'archived job must be restored first');
+    assert.equal((await post(owner, `/admin/api/jobs/${reqId}/reviewers`, { reviewer_ids: [] })).status, 409);
+    assert.equal((await page(owner, '/admin/jobs?tab=vacancies')).html.includes('Workflow Porter Tempe'), false, 'archived hidden by default');
+    assert.ok((await page(owner, '/admin/jobs?tab=vacancies&jstatus=Archived')).html.includes('Workflow Porter Tempe'));
+    const restore = await post(owner, `/admin/api/jobs/${reqId}/unarchive`);
+    assert.equal(restore.status, 200);
+    assert.equal((await db.prepare('SELECT status FROM jobs WHERE requisition_id = ?').get(reqId)).status, 'Closed');
+    assert.equal((await page(revB, `/admin/jobs?app=${app2}`)).status, 200, 'restored job visible to its reviewer again');
+
+    // 12. Notifications: listed in the hiring workspace, opening one marks it read; not shown as CRM notifications.
+    const notifs = await page(revA, '/admin/jobs?tab=notifications');
+    assert.ok(notifs.html.includes('You are no longer a reviewer for'));
+    const nRow = await db.prepare(`SELECT notification_id FROM crm_notifications WHERE user_id = 'usr-hiring-reviewer-01' AND read_at IS NULL AND notification_type LIKE 'hiring_%' LIMIT 1`).get();
+    const open = await fetch(`${baseUrl}/admin/jobs/notifications/${nRow.notification_id}`, { headers: { Cookie: revA.cookie }, redirect: 'manual' });
+    assert.equal(open.status, 302);
+    assert.ok(open.headers.get('location').startsWith('/admin/jobs'));
+    assert.ok((await db.prepare('SELECT read_at FROM crm_notifications WHERE notification_id = ?').get(nRow.notification_id)).read_at);
+    const { countUnreadNotifications } = await import('../src/services/crm.js');
+    assert.equal(await countUnreadNotifications(db, 'usr-hiring-reviewer-01'), 0, 'hiring notifications are not CRM notifications');
+    assert.equal(hasPermission({ role: ROLES.HIRING_REVIEWER, active: 1, extra_roles_json: '[]' }, 'manage_vacancies'), false);
+
+    // 13. History kept: no application or review was deleted.
+    assert.equal((await db.prepare('SELECT COUNT(*) AS c FROM applications WHERE requisition_id = ?').get(reqId)).c, 3);
+    assert.ok((await db.prepare(`SELECT COUNT(*) AS c FROM application_notes WHERE application_id = ? AND note_kind = 'review'`).get(app1)).c >= 1);
   });
 
   await t.test('SEC-SESSION-01: activity views never expose session IDs, CSRF tokens or setup links', async () => {

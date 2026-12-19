@@ -64,7 +64,7 @@ Background for every item is in [FINAL_PROJECT_HANDOVER.md](FINAL_PROJECT_HANDOV
 |---|---|---|---|
 | F1 | Admin role setup. Recommended: three profiles (Administrator, Website Manager, Hiring Manager); see handover Section 5 | Option A (recommended) / keep as is | ☐ |
 | F2 | Confirm the list of staff who need admin access, and their roles | | ☐ |
-| F3 | All staff enroll in two-factor sign-in, then enforcement is switched on (see `docs/MFA_ROLLOUT_PLAN.md`) | Target date: | ☐ |
+| F3 | Approve email + password sign-in without two-step verification (see `AUTHENTICATION.md` and `AUTH_SECURITY_RISK_ASSESSMENT.md`) | Approved by: | ☐ |
 
 ## G. Release approvals
 

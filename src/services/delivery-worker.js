@@ -1,5 +1,5 @@
 import { waitUntil } from '@vercel/functions';
-import { ENV, STORAGE_PATHS } from '../config.js';
+import { ENV, STORAGE_PATHS, isExternalCrmEnabled } from '../config.js';
 import { generateUuid } from '../lib/crypto.js';
 import { logDbEvent } from '../db/database.js';
 import { deliverInquiryToFreshsales } from './crm-adapter.js';
@@ -9,6 +9,7 @@ import { sendEmailViaMicrosoftGraph } from './mailer.js';
 import { createFullBackup } from './backup-service.js';
 import { createObjectStore } from './object-store.js';
 import { runRetentionSweep } from './retention-service.js';
+import { generateDueNotifications } from './crm.js';
 
 let notificationFaultMode = false;
 export function setNotificationFaultMode(enabled) {
@@ -50,8 +51,9 @@ export async function processDeliveryQueues(db, nowDate = new Date()) {
   let crmProcessed = 0;
   let notificationsProcessed = 0;
 
-  // 1. Process CRM delivery queue
-  const crmJobs = await db
+  // 1. Process CRM delivery queue (external Freshsales only). While the internal CRM is the system of
+  // record, queued rows are preserved untouched and never replayed automatically.
+  const crmJobs = !isExternalCrmEnabled() ? [] : await db
     .prepare(
       `SELECT * FROM crm_delivery_queue
        WHERE status = 'pending' AND next_attempt_at <= ?
@@ -250,11 +252,17 @@ export async function runMaintenanceTasksIfDue(db, storagePaths = STORAGE_PATHS,
 export async function runScheduledWorkerTick(db, storagePaths = STORAGE_PATHS, { runMaintenance = true } = {}) {
   const schedule = await runScheduleEvaluation(db, new Date());
   const queues = await processDeliveryQueues(db, new Date());
+  let crmReminders = null;
+  try {
+    crmReminders = await generateDueNotifications(db, { force: true });
+  } catch (err) {
+    logDbEvent('error', 'crm_reminder_sweep_error', err);
+  }
   let maintenance = null;
   if (runMaintenance) {
     maintenance = await runMaintenanceTasksIfDue(db, storagePaths, new Date());
   }
-  return { schedule, queues, maintenance };
+  return { schedule, queues, crmReminders, maintenance };
 }
 
 const inFlightBackgroundWork = new Set();

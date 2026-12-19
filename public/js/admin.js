@@ -485,7 +485,34 @@
   });
 
   // 4. Generic AJAX Forms (.js-ajax-form) supporting multi-checkbox arrays + optional data-confirm
+  function clearFieldErrors(form) {
+    form.querySelectorAll('.crm-field-error').forEach((el) => el.remove());
+    form.querySelectorAll('[aria-invalid="true"]').forEach((el) => {
+      el.removeAttribute('aria-invalid');
+      el.removeAttribute('aria-describedby');
+    });
+  }
+
+  function showFieldErrors(form, errors) {
+    let first = null;
+    Object.entries(errors || {}).forEach(([name, msg]) => {
+      const input = form.querySelector(`[name="${CSS.escape(name)}"]`);
+      if (!input) return;
+      const id = `err-${input.id || name}`;
+      const p = document.createElement('p');
+      p.className = 'crm-field-error';
+      p.id = id;
+      p.textContent = String(msg);
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', id);
+      input.insertAdjacentElement('afterend', p);
+      if (!first) first = input;
+    });
+    if (first) first.focus();
+  }
+
   async function submitAjaxForm(form) {
+    clearFieldErrors(form);
     const submitBtn = form.querySelector('button[type="submit"]');
     lastTriggerEl = submitBtn || form;
     if (submitBtn) {
@@ -532,10 +559,18 @@
           return;
         }
       }
+      if (res.ok && data.redirect_url && data.redirect_url.startsWith('/')) {
+        try {
+          sessionStorage.setItem('sm_admin_flash', JSON.stringify({ msg: data.message || form.dataset.successMsg || 'Saved.', kind: 'success' }));
+        } catch { }
+        window.location.href = data.redirect_url;
+        return;
+      }
       if (res.ok) {
         queueReloadWithFlash(data.message || form.dataset.successMsg || 'Changes saved successfully.');
       } else {
-        showNotification(data.message || 'Operation failed.', 'error', true);
+        if (data.errors) showFieldErrors(form, data.errors);
+        showNotification(data.message || 'Operation failed.', 'error', !data.errors);
       }
     } catch {
       showNotification('Request failed due to network interruption.', 'error', true);
@@ -550,6 +585,20 @@
   document.querySelectorAll('.js-ajax-form').forEach((form) => {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
+      const stageSelect = form.querySelector('[name="stage"]');
+      const confirmStages = (form.dataset.confirmStages || '').split(',').filter(Boolean);
+      if (stageSelect && confirmStages.includes(stageSelect.value)) {
+        const label = stageSelect.options[stageSelect.selectedIndex]?.text || stageSelect.value;
+        requestConfirmation(
+          {
+            title: 'Close this deal?',
+            message: `Move this opportunity to "${label}"? This is recorded in the deal history and notifies the CRM team.`,
+            confirmLabel: `Yes, mark ${label}`,
+          },
+          () => submitAjaxForm(form)
+        );
+        return;
+      }
       if (form.dataset.confirm) {
         requestConfirmation(
           {
@@ -563,6 +612,17 @@
       }
       submitAjaxForm(form);
     });
+  });
+
+  // CRM: "Assign to me" fills the owner select of its own form and submits it.
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest('.js-assign-me');
+    if (!btn) return;
+    const form = btn.closest('form');
+    const select = form?.querySelector('[name="owner_user_id"]');
+    if (!form || !select) return;
+    select.value = btn.dataset.user || '';
+    form.requestSubmit();
   });
 
   function wireCopyButton(btnId, inputId) {

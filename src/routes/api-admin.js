@@ -1,11 +1,12 @@
 import path from 'node:path';
-import { ENV, ROLES, STORAGE_PATHS, UPLOAD_LIMITS } from '../config.js';
-import { generateTotpSecret, generateUuid, hashPassword, randomToken } from '../lib/crypto.js';
+import { ENV, ROLES, STORAGE_PATHS, UPLOAD_LIMITS, isExternalCrmEnabled } from '../config.js';
+import { generateUuid, hashPassword, randomToken } from '../lib/crypto.js';
 import { processPrivateDocumentUploadAsync, processProjectImageUploadAsync } from '../lib/media-processor.js';
 import { parseRequestBody } from '../lib/multipart.js';
 import { buildSafeCsv, isSafeUrl, sanitizeRichHtml } from '../lib/sanitize.js';
 import { isValidEmail } from '../lib/validation.js';
 import { phoenixLocalToUtcIso } from '../lib/time.js';
+import { canViewLead, crmAccess } from '../services/crm-access.js';
 import { ALL_SERVICE_ID_OPTIONS, ALL_SERVICE_PAGE_OPTIONS } from '../content/service-catalog.js';
 
 // ---- Catalog-driven service associations ----
@@ -48,10 +49,13 @@ import {
   canAccessApplicationRecord,
   canAccessJobRecord,
   checkRateLimit,
-  encryptMfaSecret,
+  CRM_GRANT_PRESETS,
+  getCrmGrants,
   getUserRoles,
   hasPermission,
-  issueMfaSetupToken,
+  isCrmGrantEligible,
+  issueAccountSetupToken,
+  normalizeCrmGrants,
   PERMISSIONS,
   recordAudit,
   revokeUserSessions,
@@ -61,10 +65,12 @@ import { bumpPublicCache, detectCampaignSlotConflicts, runScheduleEvaluation } f
 import { recordAnalyticsEvent } from '../services/analytics.js';
 import { createFullBackup, restoreFromBackup, verifyBackupIntegrity } from '../services/backup-service.js';
 import { setCrmFaultMode, syncDealMilestoneToFreshsales } from '../services/crm-adapter.js';
+import { logActivity, recordLeadMilestone } from '../services/crm.js';
 import { getMailerStatus, sendEmailViaMicrosoftGraph } from '../services/mailer.js';
 import { processDeliveryQueues } from '../services/delivery-worker.js';
 import { createObjectStore } from '../services/object-store.js';
 import { approveRetentionPolicy, runRetentionSweep } from '../services/retention-service.js';
+import { presentAuditEntries } from '../lib/audit-display.js';
 
 /** Only the representative-image marker may be stored as credit from the upload forms. */
 function sanitizeUploadCredit(fields) {
@@ -100,6 +106,12 @@ function sendJson(res, status, data) {
 function verifyCsrf(session, req, fields) {
   const token = req.headers['x-csrf-token'] || fields?.csrf_token;
   return Boolean(token && token === session.csrf_token);
+}
+
+/** Active Platform Administrators other than excludeId, counting the role whether it is primary or additional. */
+async function countOtherActiveAdmins(db, excludeId) {
+  const rows = await db.prepare('SELECT user_id, role, extra_roles_json FROM users WHERE active = 1 AND user_id != ?').all(excludeId);
+  return rows.filter((u) => getUserRoles(u).includes(ROLES.PLATFORM_ADMIN)).length;
 }
 
 export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAGE_PATHS) {
@@ -248,13 +260,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
 
   const inquiryAttachmentMatch = pathname.match(/^\/admin\/api\/inquiries\/([a-zA-Z0-9-]+)\/attachments\/([a-zA-Z0-9-]+)$/);
   if (inquiryAttachmentMatch && req.method === 'GET') {
-    if (!hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)) {
+    // Same record rules as the CRM lead page: admins, or CRM staff who can see this lead.
+    const attAcc = crmAccess(session);
+    if (!attAcc.any) {
       sendJson(res, 403, { ok: false, message: 'Forbidden: Lead & CRM permission required.' });
       return true;
     }
     const [, inquiryId, attId] = inquiryAttachmentMatch;
-    const inquiry = await db.prepare('SELECT inquiry_id FROM inquiries WHERE inquiry_id = ?').get(inquiryId);
-    if (!inquiry) {
+    const inquiry = await db.prepare('SELECT inquiry_id, inquiry_kind, owner_user_id FROM inquiries WHERE inquiry_id = ?').get(inquiryId);
+    if (!inquiry || !canViewLead(attAcc, inquiry)) {
       sendJson(res, 404, { ok: false, message: 'Inquiry not found.' });
       return true;
     }
@@ -424,7 +438,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
     const rows = await db
-      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, mfa_enabled, mfa_enrolled, last_login_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
+      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, last_login_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
       .all();
     const safeUsers = rows.map((u) => {
       const roles = getUserRoles(u);
@@ -436,8 +450,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         role: u.role,
         roles,
         permissions,
-        mfa_enabled: Boolean(u.mfa_enabled),
-        mfa_enrolled: Boolean(u.mfa_enrolled),
         last_login_at: u.last_login_at || null,
         active: Boolean(u.active),
         created_at: u.created_at,
@@ -455,7 +467,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
     const targetUser = await db
-      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, mfa_enabled, mfa_enrolled, last_login_at, active, created_at, updated_at FROM users WHERE user_id = ?')
+      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, last_login_at, active, created_at, updated_at FROM users WHERE user_id = ?')
       .get(userGetDetailMatch[1]);
     if (!targetUser) {
       sendJson(res, 404, { ok: false, message: 'Staff user not found.' });
@@ -463,9 +475,11 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     }
     const roles = getUserRoles(targetUser);
     const permissions = Array.from(new Set(roles.flatMap((r) => ROLE_PERMISSION_MAP[r] || [])));
-    const recentActivity = await db
-      .prepare(`SELECT audit_id, domain, action, object_type, object_id, created_at FROM audit_log WHERE domain != 'hiring' AND (actor_id = ? OR object_id = ?) ORDER BY created_at DESC LIMIT 20`)
-      .all(targetUser.user_id, targetUser.user_id);
+    const recentActivity = presentAuditEntries(
+      await db
+        .prepare(`SELECT audit_id, domain, action, object_type, object_id, created_at FROM audit_log WHERE domain != 'hiring' AND (actor_id = ? OR object_id = ?) ORDER BY created_at DESC LIMIT 40`)
+        .all(targetUser.user_id, targetUser.user_id)
+    ).slice(0, 20);
     sendJson(res, 200, {
       ok: true,
       user: {
@@ -475,8 +489,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         role: targetUser.role,
         roles,
         permissions,
-        mfa_enabled: Boolean(targetUser.mfa_enabled),
-        mfa_enrolled: Boolean(targetUser.mfa_enrolled),
         last_login_at: targetUser.last_login_at || null,
         active: Boolean(targetUser.active),
         created_at: targetUser.created_at,
@@ -2064,6 +2076,13 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 403, { ok: false, message: 'Forbidden' });
       return true;
     }
+    if (!isExternalCrmEnabled()) {
+      sendJson(res, 409, {
+        ok: false,
+        message: 'External CRM delivery is disabled: the internal Admin CRM is the system of record. Historical queue records are kept for reference only.',
+      });
+      return true;
+    }
     (await db.prepare(`UPDATE crm_delivery_queue SET status = 'pending', attempts = 0, next_attempt_at = ?, updated_at = ? WHERE delivery_id = ?`).run(
       nowIso,
       nowIso,
@@ -2108,7 +2127,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     }
 
     const allowedClassifications = ['valid', 'existing_service', 'spam', 'job', 'vendor', 'out_of_area', 'test'];
-    const allowedStatuses = ['received', 'qualified', 'proposal_sent', 'closed_won', 'disqualified'];
+    const allowedStatuses = ['received', 'contacted', 'qualified', 'proposal_sent', 'negotiation', 'closed_won', 'closed_lost', 'disqualified', 'resolved'];
     const nextClassification = String(fields.classification || existingInquiry.classification);
     const nextStatus = String(fields.status || existingInquiry.status);
 
@@ -2127,7 +2146,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       nextDealValue = parsedVal;
     }
 
-    (await db.prepare(`UPDATE inquiries SET classification = ?, status = ?, deal_value = ?, updated_at = ? WHERE inquiry_id = ?`).run(
+    (await db.prepare(`UPDATE inquiries SET classification = ?, status = ?, deal_value = ?, crm_version = crm_version + 1, updated_at = ? WHERE inquiry_id = ?`).run(
       nextClassification,
       nextStatus,
       nextDealValue,
@@ -2135,86 +2154,80 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       inqStatusMatch[1]
     ));
 
+    if (nextStatus !== existingInquiry.status) {
+      await db
+        .prepare(
+          `INSERT INTO crm_stage_history (history_id, entity_type, entity_id, from_stage, to_stage, actor_id, actor_name, note, created_at)
+           VALUES (?, 'lead', ?, ?, ?, ?, ?, NULL, ?)`
+        )
+        .run(generateUuid(), inqStatusMatch[1], existingInquiry.status, nextStatus, session.user_id, session.full_name, nowIso);
+    }
+    if (nextStatus !== existingInquiry.status || nextClassification !== existingInquiry.classification) {
+      await logActivity(db, {
+        subject: `Lead updated: status ${nextStatus}, classification ${nextClassification}`,
+        ctx: {
+          account_id: existingInquiry.account_id,
+          contact_id: existingInquiry.contact_id,
+          property_id: existingInquiry.property_id,
+          inquiry_id: existingInquiry.inquiry_id,
+        },
+        actor: session,
+      });
+    }
+
     let milestoneRecorded = null;
     let crmSync = null;
-    const milestoneMap = {
-      qualified: { eventName: 'qualified_lead', column: 'milestone_qualified_at' },
-      proposal_sent: { eventName: 'proposal_sent', column: 'milestone_proposal_at' },
-      closed_won: { eventName: 'closed_won', column: 'milestone_won_at' },
-    };
+    const milestoneStages = ['qualified', 'proposal_sent', 'closed_won'];
+    if (nextClassification === 'valid' && existingInquiry.inquiry_kind === 'new_business' && milestoneStages.includes(nextStatus)) {
+      milestoneRecorded = await recordLeadMilestone(db, { ...existingInquiry, classification: nextClassification }, nextStatus, nowIso);
 
-    const milestoneInfo = milestoneMap[nextStatus];
-    if (nextClassification === 'valid' && existingInquiry.inquiry_kind === 'new_business' && milestoneInfo) {
-      if (!existingInquiry[milestoneInfo.column]) {
-        let attr = {};
-        try {
-          attr = existingInquiry.attribution_json ? JSON.parse(existingInquiry.attribution_json) : {};
-        } catch {
-          attr = {};
-        }
-        const acq = attr.acquisition_utms && typeof attr.acquisition_utms === 'object' ? attr.acquisition_utms : attr;
-        await recordAnalyticsEvent(db, {
-          event_name: milestoneInfo.eventName,
-          page_type: 'crm_pipeline',
-          service_id: existingInquiry.service_family,
-          acquisition_utm_source: acq.utm_source || null,
-          acquisition_utm_medium: acq.utm_medium || null,
-          acquisition_utm_campaign: acq.utm_campaign || null,
-          acquisition_utm_content: acq.utm_content || null,
-          consent_mode: 'first_party_crm',
-        });
-        await db.prepare(`UPDATE inquiries SET ${milestoneInfo.column} = ?, updated_at = ? WHERE inquiry_id = ?`).run(
-          nowIso,
-          nowIso,
-          inqStatusMatch[1]
-        );
-        milestoneRecorded = milestoneInfo.eventName;
-      }
+      // Optional external Freshsales deal sync: only when CRM_PROVIDER=freshsales is deliberately enabled.
+      if (isExternalCrmEnabled()) {
+        const updatedInquiry = await db.prepare(`SELECT * FROM inquiries WHERE inquiry_id = ?`).get(inqStatusMatch[1]);
+        const account = await db.prepare(`SELECT * FROM accounts WHERE account_id = ?`).get(updatedInquiry.account_id);
+        const contact = await db.prepare(`SELECT * FROM contacts WHERE contact_id = ?`).get(updatedInquiry.contact_id);
+        const property = updatedInquiry.property_id
+          ? (await db.prepare(`SELECT * FROM properties WHERE property_id = ?`).get(updatedInquiry.property_id))
+          : null;
 
-      const updatedInquiry = await db.prepare(`SELECT * FROM inquiries WHERE inquiry_id = ?`).get(inqStatusMatch[1]);
-      const account = await db.prepare(`SELECT * FROM accounts WHERE account_id = ?`).get(updatedInquiry.account_id);
-      const contact = await db.prepare(`SELECT * FROM contacts WHERE contact_id = ?`).get(updatedInquiry.contact_id);
-      const property = updatedInquiry.property_id
-        ? (await db.prepare(`SELECT * FROM properties WHERE property_id = ?`).get(updatedInquiry.property_id))
-        : null;
-
-      crmSync = await syncDealMilestoneToFreshsales({
-        inquiry: updatedInquiry,
-        account,
-        contact,
-        property,
-        milestone: nextStatus,
-        dealValue: nextDealValue,
-      });
-
-      if (crmSync.ok) {
-        if (crmSync.crmDealId) {
-          (await db.prepare(`UPDATE inquiries SET crm_deal_id = ?, updated_at = ? WHERE inquiry_id = ?`).run(
-            crmSync.crmDealId,
-            nowIso,
-            inqStatusMatch[1]
-          ));
-        }
-        if (account && crmSync.crmAccountId) {
-          (await db.prepare(`UPDATE accounts SET crm_account_id = ? WHERE account_id = ?`).run(crmSync.crmAccountId, account.account_id));
-        }
-        if (contact && crmSync.crmContactId) {
-          (await db.prepare(`UPDATE contacts SET crm_contact_id = ? WHERE contact_id = ?`).run(crmSync.crmContactId, contact.contact_id));
-        }
-        if (crmSync.crmNoteId) {
-          (await db.prepare(`UPDATE inquiries SET crm_note_id = ? WHERE inquiry_id = ?`).run(crmSync.crmNoteId, inqStatusMatch[1]));
-        }
-        if (property && crmSync.crmPropertyNoteId) {
-          (await db.prepare(`UPDATE properties SET crm_property_note_id = ? WHERE property_id = ?`).run(
-            crmSync.crmPropertyNoteId,
-            property.property_id
-          ));
-        }
-      } else {
-        await recordAudit(db, session, 'crm', 'deal_sync_failed', 'inquiry', inqStatusMatch[1], {
+        crmSync = await syncDealMilestoneToFreshsales({
+          inquiry: updatedInquiry,
+          account,
+          contact,
+          property,
           milestone: nextStatus,
-          error: crmSync.error,
+          dealValue: nextDealValue,
         });
+
+        if (crmSync.ok) {
+          if (crmSync.crmDealId) {
+            (await db.prepare(`UPDATE inquiries SET crm_deal_id = ?, updated_at = ? WHERE inquiry_id = ?`).run(
+              crmSync.crmDealId,
+              nowIso,
+              inqStatusMatch[1]
+            ));
+          }
+          if (account && crmSync.crmAccountId) {
+            (await db.prepare(`UPDATE accounts SET crm_account_id = ? WHERE account_id = ?`).run(crmSync.crmAccountId, account.account_id));
+          }
+          if (contact && crmSync.crmContactId) {
+            (await db.prepare(`UPDATE contacts SET crm_contact_id = ? WHERE contact_id = ?`).run(crmSync.crmContactId, contact.contact_id));
+          }
+          if (crmSync.crmNoteId) {
+            (await db.prepare(`UPDATE inquiries SET crm_note_id = ? WHERE inquiry_id = ?`).run(crmSync.crmNoteId, inqStatusMatch[1]));
+          }
+          if (property && crmSync.crmPropertyNoteId) {
+            (await db.prepare(`UPDATE properties SET crm_property_note_id = ? WHERE property_id = ?`).run(
+              crmSync.crmPropertyNoteId,
+              property.property_id
+            ));
+          }
+        } else {
+          await recordAudit(db, session, 'crm', 'deal_sync_failed', 'inquiry', inqStatusMatch[1], {
+            milestone: nextStatus,
+            error: crmSync.error,
+          });
+        }
       }
     }
 
@@ -2233,24 +2246,22 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 403, { ok: false, message: 'Forbidden' });
       return true;
     }
+    // Only fields present in the request are changed; omitted fields (e.g. a partial request) keep their current value
+    // so business details such as the ROC licence numbers can never be blanked by accident.
+    const SETTINGS_KEYS = ['trading_name', 'legal_entity', 'phone_display', 'hours_display', 'address_display', 'roc_numbers', 'insurance_statement'];
+    const currentSettings = (await db.prepare('SELECT * FROM business_settings WHERE id = 1').get()) || {};
+    const nextSettings = Object.fromEntries(
+      SETTINGS_KEYS.map((k) => [k, fields[k] === undefined || fields[k] === null ? currentSettings[k] ?? null : String(fields[k]).trim()])
+    );
+    const changedSettings = SETTINGS_KEYS.filter((k) => String(nextSettings[k] ?? '') !== String(currentSettings[k] ?? ''));
     (await db.prepare(
       `UPDATE business_settings SET
         trading_name = ?, legal_entity = ?, phone_display = ?, hours_display = ?,
         address_display = ?, roc_numbers = ?, insurance_statement = ?, updated_at = ?, updated_by = ?
        WHERE id = 1`
-    ).run(
-      fields.trading_name,
-      fields.legal_entity,
-      fields.phone_display,
-      fields.hours_display,
-      fields.address_display,
-      fields.roc_numbers,
-      fields.insurance_statement,
-      nowIso,
-      session.full_name
-    ));
+    ).run(...SETTINGS_KEYS.map((k) => nextSettings[k]), nowIso, session.full_name));
     await bumpPublicCache(db);
-    await recordAudit(db, session, 'settings', 'update_business_settings', 'business_settings', '1');
+    await recordAudit(db, session, 'settings', 'update_business_settings', 'business_settings', '1', { changed_fields: changedSettings });
     sendJson(res, 200, { ok: true });
     return true;
   }
@@ -2319,9 +2330,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
     const userId = `usr-${generateUuid().slice(0, 12)}`;
-    const totpSecret = generateTotpSecret();
-    const encryptedTotpSecret = encryptMfaSecret(totpSecret);
-    const mfaEnabled = fields.mfa_enabled === false || fields.mfa_enabled === 'false' || fields.mfa_enabled === '0' ? 0 : 1;
     const mustSetPassword = onboardingMode === 'manual' || onboardingMode === 'email' ? 1 : 0;
     const initialPasswordHash = hashPassword(mustSetPassword ? randomToken(32) : password);
 
@@ -2329,7 +2337,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       `INSERT INTO users (
         user_id, email, full_name, password_hash, role, extra_roles_json,
         totp_secret, mfa_enabled, mfa_enrolled, must_set_password, active, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, '', 0, 0, ?, 1, ?, ?)`
     ).run(
       userId,
       email,
@@ -2337,8 +2345,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       initialPasswordHash,
       role,
       JSON.stringify(extraRoles),
-      encryptedTotpSecret,
-      mfaEnabled,
       mustSetPassword,
       nowIso,
       nowIso
@@ -2354,16 +2360,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       assigned_roles: assignedRoles,
       hiring_privilege_granted: hiringPrivilegeGranted,
       admin_privilege_granted: adminPrivilegeGranted,
-      mfa_enabled: Boolean(mfaEnabled),
       onboarding_mode: onboardingMode,
       must_set_password: Boolean(mustSetPassword),
     });
 
     if (onboardingMode === 'manual' || onboardingMode === 'email') {
       const ttlMinutes = onboardingMode === 'email' ? 1440 : 60;
-      const tokenRes = await issueMfaSetupToken(db, {
+      const tokenRes = await issueAccountSetupToken(db, {
         userId,
-        purpose: 'first_time_enroll',
+        purpose: 'account_setup',
         issuedBy: session.user_id,
         ttlMinutes,
       });
@@ -2371,19 +2376,19 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         sendJson(res, tokenRes.status || 422, { ok: false, message: tokenRes.error });
         return true;
       }
-      const setupPath = `/admin/mfa-setup?token=${tokenRes.rawToken}`;
+      const setupPath = tokenRes.path;
       const baseOrigin = String(ENV.BASE_URL || '').replace(/\/+$/, '');
       const fullSetupUrl = baseOrigin ? `${baseOrigin}${setupPath}` : setupPath;
 
       if (onboardingMode === 'email') {
         const mailRes = await sendEmailViaMicrosoftGraph({
           to: email,
-          subject: 'Service Maintenance — Complete Your Staff Account & MFA Setup',
+          subject: 'Service Maintenance — Set up your staff account',
           bodyText: [
             `Hello ${fullName},`,
             '',
             'A staff account has been created for you on the Service Maintenance Staff Dashboard.',
-            'Use the single-use onboarding link below to create your password (minimum 10 characters), link Google Authenticator, and save your 8 backup recovery codes:',
+            'Use the single-use link below to create your password (minimum 10 characters) and sign in:',
             '',
             fullSetupUrl,
             '',
@@ -2421,8 +2426,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
           user_id: userId,
           onboarding_mode: 'email',
           expires_at: tokenRes.expiresAt,
-          mfa_enabled: Boolean(mfaEnabled),
-          mfa_enrolled: false,
           message: `Staff account created and onboarding email sent to ${email} via Microsoft 365.`,
         });
         return true;
@@ -2440,8 +2443,6 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         setup_url: setupPath,
         full_setup_url: fullSetupUrl,
         expires_at: tokenRes.expiresAt,
-        mfa_enabled: Boolean(mfaEnabled),
-        mfa_enrolled: false,
         message: `Staff account created for ${email}. Copy the single-use setup link below (valid for 60 minutes).`,
       });
       return true;
@@ -2450,17 +2451,14 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     sendJson(res, 201, {
       ok: true,
       user_id: userId,
-      mfa_enabled: Boolean(mfaEnabled),
-      mfa_enrolled: false,
-      message: mfaEnabled
-        ? `Staff account created for ${email}. Issue a single-use MFA Setup Link from Staff Accounts to authorize Google Authenticator enrollment.`
-        : `Staff account created cleanly for ${email}.`,
+      message: `Staff account created for ${email}. They can sign in with the password you set.`,
     });
     return true;
   }
 
-  const mfaRecoveryMatch = pathname.match(/^\/admin\/api\/users\/([a-zA-Z0-9-]+)\/mfa-recovery-token$/);
-  if (mfaRecoveryMatch) {
+  // Single-use account setup link (new staff) or password reset link (existing staff).
+  const setupLinkMatch = pathname.match(/^\/admin\/api\/users\/([a-zA-Z0-9-]+)\/setup-link$/);
+  if (setupLinkMatch) {
     if (!hasPermission(session, PERMISSIONS.MANAGE_USERS)) {
       sendJson(res, 403, { ok: false, message: 'Forbidden: Platform Administrator required.' });
       return true;
@@ -2470,9 +2468,9 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 429, { ok: false, message: `Too many setup link requests. Wait ${rl.retryAfterSec}s.` });
       return true;
     }
-    const targetId = mfaRecoveryMatch[1];
+    const targetId = setupLinkMatch[1];
     const targetUser = await db
-      .prepare('SELECT user_id, email, full_name, mfa_enrolled, must_set_password, active FROM users WHERE user_id = ?')
+      .prepare('SELECT user_id, email, full_name, must_set_password, active FROM users WHERE user_id = ?')
       .get(targetId);
     if (!targetUser || !targetUser.active) {
       sendJson(res, 404, { ok: false, message: 'Active staff account not found.' });
@@ -2482,13 +2480,13 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     if (deliveryMethod === 'email' && !getMailerStatus().configured) {
       sendJson(res, 422, {
         ok: false,
-        message: 'Microsoft 365 email is not configured. Use Manual Setup Link instead.',
+        message: 'Microsoft 365 email is not configured. Copy the link instead.',
       });
       return true;
     }
-    const purpose = targetUser.mfa_enrolled ? 'recovery' : 'first_time_enroll';
+    const purpose = targetUser.must_set_password ? 'account_setup' : 'password_reset';
     const ttlMinutes = deliveryMethod === 'email' ? 1440 : 60;
-    const tokenRes = await issueMfaSetupToken(db, {
+    const tokenRes = await issueAccountSetupToken(db, {
       userId: targetUser.user_id,
       purpose,
       issuedBy: session.user_id,
@@ -2498,7 +2496,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, tokenRes.status || 422, { ok: false, message: tokenRes.error });
       return true;
     }
-    const setupPath = `/admin/mfa-setup?token=${tokenRes.rawToken}`;
+    const setupPath = tokenRes.path;
     const baseOrigin = String(ENV.BASE_URL || '').replace(/\/+$/, '');
     const fullSetupUrl = baseOrigin ? `${baseOrigin}${setupPath}` : setupPath;
 
@@ -2506,15 +2504,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       const mailRes = await sendEmailViaMicrosoftGraph({
         to: targetUser.email,
         subject:
-          purpose === 'recovery'
-            ? 'Service Maintenance — MFA Recovery Link'
-            : 'Service Maintenance — Complete Your Staff Account & MFA Setup',
+          purpose === 'password_reset'
+            ? 'Service Maintenance — Reset your password'
+            : 'Service Maintenance — Set up your staff account',
         bodyText: [
           `Hello ${targetUser.full_name},`,
           '',
           targetUser.must_set_password
-            ? 'Use this single-use link to create your password and enroll Google Authenticator:'
-            : 'Use this single-use link to set up or recover Google Authenticator on your account:',
+            ? 'Use this single-use link to create your password and sign in:'
+            : 'Use this single-use link to choose a new password. Your current password keeps working until you do:',
           '',
           fullSetupUrl,
           '',
@@ -2553,7 +2551,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         delivery_method: 'email',
         purpose: tokenRes.purpose,
         expires_at: tokenRes.expiresAt,
-        message: `Single-use ${purpose === 'recovery' ? 'recovery' : 'onboarding'} email sent to ${targetUser.email} via Microsoft 365.`,
+        message: `Single-use ${purpose === 'password_reset' ? 'password reset' : 'account setup'} email sent to ${targetUser.email} via Microsoft 365.`,
       });
       return true;
     }
@@ -2565,8 +2563,58 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       expires_at: tokenRes.expiresAt,
       setup_url: setupPath,
       full_setup_url: fullSetupUrl,
-      message: `Single-use 60-minute MFA ${purpose === 'recovery' ? 'recovery' : 'setup'} link issued for ${targetUser.email}.`,
+      message: `Single-use 60-minute ${purpose === 'password_reset' ? 'password reset' : 'account setup'} link issued for ${targetUser.email}.`,
     });
+    return true;
+  }
+
+  // Per-user CRM permissions (client decisions D1/D2): granted on top of an existing role, never by changing roles.
+  const crmGrantMatch = pathname.match(/^\/admin\/api\/users\/([a-zA-Z0-9-]+)\/crm-permissions$/);
+  if (crmGrantMatch) {
+    if (!hasPermission(session, PERMISSIONS.MANAGE_USERS)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden' });
+      return true;
+    }
+    const targetId = crmGrantMatch[1];
+    const targetUser = await db.prepare('SELECT * FROM users WHERE user_id = ?').get(targetId);
+    if (!targetUser) {
+      sendJson(res, 404, { ok: false, message: 'Staff user not found.' });
+      return true;
+    }
+    if (getUserRoles(targetUser).some((r) => (ROLE_PERMISSION_MAP[r] || []).includes(PERMISSIONS.MANAGE_LEADS_CRM))) {
+      sendJson(res, 422, { ok: false, message: 'Platform Administrators already have full CRM access.' });
+      return true;
+    }
+    if (!isCrmGrantEligible(targetUser)) {
+      sendJson(res, 422, { ok: false, message: 'Hiring Owner and Hiring Reviewer accounts cannot receive CRM permissions.' });
+      return true;
+    }
+    const preset = String(fields.preset || '').trim();
+    let next;
+    if (preset === 'none') next = [];
+    else if (CRM_GRANT_PRESETS[preset]) next = normalizeCrmGrants(CRM_GRANT_PRESETS[preset].keys);
+    else next = normalizeCrmGrants(fields.crm_permissions ?? []);
+    // Area-based permissions do nothing without an area (Sales leads or Service requests): refuse them rather than
+    // create an account that sees empty pages.
+    const needsArea = next.filter((k) => k === 'crm_reports' || k === 'crm_team' || k === 'crm_assign');
+    if (needsArea.length && !next.includes('crm_sales') && !next.includes('crm_service')) {
+      sendJson(res, 422, { ok: false, message: 'CRM reports, Team-wide view and Assign leads work within an area. Also tick Sales leads & pipeline or Service requests.' });
+      return true;
+    }
+    const prev = getCrmGrants(targetUser);
+    const added = next.filter((k) => !prev.includes(k));
+    const removed = prev.filter((k) => !next.includes(k));
+    if (!added.length && !removed.length) {
+      sendJson(res, 200, { ok: true, message: 'No CRM permission changes.', crm_permissions: next });
+      return true;
+    }
+    await db.prepare('UPDATE users SET crm_permissions_json = ?, updated_at = ? WHERE user_id = ?').run(JSON.stringify(next), nowIso, targetId);
+    // Changes apply on the user's next request. Gaining access to exports or settings also signs them out everywhere,
+    // matching the existing rule for privilege grants.
+    const sensitiveGrant = added.some((k) => k === 'crm_export' || k === 'crm_settings');
+    if (sensitiveGrant) await revokeUserSessions(db, targetId);
+    await recordAudit(db, session, 'users', 'update_crm_permissions', 'user', targetId, { added, removed, preset: preset || null, sessions_revoked: sensitiveGrant });
+    sendJson(res, 200, { ok: true, message: next.length ? 'CRM permissions saved.' : 'CRM access removed.', crm_permissions: next });
     return true;
   }
 
@@ -2593,10 +2641,8 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         sendJson(res, 422, { ok: false, message: 'Cannot deactivate your own active administrator session.' });
         return true;
       }
-      if (targetUser.role === ROLES.PLATFORM_ADMIN) {
-        const otherAdmins = (await db
-          .prepare(`SELECT COUNT(*) as c FROM users WHERE active = 1 AND role = ? AND user_id != ?`)
-          .get(ROLES.PLATFORM_ADMIN, targetId)).c;
+      if (getUserRoles(targetUser).includes(ROLES.PLATFORM_ADMIN)) {
+        const otherAdmins = await countOtherActiveAdmins(db, targetId);
         if (otherAdmins < 1) {
           sendJson(res, 422, { ok: false, message: 'Cannot deactivate the last active Platform Administrator.' });
           return true;
@@ -2656,10 +2702,11 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
 
-    if (targetUser.role === ROLES.PLATFORM_ADMIN && (nextActive === 0 || nextRole !== ROLES.PLATFORM_ADMIN)) {
-      const otherAdmins = (await db
-        .prepare(`SELECT COUNT(*) as c FROM users WHERE active = 1 AND role = ? AND user_id != ?`)
-        .get(ROLES.PLATFORM_ADMIN, targetId)).c;
+    if (
+      getUserRoles(targetUser).includes(ROLES.PLATFORM_ADMIN) &&
+      (nextActive === 0 || (nextRole !== ROLES.PLATFORM_ADMIN && !filteredExtra.includes(ROLES.PLATFORM_ADMIN)))
+    ) {
+      const otherAdmins = await countOtherActiveAdmins(db, targetId);
       if (otherAdmins < 1) {
         sendJson(res, 422, { ok: false, message: 'Cannot remove or deactivate the last active Platform Administrator.' });
         return true;
@@ -2681,9 +2728,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     const adminPrivilegeGranted = addedRoles.includes(ROLES.PLATFORM_ADMIN);
 
     const nextPasswordHash = hasNewPass ? hashPassword(String(fields.new_password)) : targetUser.password_hash;
+    // CRM grants only apply to eligible, non-admin users. Clear stored grants when the new roles make the user
+    // ineligible (hiring role) or an administrator, so they cannot silently come back after a later role change.
+    const prevCrmGrants = (() => { try { return JSON.parse(targetUser.crm_permissions_json || '[]'); } catch { return []; } })();
+    const crmGrantsCleared =
+      prevCrmGrants.length > 0 &&
+      (nextRoles.includes(ROLES.PLATFORM_ADMIN) || nextRoles.includes(ROLES.HIRING_OWNER) || nextRoles.includes(ROLES.HIRING_REVIEWER));
     await db.prepare(
-      `UPDATE users SET full_name = ?, role = ?, extra_roles_json = ?, active = ?, password_hash = ?, updated_at = ? WHERE user_id = ?`
-    ).run(nextFullName || targetUser.full_name, nextRole, nextExtraRolesJson, nextActive, nextPasswordHash, nowIso, targetId);
+      `UPDATE users SET full_name = ?, role = ?, extra_roles_json = ?, active = ?, password_hash = ?, crm_permissions_json = ?, updated_at = ? WHERE user_id = ?`
+    ).run(nextFullName || targetUser.full_name, nextRole, nextExtraRolesJson, nextActive, nextPasswordHash, crmGrantsCleared ? '[]' : (targetUser.crm_permissions_json || '[]'), nowIso, targetId);
 
     const roleOrAccessChanged =
       nextRole !== targetUser.role ||
@@ -2706,8 +2759,9 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       self_modified: targetId === session.user_id,
       active: Boolean(nextActive),
       sessions_revoked: roleOrAccessChanged,
+      crm_permissions_cleared: crmGrantsCleared ? prevCrmGrants : undefined,
     });
-    sendJson(res, 200, { ok: true, sessions_revoked: roleOrAccessChanged, roles: nextRoles });
+    sendJson(res, 200, { ok: true, sessions_revoked: roleOrAccessChanged, roles: nextRoles, crm_permissions_cleared: crmGrantsCleared });
     return true;
   }
 

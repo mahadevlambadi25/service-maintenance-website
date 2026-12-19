@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import sharp from 'sharp';
-import { generateTotpCode } from '../src/lib/crypto.js';
 import { DEMO_USERS } from '../src/db/seed.js';
 import { createAppServer } from '../src/server.js';
 import { setSimulateStorageFailure } from '../src/routes/api-public.js';
@@ -18,6 +17,10 @@ import { setCustomMalwareScanner } from '../src/services/malware-scanner.js';
 import { setCustomS3Client } from '../src/services/object-store.js';
 import { S3Client } from '@aws-sdk/client-s3';
 import { utcIsoToPhoenixInput } from '../src/lib/time.js';
+
+// This suite exercises the preserved, optional Freshsales adapter path, so it opts in explicitly.
+// The default (internal CRM, no external delivery) is covered by tests/crm.test.js.
+process.env.CRM_PROVIDER = 'freshsales';
 
 // Phoenix "YYYY-MM-DDTHH:MM" relative to the real clock, so schedule tests never expire.
 const DAY_MS = 86_400_000;
@@ -51,18 +54,12 @@ function makePngBytes(width = 800, height = 600, secretText = 'GPS_HIDDEN_EXIF')
 }
 
 const loginCache = new Map();
-async function loginAs(baseUrl, email, secretOverride = null) {
+async function loginAs(baseUrl, email, password = null) {
   const cacheKey = `${baseUrl}|${email}`;
-  if (!secretOverride && loginCache.has(cacheKey)) {
+  if (!password && loginCache.has(cacheKey)) {
     return loginCache.get(cacheKey);
   }
-  const user = DEMO_USERS.find((u) => u.email === email);
-  const totp = generateTotpCode(secretOverride || user.totp_secret);
-  const body = new URLSearchParams({
-    email,
-    password: 'SM-Staff-2026!',
-    totp_code: totp,
-  });
+  const body = new URLSearchParams({ email, password: password || 'SM-Staff-2026!' });
   const res = await fetch(`${baseUrl}/admin/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -75,7 +72,7 @@ async function loginAs(baseUrl, email, secretOverride = null) {
   const html = await dashRes.text();
   const csrfMatch = html.match(/data-csrf="([^"]+)"/);
   const result = { cookie, csrf: csrfMatch ? csrfMatch[1] : '' };
-  if (!secretOverride) loginCache.set(cacheKey, result);
+  if (!password) loginCache.set(cacheKey, result);
   return result;
 }
 
@@ -574,23 +571,21 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     const nowIso = new Date().toISOString();
 
     // Seed a second Hiring Owner and second Hiring Reviewer who are NOT assigned to the earlier job
-    const ho2Secret = 'JBSWY3DPEHPK3PXQ';
-    const hr2Secret = 'KRSXG5CTMVRXEZLV';
     await db.prepare(
       `INSERT INTO users (user_id, email, full_name, password_hash, role, extra_roles_json, totp_secret, mfa_enabled, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, '[]', ?, 1, 1, ?, ?)`
-    ).run('usr-hiring-owner-02', 'hiring2@smiaz.local', 'Other Hiring Owner', hashPassword('SM-Staff-2026!'), ROLES.HIRING_OWNER, ho2Secret, nowIso, nowIso);
+       VALUES (?, ?, ?, ?, ?, '[]', '', 0, 1, ?, ?)`
+    ).run('usr-hiring-owner-02', 'hiring2@smiaz.local', 'Other Hiring Owner', hashPassword('SM-Staff-2026!'), ROLES.HIRING_OWNER, nowIso, nowIso);
     await db.prepare(
       `INSERT INTO users (user_id, email, full_name, password_hash, role, extra_roles_json, totp_secret, mfa_enabled, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, '[]', ?, 1, 1, ?, ?)`
-    ).run('usr-hiring-reviewer-02', 'reviewer2@smiaz.local', 'Unassigned Reviewer', hashPassword('SM-Staff-2026!'), ROLES.HIRING_REVIEWER, hr2Secret, nowIso, nowIso);
+       VALUES (?, ?, ?, ?, ?, '[]', '', 0, 1, ?, ?)`
+    ).run('usr-hiring-reviewer-02', 'reviewer2@smiaz.local', 'Unassigned Reviewer', hashPassword('SM-Staff-2026!'), ROLES.HIRING_REVIEWER, nowIso, nowIso);
 
     const existingJob = await db.prepare(`SELECT * FROM jobs WHERE slug = 'maintenance-tech-phoenix'`).get();
     const existingApp = await db.prepare(`SELECT * FROM applications WHERE requisition_id = ?`).get(existingJob.requisition_id);
     const existingAtt = await db.prepare(`SELECT * FROM application_attachments WHERE application_id = ?`).get(existingApp.application_id);
 
-    const ho2 = await loginAs(baseUrl, 'hiring2@smiaz.local', ho2Secret);
-    const hr2 = await loginAs(baseUrl, 'reviewer2@smiaz.local', hr2Secret);
+    const ho2 = await loginAs(baseUrl, 'hiring2@smiaz.local');
+    const hr2 = await loginAs(baseUrl, 'reviewer2@smiaz.local');
 
     // 1. Unassigned Hiring Owner CANNOT see other owner's job/application in /admin/jobs or direct URL ?app=...
     const ho2List = await (await fetch(`${baseUrl}/admin/jobs`, { headers: { Cookie: ho2.cookie } })).text();
@@ -982,69 +977,61 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     assert.ok(created.user_id);
     assert.equal(created.totp_secret, undefined);
     assert.equal('totp_secret' in created, false);
-    assert.equal(created.mfa_enrolled, false);
+    assert.equal('mfa_enrolled' in created, false);
 
-    // Issue authorized single-use first-time MFA setup link & enroll via /admin/mfa-setup
-    const tokenIssueRes = await fetch(`${baseUrl}/admin/api/users/${created.user_id}/mfa-recovery-token`, {
+    // The new user signs in with email + password only.
+    const firstLogin = await fetch(`${baseUrl}/admin/login`, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ email: 'ops.staff@smiaz.local', password: 'StrongPassword#2026' }),
+    });
+    assert.equal(firstLogin.status, 302);
+    assert.equal(firstLogin.headers.get('location'), '/admin/');
+
+    // Admin issues a single-use password reset link; the user chooses a new password through it.
+    const tokenIssueRes = await fetch(`${baseUrl}/admin/api/users/${created.user_id}/setup-link`, {
       method: 'POST',
       headers: { Cookie: admin.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': admin.csrf },
       body: JSON.stringify({ csrf_token: admin.csrf }),
     });
     assert.equal(tokenIssueRes.status, 200);
     const tokenIssueData = await tokenIssueRes.json();
-    assert.equal(tokenIssueData.purpose, 'first_time_enroll');
-    assert.ok(tokenIssueData.setup_url.startsWith('/admin/mfa-setup?token='));
+    assert.equal(tokenIssueData.purpose, 'password_reset');
+    assert.ok(tokenIssueData.setup_url.startsWith('/admin/account-setup?token='));
     const setupToken = new URL(tokenIssueData.setup_url, baseUrl).searchParams.get('token');
 
-    const mfaGetRes = await fetch(`${baseUrl}${tokenIssueData.setup_url}`);
-    assert.equal(mfaGetRes.status, 200);
-    const mfaGetHtml = await mfaGetRes.text();
-    const mfaCsrfCookie = (mfaGetRes.headers.getSetCookie?.() || [mfaGetRes.headers.get('set-cookie')])
-      .find((c) => c?.startsWith('sm_mfa_csrf='))
-      .split(';')[0];
-    const mfaStep1Csrf = mfaGetHtml.match(/name="csrf_token" value="([^"]+)"/)[1];
-
-    const mfaBeginRes = await fetch(`${baseUrl}/admin/mfa-setup`, {
+    const setupGet = await fetch(`${baseUrl}${tokenIssueData.setup_url}`);
+    assert.equal(setupGet.status, 200);
+    const setupHtml = await setupGet.text();
+    assert.ok(setupHtml.includes('Choose a new password'));
+    assert.ok(setupHtml.includes('ops.staff@smiaz.local'));
+    const setupCookie = (setupGet.headers.getSetCookie?.() || [setupGet.headers.get('set-cookie')]).find((c) => c?.startsWith('sm_setup_csrf=')).split(';')[0];
+    const setupCsrf = setupHtml.match(/name="csrf_token" value="([^"]+)"/)[1];
+    const setupPost = await fetch(`${baseUrl}/admin/account-setup`, {
       method: 'POST',
-      headers: { Cookie: mfaCsrfCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: mfaStep1Csrf,
-        step: 'begin',
-        email: 'ops.staff@smiaz.local',
-        password: 'StrongPassword#2026',
-        setup_token: setupToken,
-      }).toString(),
+      redirect: 'manual',
+      headers: { Cookie: setupCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ csrf_token: setupCsrf, token: setupToken, new_password: 'ResetViaLink!2026', confirm_password: 'ResetViaLink!2026' }).toString(),
     });
-    assert.equal(mfaBeginRes.status, 200);
-    const mfaStep2Html = await mfaBeginRes.text();
-    const enrolledManualSecret = mfaStep2Html.match(/<code[^>]*>([A-Z2-7 ]{16,})<\/code>/)[1].replace(/\s+/g, '');
-    const mfaStep2Csrf = mfaStep2Html.match(/name="csrf_token" value="([^"]+)"/)[1];
-    const mfaStep2Cookies = (mfaBeginRes.headers.getSetCookie?.() || [mfaBeginRes.headers.get('set-cookie')])
-      .map((c) => c.split(';')[0])
-      .join('; ');
+    assert.equal(setupPost.status, 302);
+    assert.equal(setupPost.headers.get('location'), '/admin/');
+    // The link works only once.
+    assert.equal((await fetch(`${baseUrl}${tokenIssueData.setup_url}`)).status, 403);
 
-    const mfaConfirmRes = await fetch(`${baseUrl}/admin/mfa-setup`, {
+    // The old password no longer works; the new one does.
+    const oldPw = await fetch(`${baseUrl}/admin/login`, {
       method: 'POST',
-      headers: { Cookie: mfaStep2Cookies, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: mfaStep2Csrf,
-        step: 'confirm',
-        totp_code: generateTotpCode(enrolledManualSecret),
-      }).toString(),
+      redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ email: 'ops.staff@smiaz.local', password: 'StrongPassword#2026' }),
     });
-    assert.equal(mfaConfirmRes.status, 200);
-    assert.ok((await mfaConfirmRes.text()).includes('Google Authenticator Enrolled'));
-
-    // Log in as new user with newly enrolled MFA TOTP
+    assert.equal(oldPw.status, 401);
     const loginResp = await fetch(`${baseUrl}/admin/login`, {
       method: 'POST',
       redirect: 'manual',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        email: 'ops.staff@smiaz.local',
-        password: 'StrongPassword#2026',
-        totp_code: generateTotpCode(enrolledManualSecret),
-      }),
+      body: new URLSearchParams({ email: 'ops.staff@smiaz.local', password: 'ResetViaLink!2026' }),
     });
     assert.equal(loginResp.status, 302);
     const staffCookie = loginResp.headers.get('set-cookie').split(';')[0];
@@ -1103,7 +1090,9 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     assert.ok(overviewHtml.includes('Live Public Pages'));
     assert.ok(overviewHtml.includes('Pages In Review'));
     assert.equal(overviewHtml.includes('Expiring Schedules'), false);
-    assert.ok(overviewHtml.includes('My Role Scope'));
+    // The role-scope accordion and raw audit table were removed from the dashboard (simplified UI).
+    assert.equal(overviewHtml.includes('My Role Scope'), false);
+    assert.equal(overviewHtml.includes('Recent Non-Hiring Activity'), false);
     const pubForOverview = await loginAs(baseUrl, 'publisher@smiaz.local');
     const pubOverviewHtml = await (await fetch(`${baseUrl}/admin/`, { headers: { Cookie: pubForOverview.cookie } })).text();
     assert.ok(pubOverviewHtml.includes('Expiring Schedules'));
@@ -1150,7 +1139,6 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
       body: new URLSearchParams({
         email: 'ops.staff@smiaz.local',
         password: 'UpdatedPass!2026',
-        totp_code: generateTotpCode(enrolledManualSecret),
       }),
     });
     assert.equal(reLoginResp.status, 302);
@@ -1169,8 +1157,9 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     assert.ok(projectsFilteredHtml.includes('id="prj-q"'));
 
     const leadsQueuesHtml = await (await fetch(`${baseUrl}/admin/leads?tab=queues`, { headers: { Cookie: admin.cookie } })).text();
-    assert.ok(leadsQueuesHtml.includes('Freshsales CRM Delivery Queue'));
-    assert.ok(leadsQueuesHtml.includes('M365 Notification Dispatch Queue'));
+    // /admin/leads now redirects to the internal CRM (/admin/crm/queues)
+    assert.ok(leadsQueuesHtml.includes('Freshsales delivery history'));
+    assert.ok(leadsQueuesHtml.includes('Email notification queue'));
   });
 
   await t.test('PHASE-3-JOBS: Vacancy edit, Phoenix schedule evaluation, applicant search/pagination & resume replace/delete', async () => {
@@ -2015,12 +2004,9 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
   });
 
   await t.test('PHASE-4-RBAC: Granular 7-role matrix, multi-role reviewer fix, last_login_at, Return to Draft & escalation audit', async () => {
-    const { resetRateLimitBuckets, syncAuthPolicyState } = await import('../src/services/auth.js');
-    const prevMfaFlag = process.env.ADMIN_MFA_REQUIRED;
-    process.env.ADMIN_MFA_REQUIRED = 'true';
+    const { resetRateLimitBuckets } = await import('../src/services/auth.js');
     resetRateLimitBuckets();
     loginCache.clear();
-    await syncAuthPolicyState(db);
 
     try {
       const admin = await loginAs(baseUrl, 'admin@smiaz.local');
@@ -2174,428 +2160,186 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
         body: JSON.stringify({ csrf_token: admin.csrf, role: 'Analyst', extra_roles: [] }),
       });
     } finally {
-      if (prevMfaFlag === undefined) delete process.env.ADMIN_MFA_REQUIRED;
-      else process.env.ADMIN_MFA_REQUIRED = prevMfaFlag;
       loginCache.clear();
     }
   });
 
-  await t.test('MFA-ENROLL-01: First-time Google Authenticator enrollment denies unauthorized callers and enforces password + TOTP', async () => {
-    const prevMfaFlag = process.env.ADMIN_MFA_REQUIRED;
-    process.env.ADMIN_MFA_REQUIRED = 'true';
-    loginCache.clear();
-    try {
-      const { issueMfaSetupToken, syncAuthPolicyState } = await import('../src/services/auth.js');
-      await syncAuthPolicyState(db);
-      const editor = await loginAs(baseUrl, 'editor@smiaz.local');
-
-    // Prepare an un-enrolled staff/admin state on usr-admin-01 for first-time enrollment verification
-    await db
-      .prepare(`UPDATE users SET mfa_enrolled = 0, mfa_enrolled_at = NULL, mfa_pending_secret = NULL WHERE user_id = 'usr-admin-01'`)
-      .run();
-
-    // 1. Visiting GET /admin/mfa-setup unauthenticated NEVER reveals QR code or secret
-    const getUnauth = await fetch(`${baseUrl}/admin/mfa-setup`);
-    assert.equal(getUnauth.status, 200);
-    const getUnauthHtml = await getUnauth.text();
-    assert.equal(getUnauthHtml.includes('data:image/svg+xml;base64,'), false);
-    assert.equal(getUnauthHtml.includes('JBSWY3DPEHPK3PXP'), false);
-    const setupCsrfCookie = (getUnauth.headers.getSetCookie?.() || [getUnauth.headers.get('set-cookie')]).find((c) => c?.startsWith('sm_mfa_csrf=')).split(';')[0];
-    const formCsrf = getUnauthHtml.match(/name="csrf_token" value="([^"]+)"/)[1];
-
-    // 2. Unauthorized attempt WITHOUT token/session (even with valid password!) MUST BE DENIED (403)
-    const unauthBegin = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: setupCsrfCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: formCsrf,
-        step: 'begin',
-        email: 'admin@smiaz.local',
-        password: 'SM-Staff-2026!',
-      }).toString(),
-    });
-    assert.equal(unauthBegin.status, 403);
-    const unauthRow = await db.prepare(`SELECT mfa_enrolled, mfa_pending_secret FROM users WHERE user_id = 'usr-admin-01'`).get();
-    assert.equal(unauthRow.mfa_enrolled, 0);
-    assert.equal(unauthRow.mfa_pending_secret, null);
-
-    // 3. Non-admin staff CANNOT issue recovery/setup links (403 Forbidden)
-    const nonAdminIssue = await fetch(`${baseUrl}/admin/api/users/usr-admin-01/mfa-recovery-token`, {
-      method: 'POST',
-      headers: { Cookie: editor.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': editor.csrf },
-      body: JSON.stringify({ csrf_token: editor.csrf }),
-    });
-    assert.equal(nonAdminIssue.status, 403);
-
-    // 4. Forged/invalid setup token is rejected (403)
-    const forgedGet = await fetch(`${baseUrl}/admin/mfa-setup?token=forged-invalid-token-1234567890`);
-    assert.equal(forgedGet.status, 403);
-
-    // 5. Issue single-use authorized first-time enrollment token & verify raw token is hashed in DB
-    const issued = await issueMfaSetupToken(db, {
-      userId: 'usr-admin-01',
-      purpose: 'first_time_enroll',
-      issuedBy: 'operator-cli',
-      ttlMinutes: 15,
-    });
-    assert.equal(issued.ok, true);
-    const tokenDbRow = await db.prepare('SELECT token_hash, used_at FROM mfa_recovery_tokens WHERE token_id = ?').get(issued.tokenId);
-    assert.notEqual(tokenDbRow.token_hash, issued.rawToken);
-    assert.equal(tokenDbRow.used_at, null);
-
-    const tokenGet = await fetch(`${baseUrl}/admin/mfa-setup?token=${encodeURIComponent(issued.rawToken)}`);
-    assert.equal(tokenGet.status, 200);
-    const tokenGetHtml = await tokenGet.text();
-    assert.equal(tokenGetHtml.includes('data:image/svg+xml;base64,'), false);
-    const step1CsrfCookie = (tokenGet.headers.getSetCookie?.() || [tokenGet.headers.get('set-cookie')]).find((c) => c?.startsWith('sm_mfa_csrf=')).split(';')[0];
-    const step1Csrf = tokenGetHtml.match(/name="csrf_token" value="([^"]+)"/)[1];
-
-    // 6. Wrong password fails identity verification (401) without revealing QR
-    const wrongPassRes = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: step1CsrfCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: step1Csrf,
-        step: 'begin',
-        email: 'admin@smiaz.local',
-        password: 'WrongPassword!123',
-        setup_token: issued.rawToken,
-      }).toString(),
-    });
-    assert.equal(wrongPassRes.status, 401);
-    const step1RetryCsrfCookie = (wrongPassRes.headers.getSetCookie?.() || [wrongPassRes.headers.get('set-cookie')]).find((c) => c?.startsWith('sm_mfa_csrf=')).split(';')[0];
-    const step1RetryHtml = await wrongPassRes.text();
-    const step1RetryCsrf = step1RetryHtml.match(/name="csrf_token" value="([^"]+)"/)[1];
-
-    // 7. Correct password reveals QR SVG data URI + formatted manual setup key & stores encrypted pending secret
-    const beginOkRes = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: step1RetryCsrfCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: step1RetryCsrf,
-        step: 'begin',
-        email: 'admin@smiaz.local',
-        password: 'SM-Staff-2026!',
-        setup_token: issued.rawToken,
-      }).toString(),
-    });
-    assert.equal(beginOkRes.status, 200);
-    const step2Html = await beginOkRes.text();
-    assert.ok(step2Html.includes('data:image/svg+xml;base64,'));
-    const secretMatch = step2Html.match(/<code[^>]*>([A-Z2-7 ]{16,})<\/code>/);
-    assert.ok(secretMatch);
-    const enrolledManualSecret = secretMatch[1].replace(/\s+/g, '');
-    const step2Csrf = step2Html.match(/name="csrf_token" value="([^"]+)"/)[1];
-    const step2Cookies = (beginOkRes.headers.getSetCookie?.() || [beginOkRes.headers.get('set-cookie')])
-      .map((c) => c.split(';')[0])
-      .join('; ');
-
-    const dbPendingRow = await db.prepare(`SELECT mfa_pending_secret FROM users WHERE user_id = 'usr-admin-01'`).get();
-    assert.ok(dbPendingRow.mfa_pending_secret.startsWith('enc:v1:'));
-
-    // 8. Wrong TOTP code fails confirmation (422) and leaves token unconsumed
-    const badTotpRes = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: step2Cookies, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: step2Csrf,
-        step: 'confirm',
-        totp_code: '000000',
-      }).toString(),
-    });
-    assert.equal(badTotpRes.status, 422);
-
-    // 9. Valid 6-digit TOTP code activates encrypted secret, consumes token, issues session & recovery codes
-    const validTotp = generateTotpCode(enrolledManualSecret);
-    const confirmOkRes = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: step2Cookies, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: step2Csrf,
-        step: 'confirm',
-        totp_code: validTotp,
-      }).toString(),
-    });
-    assert.equal(confirmOkRes.status, 200);
-    const completeHtml = await confirmOkRes.text();
-    assert.ok(completeHtml.includes('Google Authenticator Enrolled'));
-    const recCodeMatch = completeHtml.match(/[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{2}/);
-    assert.ok(recCodeMatch);
-    const savedRecoveryCode = recCodeMatch[0];
-
-    const enrolledSessionCookie = (confirmOkRes.headers.getSetCookie?.() || [confirmOkRes.headers.get('set-cookie')])
-      .find((c) => c?.startsWith('sm_staff_session='))
-      .split(';')[0];
-    assert.ok(enrolledSessionCookie);
-
-    // Replaying the same single-use token is now rejected (403)
-    const replayTokenGet = await fetch(`${baseUrl}/admin/mfa-setup?token=${encodeURIComponent(issued.rawToken)}`);
-    assert.equal(replayTokenGet.status, 403);
-
-    // Verify encrypted DB state + dashboard session persistence
-    const updatedUserRow = await db.prepare(`SELECT totp_secret, mfa_enrolled, mfa_pending_secret, recovery_codes_json FROM users WHERE user_id = 'usr-admin-01'`).get();
-    assert.equal(updatedUserRow.mfa_enrolled, 1);
-    assert.equal(updatedUserRow.mfa_pending_secret, null);
-    assert.ok(updatedUserRow.totp_secret.startsWith('enc:v1:'));
-    assert.equal(updatedUserRow.recovery_codes_json.includes(savedRecoveryCode.replace(/-/g, '')), false);
-
-    const dashAfterEnroll = await fetch(`${baseUrl}/admin/`, { headers: { Cookie: enrolledSessionCookie }, redirect: 'manual' });
-    assert.equal(dashAfterEnroll.status, 200);
-    const dashHtml = await dashAfterEnroll.text();
-    const dashCsrf = dashHtml.match(/data-csrf="([^"]+)"/)[1];
-
-    // Logout & verify login succeeds ONLY with new Google Authenticator TOTP, rejecting old secret
-    await fetch(`${baseUrl}/admin/logout`, {
-      method: 'POST',
-      headers: { Cookie: enrolledSessionCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ csrf_token: dashCsrf }).toString(),
-    });
-    const freshLoginOk = await fetch(`${baseUrl}/admin/login`, {
-      method: 'POST',
-      redirect: 'manual',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        email: 'admin@smiaz.local',
-        password: 'SM-Staff-2026!',
-        totp_code: generateTotpCode(enrolledManualSecret),
-      }).toString(),
-    });
-    assert.equal(freshLoginOk.status, 302);
-    const freshCookie = freshLoginOk.headers.get('set-cookie').split(';')[0];
-
-    // Store recovery code & session cookie on db context via local variable check in MFA-RECOVER-02:
-    const recoverPageGet = await fetch(`${baseUrl}/admin/mfa-setup`);
-    const recCsrfCookie = (recoverPageGet.headers.getSetCookie?.() || [recoverPageGet.headers.get('set-cookie')]).find((c) => c?.startsWith('sm_mfa_csrf=')).split(';')[0];
-    const recFormCsrf = (await recoverPageGet.text()).match(/name="csrf_token" value="([^"]+)"/)[1];
-
-    // MFA-RECOVER-02: Recover using password + single-use recovery code -> rotates secret, invalidates old sessions, blocks code reuse
-    const recBeginRes = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: recCsrfCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: recFormCsrf,
-        step: 'begin',
-        email: 'admin@smiaz.local',
-        password: 'SM-Staff-2026!',
-        recovery_code: savedRecoveryCode,
-      }).toString(),
-    });
-    assert.equal(recBeginRes.status, 200);
-    const recStep2Html = await recBeginRes.text();
-    const recSecret = recStep2Html.match(/<code[^>]*>([A-Z2-7 ]{16,})<\/code>/)[1].replace(/\s+/g, '');
-    assert.notEqual(recSecret, enrolledManualSecret);
-    const recStep2Csrf = recStep2Html.match(/name="csrf_token" value="([^"]+)"/)[1];
-    const recStep2Cookies = (recBeginRes.headers.getSetCookie?.() || [recBeginRes.headers.get('set-cookie')])
-      .map((c) => c.split(';')[0])
-      .join('; ');
-
-    const recConfirmRes = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: recStep2Cookies, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: recStep2Csrf,
-        step: 'confirm',
-        totp_code: generateTotpCode(recSecret),
-      }).toString(),
-    });
-    assert.equal(recConfirmRes.status, 200);
-
-    // Prior session MUST be revoked after MFA recovery!
-    const oldSessAfterRec = await fetch(`${baseUrl}/admin/`, { headers: { Cookie: freshCookie }, redirect: 'manual' });
-    assert.equal(oldSessAfterRec.status, 302);
-
-    // Reusing the same recovery code MUST be rejected!
-    const recReuseGet = await fetch(`${baseUrl}/admin/mfa-setup`);
-    const reuseCsrfCookie = (recReuseGet.headers.getSetCookie?.() || [recReuseGet.headers.get('set-cookie')]).find((c) => c?.startsWith('sm_mfa_csrf=')).split(';')[0];
-    const reuseCsrf = (await recReuseGet.text()).match(/name="csrf_token" value="([^"]+)"/)[1];
-    const reuseRes = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: reuseCsrfCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: reuseCsrf,
-        step: 'begin',
-        email: 'admin@smiaz.local',
-        password: 'SM-Staff-2026!',
-        recovery_code: savedRecoveryCode,
-      }).toString(),
-    });
-    assert.equal(reuseRes.status, 403);
-
-    // Platform Admin can issue a recovery link for another enrolled user via dashboard API
-    const newSessionCookie = (recConfirmRes.headers.getSetCookie?.() || [recConfirmRes.headers.get('set-cookie')])
-      .find((c) => c?.startsWith('sm_staff_session='))
-      .split(';')[0];
-    const newDashHtml = await (await fetch(`${baseUrl}/admin/`, { headers: { Cookie: newSessionCookie } })).text();
-    const newAdminCsrf = newDashHtml.match(/data-csrf="([^"]+)"/)[1];
-    const adminIssueLinkRes = await fetch(`${baseUrl}/admin/api/users/usr-editor-01/mfa-recovery-token`, {
-      method: 'POST',
-      headers: { Cookie: newSessionCookie, 'Content-Type': 'application/json', 'X-CSRF-Token': newAdminCsrf },
-      body: JSON.stringify({ csrf_token: newAdminCsrf }),
-    });
-    assert.equal(adminIssueLinkRes.status, 200);
-    const adminIssueLinkJson = await adminIssueLinkRes.json();
-    assert.ok(adminIssueLinkJson.setup_url.startsWith('/admin/mfa-setup?token='));
-    } finally {
-      if (prevMfaFlag === undefined) delete process.env.ADMIN_MFA_REQUIRED;
-      else process.env.ADMIN_MFA_REQUIRED = prevMfaFlag;
-      loginCache.clear();
-    }
-  });
-
-  await t.test('AUTH-MFA-FLAG-01: Configurable ADMIN_MFA_REQUIRED supports password-only login, UI toggle, RBAC, expiry & session invalidation', async () => {
-    const prevMfaFlag = process.env.ADMIN_MFA_REQUIRED;
-    const { resetRateLimitBuckets, syncAuthPolicyState } = await import('../src/services/auth.js');
-    const { generateUuid } = await import('../src/lib/crypto.js');
+  await t.test('AUTH-01: Email + password only (no MFA), lockout, rate limit, sessions, setup links and no MFA endpoints', async () => {
+    const { resetRateLimitBuckets, LOGIN_LOCKOUT } = await import('../src/services/auth.js');
+    const { hashPassword } = await import('../src/lib/crypto.js');
+    const { ROLES } = await import('../src/config.js');
     resetRateLimitBuckets();
-    loginCache.clear();
+    const form = (o) => ({ method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(o).toString() });
+    const NO_MFA = /\b(MFA|TOTP|two-step|two-factor|2FA|authenticator|recovery code)/i;
 
-    try {
-      // Phase A: ADMIN_MFA_REQUIRED=false -> Email + Password only
-      process.env.ADMIN_MFA_REQUIRED = 'false';
-      await syncAuthPolicyState(db);
+    // 1. Login page: branding, email, password, show/hide, Sign in. Nothing else, and no MFA wording.
+    const loginHtml = await (await fetch(`${baseUrl}/admin/login`)).text();
+    assert.ok(loginHtml.includes('Service Maintenance'));
+    assert.ok(loginHtml.includes('name="email"'));
+    assert.ok(loginHtml.includes('name="password"'));
+    assert.ok(loginHtml.includes('data-toggle-password="login-pass"'));
+    assert.ok(loginHtml.includes('>Sign in</button>'));
+    assert.equal((loginHtml.match(/<input /g) || []).length, 2, 'only email and password inputs');
+    assert.equal(NO_MFA.test(loginHtml.replace(/<[^>]*>/g, ' ')), false);
+    assert.equal(loginHtml.includes('SM-Staff-2026'), false);
 
-      const loginPageRes = await fetch(`${baseUrl}/admin/login`);
-      assert.equal(loginPageRes.status, 200);
-      const loginHtml = await loginPageRes.text();
-      assert.equal(loginHtml.includes('id="login-totp"'), false);
-      assert.equal(loginHtml.includes('name="totp_code"'), false);
-      assert.equal(loginHtml.includes('SM-Staff-2026'), false);
-      assert.equal(loginHtml.includes('JBSWY3DPEHPK3PXP'), false);
-      assert.ok(loginHtml.includes('Email & Password'));
-
-      // Wrong password rejected (401)
-      const badPassRes = await fetch(`${baseUrl}/admin/login`, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ email: 'editor@smiaz.local', password: 'WrongPassword#999' }).toString(),
-      });
-      assert.equal(badPassRes.status, 401);
-
-      // Valid Email + Password login WITHOUT totp_code succeeds + preserves MFA DB fields
-      const beforeEditorRow = await db.prepare('SELECT totp_secret, mfa_enabled, mfa_enrolled FROM users WHERE user_id = ?').get('usr-editor-01');
-      const pwLoginRes = await fetch(`${baseUrl}/admin/login`, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ email: 'editor@smiaz.local', password: 'SM-Staff-2026!' }).toString(),
-      });
-      assert.equal(pwLoginRes.status, 302);
-      const setCookieRaw = pwLoginRes.headers.get('set-cookie');
-      assert.ok(setCookieRaw.includes('HttpOnly'));
-      const pwSessionCookie = setCookieRaw.split(';')[0];
-      const pwSid = decodeURIComponent(pwSessionCookie.split('=')[1]);
-      const sessRow = await db.prepare('SELECT mfa_verified FROM sessions WHERE session_id = ?').get(pwSid);
-      assert.equal(sessRow.mfa_verified, 0);
-
-      // Dashboard access, RBAC, and CSRF still strictly enforced
-      const editorDashRes = await fetch(`${baseUrl}/admin/`, { headers: { Cookie: pwSessionCookie } });
-      assert.equal(editorDashRes.status, 200);
-      const editorDashHtml = await editorDashRes.text();
-      assert.ok(editorDashHtml.includes('ADMIN_MFA_REQUIRED=false'));
-      const editorCsrf = editorDashHtml.match(/data-csrf="([^"]+)"/)[1];
-
-      const rbacDenyRes = await fetch(`${baseUrl}/admin/settings`, { headers: { Cookie: pwSessionCookie } });
-      assert.equal(rbacDenyRes.status, 403);
-
-      const csrfDenyRes = await fetch(`${baseUrl}/admin/api/users/usr-editor-01/revoke-sessions`, {
-        method: 'POST',
-        headers: { Cookie: pwSessionCookie, 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      });
-      assert.equal(csrfDenyRes.status, 403);
-
-      const afterEditorRow = await db.prepare('SELECT totp_secret, mfa_enabled, mfa_enrolled FROM users WHERE user_id = ?').get('usr-editor-01');
-      assert.deepEqual(afterEditorRow, beforeEditorRow);
-
-      // Expired session check
-      const expSid = `exp-${generateUuid()}`;
-      await db
-        .prepare(
-          `INSERT INTO sessions (session_id, user_id, csrf_token, mfa_verified, expires_at, created_at, ip_hash)
-           VALUES (?, 'usr-editor-01', 'c1', 0, ?, ?, 'h')`
-        )
-        .run(expSid, new Date(Date.now() - 60_000).toISOString(), new Date().toISOString());
-      const expRes = await fetch(`${baseUrl}/admin/`, {
-        headers: { Cookie: `sm_staff_session=${expSid}` },
-        redirect: 'manual',
-      });
-      assert.equal(expRes.status, 302);
-
-      // Logout clears session cleanly
-      const logoutRes = await fetch(`${baseUrl}/admin/logout`, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { Cookie: pwSessionCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ csrf_token: editorCsrf }).toString(),
-      });
-      assert.equal(logoutRes.status, 302);
-      const afterLogoutDash = await fetch(`${baseUrl}/admin/`, { headers: { Cookie: pwSessionCookie }, redirect: 'manual' });
-      assert.equal(afterLogoutDash.status, 302);
-
-      // Create another password-only session BEFORE flipping policy to true
-      const preToggleLogin = await fetch(`${baseUrl}/admin/login`, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ email: 'editor@smiaz.local', password: 'SM-Staff-2026!' }).toString(),
-      });
-      const preToggleCookie = preToggleLogin.headers.get('set-cookie').split(';')[0];
-
-      // Phase B: Re-enable ADMIN_MFA_REQUIRED=true -> MUST invalidate old password-only session and require TOTP!
-      process.env.ADMIN_MFA_REQUIRED = 'true';
-      const policyUp = await syncAuthPolicyState(db);
-      assert.equal(policyUp.changed, true);
-
-      const oldPwSessBlocked = await fetch(`${baseUrl}/admin/`, { headers: { Cookie: preToggleCookie }, redirect: 'manual' });
-      assert.equal(oldPwSessBlocked.status, 302);
-
-      const mfaLoginHtml = await (await fetch(`${baseUrl}/admin/login`)).text();
-      assert.ok(mfaLoginHtml.includes('id="login-totp"'));
-      assert.ok(mfaLoginHtml.includes('name="totp_code"'));
-
-      const pwOnlyBlocked = await fetch(`${baseUrl}/admin/login`, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ email: 'editor@smiaz.local', password: 'SM-Staff-2026!' }).toString(),
-      });
-      assert.equal(pwOnlyBlocked.status, 401);
-
-      // Re-enabled MFA accepts existing preserved TOTP secret without re-provisioning
-      const mfaLoginOk = await fetch(`${baseUrl}/admin/login`, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({
-          email: 'editor@smiaz.local',
-          password: 'SM-Staff-2026!',
-          totp_code: generateTotpCode('KRSXG5CTMVRXEZLU'),
-        }).toString(),
-      });
-      assert.equal(mfaLoginOk.status, 302);
-      const mfaSessCookie = mfaLoginOk.headers.get('set-cookie').split(';')[0];
-      const mfaDashOk = await fetch(`${baseUrl}/admin/`, { headers: { Cookie: mfaSessCookie } });
-      assert.equal(mfaDashOk.status, 200);
-
-      // Phase C: Policy flip true -> false ALSO invalidates old MFA sessions cleanly and records audit log
-      process.env.ADMIN_MFA_REQUIRED = 'false';
-      const policyDown = await syncAuthPolicyState(db);
-      assert.equal(policyDown.changed, true);
-
-      const oldMfaSessBlocked = await fetch(`${baseUrl}/admin/`, { headers: { Cookie: mfaSessCookie }, redirect: 'manual' });
-      assert.equal(oldMfaSessBlocked.status, 302);
-
-      const policyAudit = await db
-        .prepare(`SELECT action, details_json FROM audit_log WHERE domain = 'auth' AND action = 'auth_policy_changed' ORDER BY created_at DESC LIMIT 1`)
-        .get();
-      assert.ok(policyAudit);
-      assert.ok(policyAudit.details_json.includes('"sessions_invalidated":true'));
-    } finally {
-      if (prevMfaFlag === undefined) delete process.env.ADMIN_MFA_REQUIRED;
-      else process.env.ADMIN_MFA_REQUIRED = prevMfaFlag;
-      loginCache.clear();
+    // 2. No MFA endpoints remain.
+    assert.equal((await fetch(`${baseUrl}/admin/mfa-setup`, { redirect: 'manual' })).status, 302, 'unauthenticated: treated as any unknown admin URL');
+    const admin = await loginAs(baseUrl, 'admin@smiaz.local');
+    assert.equal((await fetch(`${baseUrl}/admin/mfa-setup`, { headers: { Cookie: admin.cookie } })).status, 404);
+    const oldTokenRes = await fetch(`${baseUrl}/admin/api/users/usr-editor-01/mfa-recovery-token`, {
+      method: 'POST',
+      headers: { Cookie: admin.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': admin.csrf },
+      body: JSON.stringify({ csrf_token: admin.csrf }),
+    });
+    assert.equal(oldTokenRes.status, 404);
+    for (const page of ['/admin/', '/admin/users', '/admin/users?tab=roles', '/admin/settings?section=system', '/admin/users?tab=directory&user=usr-editor-01']) {
+      const html = await (await fetch(`${baseUrl}${page}`, { headers: { Cookie: admin.cookie } })).text();
+      // Visible text only: random tokens in attributes (CSRF, ids) must not cause false matches.
+      const visible = html.replace(/<(script|style)[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]*>/g, ' ');
+      assert.equal(NO_MFA.test(visible), false, `no MFA wording on ${page}: ${(visible.match(NO_MFA) || [])[0]}`);
     }
+
+    // 3. Failed sign-ins: same generic message for unknown accounts and wrong passwords; all are audited.
+    const unknown = await fetch(`${baseUrl}/admin/login`, form({ email: 'nobody@smiaz.local', password: 'whatever-123' }));
+    const wrong = await fetch(`${baseUrl}/admin/login`, form({ email: 'editor@smiaz.local', password: 'wrong-password' }));
+    assert.equal(unknown.status, 401);
+    assert.equal(wrong.status, 401);
+    assert.ok((await unknown.text()).includes('Invalid email or password.'));
+    assert.ok((await wrong.text()).includes('Invalid email or password.'));
+    const empty = await fetch(`${baseUrl}/admin/login`, form({ email: '', password: '' }));
+    assert.equal(empty.status, 400);
+    const failures = await db.prepare(`SELECT COUNT(*) AS c FROM audit_log WHERE action = 'login_failed'`).get();
+    assert.ok(Number(failures.c) >= 2);
+    const failRow = await db.prepare(`SELECT * FROM audit_log WHERE action = 'login_failed' ORDER BY created_at DESC LIMIT 1`).get();
+    assert.equal(String(failRow.details_json).includes('wrong-password'), false, 'passwords never logged');
+    assert.equal(String(failRow.object_id).includes('@'), false, 'email stored hashed in the lockout key');
+
+    // 4. Successful sign-in: HttpOnly SameSite cookie, redirect to the dashboard; /admin/login then redirects too.
+    resetRateLimitBuckets();
+    const ok = await fetch(`${baseUrl}/admin/login`, form({ email: 'analyst@smiaz.local', password: 'SM-Staff-2026!' }));
+    assert.equal(ok.status, 302);
+    assert.equal(ok.headers.get('location'), '/admin/');
+    const setCookie = ok.headers.get('set-cookie');
+    assert.ok(setCookie.includes('HttpOnly') && setCookie.includes('SameSite=Lax'));
+    const analystCookie = setCookie.split(';')[0];
+    const again = await fetch(`${baseUrl}/admin/login`, { headers: { Cookie: analystCookie }, redirect: 'manual' });
+    assert.equal(again.status, 302);
+    assert.equal(again.headers.get('location'), '/admin/');
+    assert.equal((await fetch(`${baseUrl}/admin/users`, { headers: { Cookie: analystCookie } })).status, 403, 'RBAC unchanged');
+
+    // 5. Per-account lockout after repeated wrong passwords (durable, survives the in-memory IP limiter).
+    const nowIso = new Date().toISOString();
+    await db
+      .prepare(
+        `INSERT INTO users (user_id, email, full_name, password_hash, role, extra_roles_json, totp_secret, mfa_enabled, active, created_at, updated_at)
+         VALUES ('usr-lockout-01', 'lockout@smiaz.local', 'Lockout Test', ?, ?, '[]', '', 0, 1, ?, ?)`
+      )
+      .run(hashPassword('Correct-Pass-2026'), ROLES.ANALYST, nowIso, nowIso);
+    for (let i = 0; i < LOGIN_LOCKOUT.maxFailures; i += 1) {
+      resetRateLimitBuckets();
+      assert.equal((await fetch(`${baseUrl}/admin/login`, form({ email: 'lockout@smiaz.local', password: `bad-${i}` }))).status, 401);
+    }
+    resetRateLimitBuckets();
+    const locked = await fetch(`${baseUrl}/admin/login`, form({ email: 'lockout@smiaz.local', password: 'Correct-Pass-2026' }));
+    assert.equal(locked.status, 429, 'correct password refused while locked');
+    assert.ok((await locked.text()).includes('Too many failed sign-in attempts'));
+    assert.ok(await db.prepare(`SELECT 1 FROM audit_log WHERE action = 'login_locked'`).get());
+    // Other accounts are unaffected.
+    assert.equal((await fetch(`${baseUrl}/admin/login`, form({ email: 'reviewer@smiaz.local', password: 'SM-Staff-2026!' }))).status, 302);
+    // After the window passes the account works again.
+    await db.prepare(`UPDATE audit_log SET created_at = ? WHERE action = 'login_failed'`).run(new Date(Date.now() - (LOGIN_LOCKOUT.windowMinutes + 1) * 60_000).toISOString());
+    resetRateLimitBuckets();
+    assert.equal((await fetch(`${baseUrl}/admin/login`, form({ email: 'lockout@smiaz.local', password: 'Correct-Pass-2026' }))).status, 302);
+
+    // 6. Per-IP burst limit.
+    resetRateLimitBuckets();
+    const statuses = [];
+    for (let i = 0; i < 16; i += 1) statuses.push((await fetch(`${baseUrl}/admin/login`, form({ email: `burst${i}@smiaz.local`, password: 'x-x-x-x-x' }))).status);
+    assert.equal(statuses[15], 429);
+    resetRateLimitBuckets();
+
+    // 7. Sessions: expiry, logout (CSRF required), and access after logout.
+    const exp = await fetch(`${baseUrl}/admin/login`, form({ email: 'projects@smiaz.local', password: 'SM-Staff-2026!' }));
+    const expCookie = exp.headers.get('set-cookie').split(';')[0];
+    const sid = decodeURIComponent(expCookie.split('=')[1]);
+    await db.prepare('UPDATE sessions SET expires_at = ? WHERE session_id = ?').run(new Date(Date.now() - 1000).toISOString(), sid);
+    const expRes = await fetch(`${baseUrl}/admin/`, { headers: { Cookie: expCookie }, redirect: 'manual' });
+    assert.equal(expRes.status, 302);
+    assert.equal(await db.prepare('SELECT 1 FROM sessions WHERE session_id = ?').get(sid), undefined, 'expired session deleted');
+    const live = await fetch(`${baseUrl}/admin/login`, form({ email: 'projects@smiaz.local', password: 'SM-Staff-2026!' }));
+    const liveCookie = live.headers.get('set-cookie').split(';')[0];
+    const liveCsrf = (await (await fetch(`${baseUrl}/admin/`, { headers: { Cookie: liveCookie } })).text()).match(/data-csrf="([^"]+)"/)[1];
+    const noCsrfLogout = await fetch(`${baseUrl}/admin/logout`, { method: 'POST', headers: { Cookie: liveCookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: 'csrf_token=wrong', redirect: 'manual' });
+    assert.equal(noCsrfLogout.status, 403);
+    const logout = await fetch(`${baseUrl}/admin/logout`, { method: 'POST', headers: { Cookie: liveCookie, 'Content-Type': 'application/x-www-form-urlencoded' }, body: `csrf_token=${encodeURIComponent(liveCsrf)}`, redirect: 'manual' });
+    assert.equal(logout.status, 302);
+    assert.equal(logout.headers.get('location'), '/admin/login?signed_out=1');
+    assert.equal((await fetch(`${baseUrl}/admin/`, { headers: { Cookie: liveCookie }, redirect: 'manual' })).status, 302);
+    assert.ok((await (await fetch(`${baseUrl}/admin/login?signed_out=1`)).text()).includes('You have been signed out.'));
+
+    // 8. New staff set their own password through a single-use account setup link.
+    const created = await (
+      await fetch(`${baseUrl}/admin/api/users`, {
+        method: 'POST',
+        headers: { Cookie: admin.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': admin.csrf },
+        body: JSON.stringify({ csrf_token: admin.csrf, email: 'newhire.auth@smiaz.local', full_name: 'New Hire', role: 'Analyst', onboarding_mode: 'manual' }),
+      })
+    ).json();
+    assert.ok(created.setup_url.startsWith('/admin/account-setup?token='));
+    const token = new URL(created.setup_url, baseUrl).searchParams.get('token');
+    const page = await fetch(`${baseUrl}${created.setup_url}`);
+    const pageHtml = await page.text();
+    assert.equal(page.status, 200);
+    assert.ok(pageHtml.includes('Set up your account'));
+    assert.equal(NO_MFA.test(pageHtml.replace(/<[^>]*>/g, ' ')), false);
+    const cookie = (page.headers.getSetCookie?.() || [page.headers.get('set-cookie')]).find((c) => c?.startsWith('sm_setup_csrf=')).split(';')[0];
+    const csrf = pageHtml.match(/name="csrf_token" value="([^"]+)"/)[1];
+    const post = (body, ck = cookie) => fetch(`${baseUrl}/admin/account-setup`, { ...form(body), headers: { Cookie: ck, 'Content-Type': 'application/x-www-form-urlencoded' } });
+    assert.equal((await post({ csrf_token: 'forged', token, new_password: 'NewHire-Pass-2026', confirm_password: 'NewHire-Pass-2026' })).status, 403, 'CSRF checked');
+    assert.equal((await post({ csrf_token: csrf, token, new_password: 'short', confirm_password: 'short' })).status, 422);
+    assert.equal((await post({ csrf_token: csrf, token, new_password: 'NewHire-Pass-2026', confirm_password: 'Different-2026!' })).status, 422);
+    const setupOk = await post({ csrf_token: csrf, token, new_password: 'NewHire-Pass-2026', confirm_password: 'NewHire-Pass-2026' });
+    assert.equal(setupOk.status, 302);
+    assert.equal(setupOk.headers.get('location'), '/admin/');
+    assert.equal((await post({ csrf_token: csrf, token, new_password: 'Another-Pass-2026', confirm_password: 'Another-Pass-2026' })).status, 403, 'single use');
+    assert.equal((await fetch(`${baseUrl}/admin/account-setup?token=${token}`)).status, 403);
+    assert.equal((await fetch(`${baseUrl}/admin/account-setup?token=not-a-real-token-value`)).status, 403);
+    resetRateLimitBuckets();
+    assert.equal((await fetch(`${baseUrl}/admin/login`, form({ email: 'newhire.auth@smiaz.local', password: 'NewHire-Pass-2026' }))).status, 302);
+    const setupAudit = await db.prepare(`SELECT 1 FROM audit_log WHERE action = 'account_setup_completed'`).get();
+    assert.ok(setupAudit);
+
+    // 9. Historical two-step sign-in audit entries stay in the database but never appear on screen.
+    const legacyRows = [
+      ['auth', 'mfa_enrollment_completed', 'user', 'usr-editor-01', '{"method":"totp"}'],
+      ['auth', 'mfa_setup_token_issued', 'mfa_recovery_token', 'usr-editor-01', '{}'],
+      ['auth', 'auth_policy_changed', 'auth_policy', 'global', '{"mfa_required":false,"sessions_invalidated":true}'],
+      ['auth', 'login_success', 'session', 'legacy-session-01', '{"mfa_required":false,"mfa_verified":false}'],
+      ['users', 'create_user', 'user', 'usr-editor-01', '{"role":"Content Editor","mfa_enrolled":false,"note":"MFA setup link issued"}'],
+    ];
+    const legacyTime = new Date().toISOString();
+    for (const [i, [domain, action, objectType, objectId, details]] of legacyRows.entries()) {
+      await db
+        .prepare(`INSERT INTO audit_log (audit_id, actor_id, actor_name, actor_role, domain, action, object_type, object_id, details_json, created_at) VALUES (?, 'usr-editor-01', 'Marcus Chen', 'Content Editor', ?, ?, ?, ?, ?, ?)`)
+        .run(`legacy-hist-audit-${i}`, domain, action, objectType, objectId, details, legacyTime);
+    }
+    const visibleText = (html) => html.replace(/<(script|style)[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]*>/g, ' ');
+    for (const page of ['/admin/reviews', '/admin/reviews?q=mfa', '/admin/reviews?domain=auth', '/admin/users?tab=directory&user=usr-editor-01']) {
+      const html = await (await fetch(`${baseUrl}${page}`, { headers: { Cookie: admin.cookie } })).text();
+      const text = visibleText(html);
+      assert.equal(NO_MFA.test(text), false, `no MFA wording in activity on ${page}: ${(text.match(NO_MFA) || [])[0]}`);
+    }
+    const activityHtml = await (await fetch(`${baseUrl}/admin/reviews?domain=auth`, { headers: { Cookie: admin.cookie } })).text();
+    assert.ok(activityHtml.includes('login_success'), 'ordinary sign-in entries are still listed');
+    const detailJson = await (await fetch(`${baseUrl}/admin/api/users/usr-editor-01`, { headers: { Cookie: admin.cookie } })).json();
+    const detailText = JSON.stringify(detailJson);
+    assert.equal(NO_MFA.test(detailText), false, `user API: ${(detailText.match(new RegExp(`.{0,80}${NO_MFA.source}.{0,40}`, "i")) || [])[0]}`);
+    const kept = await db.prepare(`SELECT COUNT(*) AS c FROM audit_log WHERE audit_id LIKE 'legacy-hist-audit-%'`).get();
+    assert.equal(Number(kept.c), legacyRows.length, 'historical records are not deleted');
+    const keptDetails = await db.prepare(`SELECT details_json FROM audit_log WHERE audit_id = 'legacy-hist-audit-3'`).get();
+    assert.ok(keptDetails.details_json.includes('mfa_required'), 'historical records are not modified');
+    loginCache.clear();
   });
 
   await t.test('STAGE-5-7-UX-REGRESSION: PDF URL, scoped overview/analytics, jobs tabs, plain headings & public copy', async () => {
@@ -2641,7 +2385,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     // 5. Settings page uses plain-language business headings
     const admin = await loginAs(baseUrl, 'admin@smiaz.local');
     const settingsHtml = await (await fetch(`${baseUrl}/admin/settings`, { headers: { Cookie: admin.cookie } })).text();
-    assert.ok(settingsHtml.includes('Company Contact &amp; Credential Profile'));
+    assert.ok(settingsHtml.includes('Business details'));
     assert.equal(settingsHtml.includes('Canonical Business Settings'), false);
   });
 
@@ -2819,7 +2563,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     });
     assert.equal(manualRes.status, 201);
     const manualData = await manualRes.json();
-    assert.ok(manualData.setup_url.startsWith('/admin/mfa-setup?token='));
+    assert.ok(manualData.setup_url.startsWith('/admin/account-setup?token='));
     const firstToken = new URL(manualData.setup_url, baseUrl).searchParams.get('token');
 
     // User cannot sign in before completing onboarding
@@ -2832,7 +2576,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     assert.equal(preOnboardLogin.status, 401);
 
     // 4. Resend invalidates previous unused token
-    const resendRes = await fetch(`${baseUrl}/admin/api/users/${manualData.user_id}/mfa-recovery-token`, {
+    const resendRes = await fetch(`${baseUrl}/admin/api/users/${manualData.user_id}/setup-link`, {
       method: 'POST',
       headers: { Cookie: admin.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': admin.csrf },
       body: JSON.stringify({ csrf_token: admin.csrf, delivery_method: 'manual' }),
@@ -2842,90 +2586,43 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     const secondToken = new URL(resendData.setup_url, baseUrl).searchParams.get('token');
     assert.notEqual(secondToken, firstToken);
 
-    const oldTokenGet = await fetch(`${baseUrl}/admin/mfa-setup?token=${encodeURIComponent(firstToken)}`);
+    const oldTokenGet = await fetch(`${baseUrl}/admin/account-setup?token=${encodeURIComponent(firstToken)}`);
     assert.equal(oldTokenGet.status, 403);
 
-    // 5. Invited user completes self-set password + QR/TOTP + 8 recovery codes using secondToken
-    const getSetup = await fetch(`${baseUrl}/admin/mfa-setup?token=${encodeURIComponent(secondToken)}`);
+    // 5. Invited user sets their own password through the newest link (no two-step setup)
+    const getSetup = await fetch(`${baseUrl}/admin/account-setup?token=${encodeURIComponent(secondToken)}`);
     assert.equal(getSetup.status, 200);
     const setupHtml = await getSetup.text();
     assert.ok(setupHtml.includes('name="new_password"'));
     assert.ok(setupHtml.includes('name="confirm_password"'));
     const csrfCookie = (getSetup.headers.getSetCookie?.() || [getSetup.headers.get('set-cookie')])
-      .find((c) => c?.startsWith('sm_mfa_csrf='))
+      .find((c) => c?.startsWith('sm_setup_csrf='))
       .split(';')[0];
-    const step1Csrf = setupHtml.match(/name="csrf_token" value="([^"]+)"/)[1];
+    const setupCsrf = setupHtml.match(/name="csrf_token" value="([^"]+)"/)[1];
+    const postSetup = (pw, confirm) =>
+      fetch(`${baseUrl}/admin/account-setup`, {
+        method: 'POST',
+        redirect: 'manual',
+        headers: { Cookie: csrfCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ csrf_token: setupCsrf, token: secondToken, new_password: pw, confirm_password: confirm }).toString(),
+      });
 
-    // Mismatched password rejected (422)
-    const mismatchRes = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: csrfCookie, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: step1Csrf,
-        step: 'begin',
-        email: 'manual.onboard@smiaz.local',
-        new_password: 'NewStaffPassword#2026',
-        confirm_password: 'DifferentPassword#2026',
-        setup_token: secondToken,
-        must_set_password: '1',
-      }).toString(),
-    });
-    assert.equal(mismatchRes.status, 422);
-    const mismatchHtml = await mismatchRes.text();
-    const step1Csrf2 = mismatchHtml.match(/name="csrf_token" value="([^"]+)"/)[1];
-    const csrfCookie2 = (mismatchRes.headers.getSetCookie?.() || [mismatchRes.headers.get('set-cookie')])
-      .find((c) => c?.startsWith('sm_mfa_csrf='))
-      .split(';')[0];
-
-    // Valid password starts QR stage
-    const beginOk = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: csrfCookie2, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: step1Csrf2,
-        step: 'begin',
-        email: 'manual.onboard@smiaz.local',
-        new_password: 'NewStaffPassword#2026',
-        confirm_password: 'NewStaffPassword#2026',
-        setup_token: secondToken,
-        must_set_password: '1',
-      }).toString(),
-    });
-    assert.equal(beginOk.status, 200);
-    const step2Html = await beginOk.text();
-    const manualSecret = step2Html.match(/<code[^>]*>([A-Z2-7 ]{16,})<\/code>/)[1].replace(/\s+/g, '');
-    const step2Csrf = step2Html.match(/name="csrf_token" value="([^"]+)"/)[1];
-    const step2Cookies = (beginOk.headers.getSetCookie?.() || [beginOk.headers.get('set-cookie')])
-      .map((c) => c.split(';')[0])
-      .join('; ');
-
-    const confirmOk = await fetch(`${baseUrl}/admin/mfa-setup`, {
-      method: 'POST',
-      headers: { Cookie: step2Cookies, 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        csrf_token: step2Csrf,
-        step: 'confirm',
-        totp_code: generateTotpCode(manualSecret),
-      }).toString(),
-    });
-    assert.equal(confirmOk.status, 200);
-    const doneHtml = await confirmOk.text();
-    assert.ok(doneHtml.includes('Recovery Codes'));
+    // Mismatched password rejected (422) and the link stays usable
+    assert.equal((await postSetup('NewStaffPassword#2026', 'DifferentPassword#2026')).status, 422);
+    const setupDone = await postSetup('NewStaffPassword#2026', 'NewStaffPassword#2026');
+    assert.equal(setupDone.status, 302);
+    assert.equal(setupDone.headers.get('location'), '/admin/');
 
     // Reusing token after completion is denied (403)
-    const reuseRes = await fetch(`${baseUrl}/admin/mfa-setup?token=${encodeURIComponent(secondToken)}`);
+    const reuseRes = await fetch(`${baseUrl}/admin/account-setup?token=${encodeURIComponent(secondToken)}`);
     assert.equal(reuseRes.status, 403);
 
-    // Invited user can now sign in with their own password + TOTP
+    // Invited user can now sign in with their own password
     const loginOk = await fetch(`${baseUrl}/admin/login`, {
       method: 'POST',
       redirect: 'manual',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        email: 'manual.onboard@smiaz.local',
-        password: 'NewStaffPassword#2026',
-        totp_code: generateTotpCode(manualSecret),
-      }).toString(),
+      body: new URLSearchParams({ email: 'manual.onboard@smiaz.local', password: 'NewStaffPassword#2026' }).toString(),
     });
     assert.equal(loginOk.status, 302);
 
@@ -2945,7 +2642,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
           return new Response(JSON.stringify({ access_token: 'tok-onb', expires_in: 3600 }), { status: 200 });
         }
         const payload = JSON.parse(opts.body);
-        const match = payload.message.body.content.match(/\/admin\/mfa-setup\?token=[A-Za-z0-9_-]+/);
+        const match = payload.message.body.content.match(/\/admin\/account-setup\?token=[A-Za-z0-9_-]+/);
         mailedLink = match ? match[0] : '';
         return new Response('', { status: 202, headers: { 'request-id': 'req-onb-1' } });
       });
@@ -2965,7 +2662,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
       const emailData = await emailCreate.json();
       assert.equal(emailData.onboarding_mode, 'email');
       assert.equal('setup_url' in emailData, false);
-      assert.ok(mailedLink.startsWith('/admin/mfa-setup?token='));
+      assert.ok(mailedLink.startsWith('/admin/account-setup?token='));
 
       // Verify M365 email delivery failure returns 502 with manual fallback link
       setMailerFetch(async (url) => {
@@ -2974,7 +2671,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
         }
         return new Response('Graph unavailable', { status: 500 });
       });
-      const failEmailRes = await fetch(`${baseUrl}/admin/api/users/${emailData.user_id}/mfa-recovery-token`, {
+      const failEmailRes = await fetch(`${baseUrl}/admin/api/users/${emailData.user_id}/setup-link`, {
         method: 'POST',
         headers: { Cookie: admin.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': admin.csrf },
         body: JSON.stringify({ csrf_token: admin.csrf, delivery_method: 'email' }),
@@ -2982,7 +2679,7 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
       assert.equal(failEmailRes.status, 502);
       const failData = await failEmailRes.json();
       assert.equal(failData.email_failed, true);
-      assert.ok(failData.setup_url.startsWith('/admin/mfa-setup?token='));
+      assert.ok(failData.setup_url.startsWith('/admin/account-setup?token='));
 
       // Verify audit_log never contains raw onboarding tokens or passwords
       const mailedTok = new URL(mailedLink, baseUrl).searchParams.get('token');

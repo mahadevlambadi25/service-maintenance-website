@@ -705,7 +705,10 @@ export function serviceIdsMatch(a, b) {
 export function serviceLabel(id) {
   const raw = String(id || '');
   const found = [...CATALOG_SERVICE_FAMILIES, ...LEGACY_SERVICE_FAMILIES, ...GENERAL_SERVICE_FAMILIES].find((s) => s.id === raw);
-  return found ? found.label : raw;
+  if (found) return found.label;
+  // Service requests from existing customers carry this internal id (no catalog entry).
+  if (raw === 'existing-service') return 'Service request (existing customer)';
+  return raw;
 }
 
 export function legacyRedirectDestination(legacyId) {

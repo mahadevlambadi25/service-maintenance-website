@@ -124,9 +124,18 @@ export function isExternalDeliveryDisabled(env = process.env) {
   return String(env.DISABLE_EXTERNAL_DELIVERY || '').trim().toLowerCase() === 'true';
 }
 
-export function isAdminMfaRequired(env = process.env) {
-  const raw = String(env.ADMIN_MFA_REQUIRED ?? '').trim().toLowerCase();
-  return raw === 'true' || raw === '1' || raw === 'yes';
+/**
+ * CRM system of record. The internal Admin Panel CRM is the default and authoritative store.
+ * External Freshsales delivery is OFF unless CRM_PROVIDER=freshsales is set deliberately; the
+ * adapter, queue table and historical queue rows are preserved but no new rows are queued and
+ * existing rows are never replayed automatically while the internal CRM is active.
+ */
+export function getCrmProvider(env = process.env) {
+  return String(env.CRM_PROVIDER || '').trim().toLowerCase() === 'freshsales' ? 'freshsales' : 'internal';
+}
+
+export function isExternalCrmEnabled(env = process.env) {
+  return getCrmProvider(env) === 'freshsales';
 }
 
 export function validateSecurityConfig(env = process.env) {
@@ -162,8 +171,6 @@ export const ENV = {
   S3_BUCKET: process.env.S3_BUCKET || process.env.NEON_STORAGE_BUCKET || 'storage',
   CRON_SECRET: process.env.CRON_SECRET || '',
   SESSION_SECRET: process.env.SESSION_SECRET || DEV_FALLBACK_SESSION_SECRET,
-  MFA_ENCRYPTION_KEY: process.env.MFA_ENCRYPTION_KEY || '',
-  ADMIN_MFA_REQUIRED: isAdminMfaRequired(),
   IS_STAGING: process.env.APP_ENV === 'staging',
   FRESHSALES_DOMAIN: process.env.FRESHSALES_DOMAIN || '',
   FRESHSALES_API_KEY: process.env.FRESHSALES_API_KEY || '',

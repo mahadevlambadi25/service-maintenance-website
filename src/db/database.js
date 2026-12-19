@@ -241,6 +241,18 @@ export async function detectPgNeedsMigration(runtimePool) {
     );
     await runtimePool.query('SELECT token_id FROM mfa_recovery_tokens LIMIT 1');
     await runtimePool.query('SELECT mfa_required FROM auth_policy_state LIMIT 1');
+    // Internal CRM schema (additive migration): any missing table/column triggers migrateSchema.
+    await runtimePool.query('SELECT owner_user_id, priority, source, crm_version FROM inquiries LIMIT 1');
+    await runtimePool.query('SELECT owner_user_id, notes FROM accounts LIMIT 1');
+    await runtimePool.query('SELECT primary_contact_id FROM properties LIMIT 1');
+    await runtimePool.query('SELECT job_title FROM contacts LIMIT 1');
+    await runtimePool.query('SELECT opportunity_id FROM crm_opportunities LIMIT 1');
+    await runtimePool.query('SELECT history_id FROM crm_stage_history LIMIT 1');
+    await runtimePool.query('SELECT activity_id FROM crm_activities LIMIT 1');
+    await runtimePool.query('SELECT task_id FROM crm_tasks LIMIT 1');
+    await runtimePool.query('SELECT notification_id FROM crm_notifications LIMIT 1');
+    await runtimePool.query('SELECT crm_permissions_json FROM users LIMIT 1');
+    await runtimePool.query('SELECT setting_key FROM crm_settings LIMIT 1');
     return !check.rows?.length;
   } catch {
     return true;
@@ -913,6 +925,98 @@ const CORE_SCHEMA_DDL = `
     deleted_by TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS crm_opportunities (
+    opportunity_id TEXT PRIMARY KEY,
+    inquiry_id TEXT UNIQUE REFERENCES inquiries(inquiry_id) ON DELETE SET NULL,
+    account_id TEXT REFERENCES accounts(account_id),
+    contact_id TEXT REFERENCES contacts(contact_id),
+    property_id TEXT REFERENCES properties(property_id),
+    name TEXT NOT NULL,
+    description TEXT,
+    service_family TEXT,
+    owner_user_id TEXT REFERENCES users(user_id),
+    stage TEXT NOT NULL DEFAULT 'qualified',
+    estimated_value DOUBLE PRECISION,
+    expected_close_date TEXT,
+    lost_reason TEXT,
+    lost_reason_detail TEXT,
+    closed_at TEXT,
+    version INTEGER NOT NULL DEFAULT 0,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS crm_stage_history (
+    history_id TEXT PRIMARY KEY,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    from_stage TEXT,
+    to_stage TEXT NOT NULL,
+    actor_id TEXT,
+    actor_name TEXT,
+    note TEXT,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS crm_activities (
+    activity_id TEXT PRIMARY KEY,
+    activity_type TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body TEXT,
+    account_id TEXT REFERENCES accounts(account_id) ON DELETE CASCADE,
+    contact_id TEXT REFERENCES contacts(contact_id) ON DELETE CASCADE,
+    property_id TEXT REFERENCES properties(property_id) ON DELETE CASCADE,
+    inquiry_id TEXT REFERENCES inquiries(inquiry_id) ON DELETE CASCADE,
+    opportunity_id TEXT REFERENCES crm_opportunities(opportunity_id) ON DELETE CASCADE,
+    actor_id TEXT,
+    actor_name TEXT,
+    occurred_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS crm_tasks (
+    task_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT,
+    task_type TEXT NOT NULL DEFAULT 'follow_up',
+    priority TEXT NOT NULL DEFAULT 'normal',
+    status TEXT NOT NULL DEFAULT 'open',
+    due_at TEXT NOT NULL,
+    assigned_user_id TEXT REFERENCES users(user_id),
+    account_id TEXT REFERENCES accounts(account_id) ON DELETE CASCADE,
+    contact_id TEXT REFERENCES contacts(contact_id) ON DELETE CASCADE,
+    property_id TEXT REFERENCES properties(property_id) ON DELETE CASCADE,
+    inquiry_id TEXT REFERENCES inquiries(inquiry_id) ON DELETE CASCADE,
+    opportunity_id TEXT REFERENCES crm_opportunities(opportunity_id) ON DELETE CASCADE,
+    completion_note TEXT,
+    completed_at TEXT,
+    completed_by TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS crm_notifications (
+    notification_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    notification_type TEXT NOT NULL,
+    title TEXT NOT NULL,
+    body TEXT,
+    link TEXT,
+    dedupe_key TEXT NOT NULL,
+    read_at TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, dedupe_key)
+  );
+
+  CREATE TABLE IF NOT EXISTS crm_settings (
+    setting_key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_by TEXT,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_inquiries_received ON inquiries(received_at);
   CREATE INDEX IF NOT EXISTS idx_applications_req ON applications(requisition_id, opening_cycle_id);
   CREATE INDEX IF NOT EXISTS idx_campaigns_slot ON campaigns(placement_slot, activation_state);
@@ -944,11 +1048,52 @@ export async function migrateSchema(db) {
     ['users', 'recovery_codes_json', "TEXT NOT NULL DEFAULT '[]'"],
     ['users', 'last_login_at', 'TEXT'],
     ['users', 'must_set_password', 'INTEGER NOT NULL DEFAULT 0'],
+    // Internal CRM (system of record). Additive only: existing rows keep their values.
+    ['inquiries', 'owner_user_id', 'TEXT'],
+    ['inquiries', 'priority', "TEXT NOT NULL DEFAULT 'normal'"],
+    ['inquiries', 'source', 'TEXT'],
+    ['inquiries', 'assigned_at', 'TEXT'],
+    ['inquiries', 'contacted_at', 'TEXT'],
+    ['inquiries', 'crm_version', 'INTEGER NOT NULL DEFAULT 0'],
+    ['inquiries', 'created_by', 'TEXT'],
+    ['accounts', 'phone', 'TEXT'],
+    ['accounts', 'email', 'TEXT'],
+    ['accounts', 'website', 'TEXT'],
+    ['accounts', 'address', 'TEXT'],
+    ['accounts', 'owner_user_id', 'TEXT'],
+    ['accounts', 'notes', 'TEXT'],
+    ['accounts', 'updated_at', 'TEXT'],
+    ['contacts', 'job_title', 'TEXT'],
+    ['contacts', 'notes', 'TEXT'],
+    ['contacts', 'updated_at', 'TEXT'],
+    ['properties', 'address', 'TEXT'],
+    ['properties', 'notes', 'TEXT'],
+    ['properties', 'primary_contact_id', 'TEXT'],
+    ['properties', 'updated_at', 'TEXT'],
+    // Per-user CRM permissions granted by a Platform Administrator (empty = no CRM access).
+    ['users', 'crm_permissions_json', "TEXT NOT NULL DEFAULT '[]'"],
   ];
 
   for (const [table, column, definition] of additiveColumns) {
     await ensureColumn(db, table, column, definition);
   }
+
+  // Indexes on additive columns are created after the columns exist.
+  await db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_inquiries_owner ON inquiries(owner_user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_contacts_account ON contacts(account_id);
+    CREATE INDEX IF NOT EXISTS idx_properties_account ON properties(account_id);
+    CREATE INDEX IF NOT EXISTS idx_crm_opps_stage ON crm_opportunities(stage, owner_user_id);
+    CREATE INDEX IF NOT EXISTS idx_crm_opps_account ON crm_opportunities(account_id);
+    CREATE INDEX IF NOT EXISTS idx_crm_stage_hist ON crm_stage_history(entity_type, entity_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_crm_act_inquiry ON crm_activities(inquiry_id, occurred_at);
+    CREATE INDEX IF NOT EXISTS idx_crm_act_account ON crm_activities(account_id, occurred_at);
+    CREATE INDEX IF NOT EXISTS idx_crm_act_contact ON crm_activities(contact_id, occurred_at);
+    CREATE INDEX IF NOT EXISTS idx_crm_act_opp ON crm_activities(opportunity_id, occurred_at);
+    CREATE INDEX IF NOT EXISTS idx_crm_tasks_due ON crm_tasks(status, due_at);
+    CREATE INDEX IF NOT EXISTS idx_crm_tasks_assignee ON crm_tasks(assigned_user_id, status);
+    CREATE INDEX IF NOT EXISTS idx_crm_notif_user ON crm_notifications(user_id, read_at, created_at);
+  `);
 
   await seedRetentionDefaults(db);
 }

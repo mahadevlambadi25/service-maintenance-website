@@ -3,19 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {
-  buildTotpOtpAuthUri,
-  decryptSecret,
-  encryptSecret,
-  generateRecoveryCodes,
-  generateTotpCode,
-  generateTotpSecret,
-  hashPassword,
-  hashRecoveryCodeList,
-  verifyPassword,
-  verifyRecoveryCodeInList,
-  verifyTotpCode,
-} from '../src/lib/crypto.js';
+import * as CryptoLib from '../src/lib/crypto.js';
+import { hashPassword, verifyPassword } from '../src/lib/crypto.js';
 import {
   detectFileSignature,
   inspectImageDimensions,
@@ -81,13 +70,14 @@ test('Scrypt password hashing & verification', () => {
   assert.equal(verifyPassword('wrong-password', h), false);
 });
 
-test('RFC 6238 TOTP MFA generation & verification', () => {
-  const secret = generateTotpSecret();
-  const now = Date.now();
-  const code = generateTotpCode(secret, now);
-  assert.match(code, /^\d{6}$/);
-  assert.equal(verifyTotpCode(secret, code, now), true);
-  assert.equal(verifyTotpCode(secret, '000000', now), false);
+test('email + password only: no MFA helpers remain in the crypto library or config', async () => {
+  for (const name of ['generateTotpSecret', 'generateTotpCode', 'verifyTotpCode', 'buildTotpOtpAuthUri', 'encryptSecret', 'decryptSecret', 'generateRecoveryCodes', 'verifyRecoveryCodeInList']) {
+    assert.equal(name in CryptoLib, false, name);
+  }
+  const config = await import('../src/config.js');
+  assert.equal('isAdminMfaRequired' in config, false);
+  assert.equal('ADMIN_MFA_REQUIRED' in config.ENV, false);
+  assert.equal('MFA_ENCRYPTION_KEY' in config.ENV, false);
 });
 
 test('America/Phoenix UTC conversions are deterministic without DST drift', () => {
@@ -243,34 +233,16 @@ test('canAccessJobRecord and canAccessApplicationRecord enforce strict assigned 
   assert.equal(await canAccessApplicationRecord(fakeDb, reviewerUnassigned, app), false);
 });
 
-test('AES-256-GCM MFA encryption, otpauth URI, and single-use recovery code hashing', () => {
-  const key = 'test-mfa-encryption-key-material-32bytes';
-  const secret = generateTotpSecret();
-  const encrypted = encryptSecret(secret, key);
-  assert.ok(encrypted.startsWith('enc:v1:'));
-  assert.equal(encrypted.includes(secret), false);
-  assert.equal(decryptSecret(encrypted, key), secret);
-  assert.equal(decryptSecret(secret, key), secret); // Legacy Base32 backward compatibility
-  assert.throws(() => decryptSecret(`${encrypted.slice(0, -2)}ff`, key));
-
-  const uri = buildTotpOtpAuthUri({ issuer: 'ServiceMaintenance', email: 'admin@smiaz.local', secret });
-  assert.ok(uri.startsWith('otpauth://totp/ServiceMaintenance%3Aadmin%40smiaz.local?'));
-
-  const codes = generateRecoveryCodes(8);
-  assert.equal(codes.length, 8);
-  const hashedJson = JSON.stringify(hashRecoveryCodeList(codes));
-  assert.equal(hashedJson.includes(codes[0].replace(/-/g, '')), false);
-  assert.equal(verifyRecoveryCodeInList(codes[0], hashedJson).matched, true);
-  assert.equal(verifyRecoveryCodeInList('WRONG-CODE-00', hashedJson).matched, false);
-});
-
-test('isAdminMfaRequired feature flag parses true/false cleanly', async () => {
-  const { isAdminMfaRequired } = await import('../src/config.js');
-  assert.equal(isAdminMfaRequired({}), false);
-  assert.equal(isAdminMfaRequired({ ADMIN_MFA_REQUIRED: 'false' }), false);
-  assert.equal(isAdminMfaRequired({ ADMIN_MFA_REQUIRED: '0' }), false);
-  assert.equal(isAdminMfaRequired({ ADMIN_MFA_REQUIRED: 'true' }), true);
-  assert.equal(isAdminMfaRequired({ ADMIN_MFA_REQUIRED: '1' }), true);
+test('password hashes are salted scrypt values and never contain the password', () => {
+  const a = hashPassword('Correct-Horse-Battery-9');
+  const b = hashPassword('Correct-Horse-Battery-9');
+  assert.notEqual(a, b, 'random salt per hash');
+  assert.match(a, /^[0-9a-f]{32}:[0-9a-f]{128}$/);
+  assert.equal(a.includes('Correct-Horse'), false);
+  assert.equal(verifyPassword('Correct-Horse-Battery-9', a), true);
+  assert.equal(verifyPassword('correct-horse-battery-9', a), false);
+  assert.equal(verifyPassword('anything', ''), false);
+  assert.equal(verifyPassword('anything', 'not-a-hash'), false);
 });
 
 test('PRD v2.0 7-role permission matrix enforces least privilege, hiring isolation, and multi-role union', async () => {
@@ -417,4 +389,24 @@ test('detectPgNeedsMigration detects missing users.last_login_at and additive mi
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('audit display filter hides retired two-step entries and fields without changing the input', async () => {
+  const { presentAuditEntries } = await import('../src/lib/audit-display.js');
+  const rows = [
+    { audit_id: 'a', action: 'mfa_enrollment_completed', object_type: 'user', details_json: '{}' },
+    { audit_id: 'b', action: 'auth_policy_changed', object_type: 'auth_policy', details_json: '{"mfa_required":true}' },
+    { audit_id: 'c', action: 'login_success', object_type: 'session', details_json: '{"mfa_required":false,"mfa_verified":false}' },
+    { audit_id: 'd', action: 'create_user', object_type: 'user', details_json: '{"role":"Analyst","note":"Authenticator QR issued","nested":{"totp":1,"keep":2}}' },
+    { audit_id: 'e', action: 'login_success', object_type: 'session', details_json: '{"method":"password"}' },
+    { audit_id: 'f', action: 'update_page', object_type: 'page', details_json: 'MFA reminder text' },
+  ];
+  const copy = JSON.parse(JSON.stringify(rows));
+  const shown = presentAuditEntries(rows);
+  assert.deepEqual(shown.map((r) => r.audit_id), ['c', 'd', 'e', 'f']);
+  assert.equal(shown[0].details_json, '{}');
+  assert.equal(shown[1].details_json, '{"role":"Analyst","nested":{"keep":2}}');
+  assert.equal(shown[2].details_json, '{"method":"password"}');
+  assert.equal(shown[3].details_json, '');
+  assert.deepEqual(rows, copy, 'input rows unchanged');
 });

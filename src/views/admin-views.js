@@ -2,10 +2,12 @@ import crypto from 'node:crypto';
 import { ALL_SERVICE_ID_OPTIONS, ALL_SERVICE_PAGE_OPTIONS, serviceLabel } from '../content/service-catalog.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ENV, isAdminMfaRequired, ROLES, ROOT_DIR } from '../config.js';
+import { ENV, ROLES, ROOT_DIR } from '../config.js';
 import { escapeHtml } from '../lib/sanitize.js';
 import { formatPhoenixDateTime, utcIsoToPhoenixInput } from '../lib/time.js';
-import { getUserRoles, hasPermission, PERMISSIONS } from '../services/auth.js';
+import { CRM_GRANT_PRESETS, CRM_GRANTABLE_PERMISSIONS, getUserRoles, hasPermission, PERMISSIONS } from '../services/auth.js';
+import { crmAccess, describeCrmGrants } from '../services/crm-access.js';
+import { renderDeliveryHistory, renderMyWorkPanels } from './admin-crm-views.js';
 
 function computeAdminAssetVersion() {
   try {
@@ -46,7 +48,7 @@ const ROLE_GUIDE = {
     purpose: 'Keeps staff access, company contact details, backups, and commercial lead queues running reliably.',
     canDo: [
       'Create and edit staff accounts, assign roles, and revoke active sessions',
-      'Issue Google Authenticator MFA setup or recovery links',
+      'Issue single-use account setup and password reset links',
       'Update company phone, hours, address, and ROC credentials',
       'Inspect and replay failed CRM or email notifications, run backups, and manage data retention',
     ],
@@ -254,228 +256,104 @@ export function renderPaginationNav(basePath, meta, extraParams = {}) {
   </nav>`;
 }
 
-export function renderAdminLoginPage({ error = '', requireMfa = false, mfaRequired = isAdminMfaRequired(), email = '', nonce = '' }) {
+function renderAuthPage({ title, nonce, body }) {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Staff Dashboard Sign In | Service Maintenance</title>
+  <title>${escapeHtml(title)} | Service Maintenance</title>
   <meta name="robots" content="noindex, nofollow">
   <link rel="icon" type="image/svg+xml" href="/assets/brand-mark.svg">
   <link rel="stylesheet" href="/css/tokens.css?v=${ADMIN_ASSET_VERSION}">
   <link rel="stylesheet" href="/css/main.css?v=${ADMIN_ASSET_VERSION}">
   <link rel="stylesheet" href="/css/admin.css?v=${ADMIN_ASSET_VERSION}">
 </head>
-<body>
-  <main id="main-content" class="section">
-    <div class="container" style="max-width:34rem;">
-      <span class="eyebrow">Protected Operations Workspace</span>
-      <h1>Staff Dashboard Sign In</h1>
-      <p class="muted">${mfaRequired
-      ? 'Individual company identity and 6-digit MFA verification required. No shared administrator accounts.'
-      : 'Individual company identity required. Multi-factor authentication is temporarily disabled (Email + Password mode).'
-    }</p>
+<body class="auth-page">
+  <main id="main-content" class="auth-main">
+    <div class="auth-box">
+      <a href="/" class="auth-brand"><img src="/assets/brand-mark.svg" alt="" width="40" height="40"><span>Service Maintenance</span></a>
+      ${body}
+    </div>
+  </main>
+  <script nonce="${escapeHtml(nonce)}">
+    document.querySelectorAll('[data-toggle-password]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var input = document.getElementById(btn.getAttribute('data-toggle-password'));
+        var show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        btn.textContent = show ? 'Hide' : 'Show';
+        btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+      });
+    });
+  </script>
+</body>
+</html>`;
+}
 
-      ${!mfaRequired
-      ? `<div class="status-banner status-banner--warning" role="status"><strong>Temporary Auth Policy Active:</strong> MFA check is disabled via <code>ADMIN_MFA_REQUIRED=false</code>. Re-enable <code>ADMIN_MFA_REQUIRED=true</code> to restore full PRD compliance.</div>`
-      : ''
-    }
+function passwordField(id, name, label, autocomplete, extra = '') {
+  return `<div class="field">
+          <label for="${id}">${label}</label>
+          <div class="password-field">
+            <input type="password" id="${id}" name="${name}" required autocomplete="${autocomplete}" ${extra}>
+            <button type="button" class="btn btn--secondary btn--compact password-field__toggle" data-toggle-password="${id}" aria-controls="${id}" aria-pressed="false" aria-label="Show or hide password">Show</button>
+          </div>
+        </div>`;
+}
+
+export function renderAdminLoginPage({ error = '', notice = '', email = '', nonce = '' }) {
+  return renderAuthPage({
+    title: 'Staff sign in',
+    nonce,
+    body: `<h1 class="auth-title">Staff sign in</h1>
       ${error ? `<div class="status-banner status-banner--error" role="alert">${escapeHtml(error)}</div>` : ''}
-
-      <form method="POST" action="/admin/login" class="admin-card">
+      ${notice && !error ? `<div class="status-banner status-banner--success" role="status">${escapeHtml(notice)}</div>` : ''}
+      <form method="POST" action="/admin/login" class="admin-card auth-form" novalidate>
         <div class="field">
-          <label for="login-email">Staff Email</label>
-          <input type="email" id="login-email" name="email" value="${escapeHtml(email)}" required autocomplete="username">
+          <label for="login-email">Email address</label>
+          <input type="email" id="login-email" name="email" value="${escapeHtml(email)}" required autocomplete="username" autocapitalize="none" spellcheck="false"${email ? '' : ' autofocus'}>
         </div>
-        <div class="field">
-          <label for="login-pass">Password</label>
-          <input type="password" id="login-pass" name="password" required autocomplete="current-password">
-        </div>
-        ${mfaRequired
-      ? `<div class="field">
-                <label for="login-totp">6-Digit Authenticator MFA Code ${requireMfa ? '(Required)' : ''}</label>
-                <span class="hint">Time-based TOTP authenticator code.</span>
-                <input type="text" id="login-totp" name="totp_code" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" required>
-              </div>`
-      : ''
-    }
-        <button type="submit" class="btn btn--primary" style="width:100%;">${mfaRequired ? 'Sign in with MFA' : 'Sign in with Email & Password'}</button>
+        ${passwordField('login-pass', 'password', 'Password', 'current-password', email ? 'autofocus' : '')}
+        <button type="submit" class="btn btn--primary auth-submit">Sign in</button>
       </form>
-
-      ${mfaRequired
-      ? `<p style="margin-top:0.85rem;font-size:0.9rem;">
-              <a href="/admin/mfa-setup">First-time Google Authenticator setup or MFA recovery &rarr;</a>
-            </p>`
-      : `<p style="margin-top:0.85rem;font-size:0.9rem;" class="muted">
-              MFA enrollment &amp; recovery data are preserved in the database and can be pre-configured or restored via <a href="/admin/mfa-setup">/admin/mfa-setup</a>.
-            </p>`
-    }
-      <p><a href="/">&larr; Return to public website</a></p>
-    </div>
-  </main>
-  <script nonce="${escapeHtml(nonce)}"></script>
-</body>
-</html>`;
+      <p class="auth-help muted">Forgotten your password? Ask a Platform Administrator for a password reset link.</p>`,
+  });
 }
 
-export function renderAdminMfaSetupPage({
-  stage = 'verify_identity',
-  error = '',
-  info = '',
-  email = '',
-  setupToken = '',
-  tokenPurpose = '',
-  mustSetPassword = false,
-  signedInUser = null,
-  qrDataUri = '',
-  manualSecret = '',
-  recoveryCodes = [],
-  csrfToken = '',
-  nonce = '',
-}) {
-  const formattedManualSecret = String(manualSecret || '').replace(/(.{4})/g, '$1 ').trim();
-
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Google Authenticator MFA Setup &amp; Recovery | Service Maintenance</title>
-  <meta name="robots" content="noindex, nofollow">
-  <link rel="icon" type="image/svg+xml" href="/assets/brand-mark.svg">
-  <link rel="stylesheet" href="/css/tokens.css?v=${ADMIN_ASSET_VERSION}">
-  <link rel="stylesheet" href="/css/main.css?v=${ADMIN_ASSET_VERSION}">
-  <link rel="stylesheet" href="/css/admin.css?v=${ADMIN_ASSET_VERSION}">
-</head>
-<body>
-  <main id="main-content" class="section">
-    <div class="container" style="max-width:40rem;">
-      <span class="eyebrow">Authorized Multi-Factor Authentication</span>
-      <h1>Google Authenticator Setup &amp; Recovery</h1>
-      <p class="muted">Connecting or rotating MFA requires identity verification and live 6-digit TOTP confirmation. Unauthorized users cannot initiate setup.</p>
-
+export function renderAccountSetupPage({ nonce = '', token = '', email = '', purpose = '', csrf = '', error = '' }) {
+  const reset = purpose === 'password_reset';
+  const title = reset ? 'Choose a new password' : 'Set up your account';
+  return renderAuthPage({
+    title,
+    nonce,
+    body: `<h1 class="auth-title">${title}</h1>
       ${error ? `<div class="status-banner status-banner--error" role="alert">${escapeHtml(error)}</div>` : ''}
-      ${info ? `<div class="status-banner status-banner--success" role="status">${escapeHtml(info)}</div>` : ''}
-
-      ${stage === 'verify_identity'
-      ? `<form method="POST" action="/admin/mfa-setup" class="admin-card">
-              <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-              <input type="hidden" name="step" value="begin">
-              <h2 style="font-size:1.25rem;">Step 1: Verify Identity &amp; Authorization</h2>
-              <div class="field">
-                <label for="mfa-email">Staff Email</label>
-                <input type="email" id="mfa-email" name="email" value="${escapeHtml(email)}" required autocomplete="username" autocorrect="off" autocapitalize="none" spellcheck="false">
-              </div>
-              ${mustSetPassword
-        ? `<input type="hidden" name="must_set_password" value="1">
-                     <div class="field">
-                       <label for="mfa-new-pass">Create Your Password (minimum 10 characters)</label>
-                       <input type="password" id="mfa-new-pass" name="new_password" minlength="10" required autocomplete="new-password">
-                     </div>
-                     <div class="field">
-                       <label for="mfa-confirm-pass">Confirm Password</label>
-                       <input type="password" id="mfa-confirm-pass" name="confirm_password" minlength="10" required autocomplete="new-password">
-                     </div>`
-        : `<div class="field">
-                       <label for="mfa-pass">Account Password</label>
-                       <input type="password" id="mfa-pass" name="password" required autocomplete="current-password">
-                     </div>`
-      }
-
-              ${setupToken
-        ? `<input type="hidden" name="setup_token" value="${escapeHtml(setupToken)}">
-                     <p class="muted" style="font-size:0.86rem;">Authorization mode: <strong>${escapeHtml(tokenPurpose === 'recovery' ? 'Administrator Recovery Token' : 'First-Time Enrollment Token')}</strong></p>`
-        : signedInUser && signedInUser.mfa_verified === 1
-          ? `<div class="field">
-                        <label for="mfa-current-totp">Current 6-Digit Authenticator Code (if already enrolled)</label>
-                        <span class="hint">Confirm your current authenticator device before rotating to a new QR code.</span>
-                        <input type="text" id="mfa-current-totp" name="current_totp" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code">
-                      </div>`
-          : `<fieldset class="choice-group">
-                        <legend>Authorization Credential (Required)</legend>
-                        <div class="field">
-                          <label for="mfa-setup-token">One-Time Setup / Recovery Token</label>
-                          <span class="hint">Issued by an administrator or the server operator CLI (<code>npm run admin:mfa-setup</code>).</span>
-                          <input type="text" id="mfa-setup-token" name="setup_token" value="${escapeHtml(setupToken)}" autocorrect="off" autocapitalize="none" spellcheck="false">
-                        </div>
-                        <div class="field" style="margin-block-end:0;">
-                          <label for="mfa-recovery-code">Or Emergency Single-Use Recovery Code (if already enrolled)</label>
-                          <span class="hint">Format: <code>XXXX-XXXX-XX</code> saved from your prior enrollment.</span>
-                          <input type="text" id="mfa-recovery-code" name="recovery_code" placeholder="XXXX-XXXX-XX" autocorrect="off" autocapitalize="characters" spellcheck="false">
-                        </div>
-                      </fieldset>`
-      }
-
-              <button type="submit" class="btn btn--primary" style="width:100%;">Verify Identity &amp; Generate QR Code</button>
-            </form>`
-      : stage === 'verify_qr'
-        ? `<div class="admin-card">
-                <h2 style="font-size:1.25rem;">Step 2: Link Google Authenticator</h2>
-                <p>Account: <strong>${escapeHtml(email)}</strong></p>
-                <ol style="padding-inline-start:1.25rem;">
-                  <li>Open <strong>Google Authenticator</strong> on your phone and tap <strong>+</strong>.</li>
-                  <li>Choose <strong>Scan a QR code</strong> and scan the code below, <strong>or</strong> choose <strong>Enter a setup key</strong> (Time-based) with the manual key.</li>
-                  <li>Enter the live <strong>6-digit code</strong> displayed in Google Authenticator to lock in MFA.</li>
-                </ol>
-
-                <div style="display:flex;flex-wrap:wrap;gap:1.5rem;align-items:center;margin-block:1.25rem;">
-                  <div style="background:#FAF8F3;padding:0.75rem;border:1px solid rgba(36,37,31,0.2);border-radius:6px;">
-                    <img src="${escapeHtml(qrDataUri)}" alt="Google Authenticator QR code for ${escapeHtml(email)}" width="220" height="220">
-                  </div>
-                  <div style="flex:1 1 220px;min-width:0;">
-                    <p style="font-weight:700;margin-bottom:0.35rem;">Manual Setup Key (Time-based TOTP)</p>
-                    <p class="muted" style="font-size:0.84rem;margin-bottom:0.5rem;">If camera scanning is unavailable, enter this key manually in Google Authenticator:</p>
-                    <code style="display:block;padding:0.65rem 0.75rem;background:var(--color-bone);border:1px solid rgba(36,37,31,0.2);border-radius:4px;font-size:0.95rem;letter-spacing:0.06em;word-break:break-all;">${escapeHtml(formattedManualSecret)}</code>
-                  </div>
-                </div>
-
-                <form method="POST" action="/admin/mfa-setup">
-                  <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-                  <input type="hidden" name="step" value="confirm">
-                  <div class="field">
-                    <label for="mfa-confirm-totp">6-Digit Code from Google Authenticator</label>
-                    <span class="hint">Confirm your device shows the matching 6-digit time-based code before enrollment takes effect.</span>
-                    <input type="text" id="mfa-confirm-totp" name="totp_code" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" required>
-                  </div>
-                  <button type="submit" class="btn btn--primary" style="width:100%;">Verify &amp; Activate Google Authenticator</button>
-                </form>
-              </div>`
-        : `<div class="admin-card">
-                <h2 style="font-size:1.25rem;">Google Authenticator Enrolled &amp; Active</h2>
-                <p>MFA enrollment succeeded for <strong>${escapeHtml(email)}</strong>. Prior sessions were revoked and your authenticated session is now active.</p>
-                <div class="status-banner status-banner--warning" role="status">
-                  <strong>Save These One-Time Recovery Codes Offline Now:</strong> Each code can authorize MFA device recovery once if you lose your phone. They cannot be viewed again after leaving this page.
-                </div>
-                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:0.55rem;margin-bottom:1.25rem;">
-                  ${recoveryCodes
-          .map(
-            (c) => `<code style="padding:0.45rem 0.6rem;background:var(--color-bone);border:1px solid rgba(36,37,31,0.18);border-radius:4px;text-align:center;font-weight:700;">${escapeHtml(c)}</code>`
-          )
-          .join('')}
-                </div>
-                <a href="/admin/" class="btn btn--primary" style="width:100%;">Continue to Admin Dashboard</a>
-              </div>`
-    }
-
-      <p style="margin-top:1rem;">
-        <a href="/admin/login">&larr; Return to Staff Sign In</a>
-        ${signedInUser ? ' &middot; <a href="/admin/">Return to Dashboard</a>' : ''}
-      </p>
-    </div>
-  </main>
-  <script nonce="${escapeHtml(nonce)}"></script>
-</body>
-</html>`;
+      ${
+        token
+          ? `<form method="POST" action="/admin/account-setup" class="admin-card auth-form">
+        <input type="hidden" name="token" value="${escapeHtml(token)}">
+        <input type="hidden" name="csrf_token" value="${escapeHtml(csrf)}">
+        <div class="field">
+          <label for="setup-email">Email address</label>
+          <input type="email" id="setup-email" value="${escapeHtml(email)}" readonly autocomplete="username">
+        </div>
+        ${passwordField('setup-pass', 'new_password', 'New password (at least 10 characters)', 'new-password', 'minlength="10"')}
+        ${passwordField('setup-confirm', 'confirm_password', 'Confirm new password', 'new-password', 'minlength="10"')}
+        <button type="submit" class="btn btn--primary auth-submit">${reset ? 'Save new password and sign in' : 'Create password and sign in'}</button>
+      </form>
+      <p class="auth-help muted">This link works once. Signing in here signs you out on your other devices.</p>`
+          : `<p><a href="/admin/login" class="btn btn--primary">Go to sign in</a></p>`
+      }`,
+  });
 }
 
-export function renderAdminShell({ title, subtitle = '', user, csrfToken, currentSection, bodyHtml, nonce = '', flash = '' }) {
+export function renderAdminShell({ title, subtitle = '', user, csrfToken, currentSection, bodyHtml, nonce = '', flash = '', crmUnread = null }) {
   const navIcons = {
     overview: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>',
     pages: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
     projects: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
     campaigns: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2l3 6 6 .9-4.5 4.3 1.1 6.3L12 16.5 6.4 19.5l1.1-6.3L3 8.9 9 8z"/></svg>',
-    leads: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    crm: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
     jobs: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>',
     analytics: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
     reviews: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>',
@@ -488,7 +366,7 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
     { id: 'pages', href: '/admin/pages', label: 'Pages & Content', show: hasPermission(user, PERMISSIONS.VIEW_CONTENT) || hasPermission(user, PERMISSIONS.EDIT_CONTENT) },
     { id: 'projects', href: '/admin/projects', label: 'Projects & Media', show: hasPermission(user, PERMISSIONS.EDIT_PROJECTS) || hasPermission(user, PERMISSIONS.UPLOAD_PROJECT_MEDIA) || hasPermission(user, PERMISSIONS.PUBLISH_PROJECTS) },
     { id: 'campaigns', href: '/admin/campaigns', label: 'Seasonal Campaigns', show: hasPermission(user, PERMISSIONS.MANAGE_CAMPAIGNS) || hasPermission(user, PERMISSIONS.PUBLISH_CAMPAIGNS) },
-    { id: 'leads', href: '/admin/leads', label: 'Leads & CRM Queue', show: hasPermission(user, PERMISSIONS.MANAGE_LEADS_CRM) },
+    { id: 'crm', href: '/admin/crm', label: 'CRM', show: crmAccess(user).any },
     { id: 'jobs', href: '/admin/jobs', label: 'Careers & Applications', show: hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
     { id: 'analytics', href: '/admin/analytics', label: 'Analytics & Reports', show: hasPermission(user, PERMISSIONS.VIEW_ANALYTICS) || hasPermission(user, PERMISSIONS.MANAGE_LEADS_CRM) || hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
     { id: 'reviews', href: '/admin/reviews', label: 'Reviews & Activity', show: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(user, PERMISSIONS.VIEW_AUDIT) },
@@ -550,6 +428,9 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
           ${subtitle ? `<p class="admin-topbar__subtitle">${escapeHtml(subtitle)}</p>` : ''}
         </div>
         <div class="admin-topbar__meta">
+          ${crmUnread !== null && crmUnread !== undefined
+      ? `<a href="/admin/crm/notifications" class="admin-meta-pill admin-notif-pill" aria-label="CRM notifications: ${escapeHtml(crmUnread)} unread">Notifications${Number(crmUnread) > 0 ? ` <span class="badge badge--warn">${escapeHtml(crmUnread)}</span>` : ''}</a>`
+      : ''}
           <span class="admin-meta-pill">America/Phoenix &middot; ${escapeHtml(formatPhoenixDateTime(new Date(), false))}</span>
         </div>
       </header>
@@ -559,17 +440,13 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
           <button type="button" id="admin-inline-alert-close" class="btn btn--secondary btn--compact" aria-label="Dismiss notification">Dismiss</button>
         </div>
       </div>
-      ${!isAdminMfaRequired()
-      ? `<div class="status-banner status-banner--warning" role="status"><strong>Temporary Auth Deviation:</strong> Staff MFA enforcement is currently disabled (<code>ADMIN_MFA_REQUIRED=false</code>). Re-enable <code>ADMIN_MFA_REQUIRED=true</code> in environment configuration for PRD compliance.</div>`
-      : ''
-    }
       ${flash ? `<div class="status-banner status-banner--success" role="status">${escapeHtml(flash)}</div>` : ''}
       ${bodyHtml}
     </main>
   </div>
 
   <dialog id="admin-confirm-dialog" aria-labelledby="admin-confirm-title">
-    <h1 id="admin-confirm-title" style="margin-top:0;font-size:1.35rem;">Confirm Action</h1>
+    <h2 id="admin-confirm-title" style="margin-top:0;font-size:1.35rem;">Confirm Action</h2>
     <p id="admin-confirm-message" style="margin-bottom:0.75rem;"></p>
     <div id="admin-confirm-details" class="panel panel--light" style="margin-bottom:1rem;font-size:0.88rem;" hidden></div>
     <div style="display:flex;justify-content:flex-end;gap:0.65rem;flex-wrap:wrap;">
@@ -584,12 +461,8 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
 </html>`;
 }
 
-export function renderAdminOverview({ user, stats, quickActions = [], schedulerHealth, recentAudit, pendingReviews, expiringItems = [], rolePermissionMap = {}, contributorData = null }) {
+export function renderAdminOverview({ user, stats, quickActions = [], pendingReviews, expiringItems = [], contributorData = null, crmWork = null, crmAcc = null }) {
   const userRoles = getUserRoles(user);
-  const permLabelByKey = Object.fromEntries(PERMISSION_META.map((p) => [p.key, p.label]));
-  const effectivePerms = Array.from(
-    new Set(userRoles.flatMap((r) => rolePermissionMap[r] || []))
-  );
 
   if (contributorData) {
     const { kpis, recentProjects, tasks } = contributorData;
@@ -751,29 +624,18 @@ export function renderAdminOverview({ user, stats, quickActions = [], schedulerH
       </div>
     </div>
 
-    <details class="admin-accordion" style="margin-top:0.25rem;">
-      <summary>My Role Scope &amp; Workspace Permissions (Project Contributor)</summary>
-      <div class="grid-2" style="margin-top:0.5rem;">
-        <div>
-          <p style="font-size:0.88rem;margin:0 0 0.45rem;"><strong>Capabilities:</strong></p>
-          <ul style="margin:0;padding-left:1.15rem;font-size:0.84rem;color:var(--color-muted-stone);">
-            ${effectivePerms.map((p) => `<li>${escapeHtml(permLabelByKey[p] || p)}</li>`).join('')}
-          </ul>
-        </div>
-        <div>
-          <p style="font-size:0.88rem;margin:0 0 0.45rem;"><strong>Publishing Boundary:</strong></p>
-          <p class="muted" style="font-size:0.84rem;margin:0;">Project Contributors prepare drafts, upload metadata-stripped photos, and pair Before/After views. An Approver &amp; Publisher approves media rights and publishes completed projects live.</p>
-        </div>
-      </div>
-    </details>`;
+`;
   }
 
   return `
+  ${stats.deliveryIssues > 0
+      ? `<div class="status-banner status-banner--warning" role="status"><strong>${escapeHtml(stats.deliveryIssues)} email ${Number(stats.deliveryIssues) === 1 ? 'notification was' : 'notifications were'} not sent.</strong> ${stats.mailConfigured ? 'Please check the delivery history.' : 'Email sending (Microsoft 365) is optional and not set up yet. Staff still see every notification inside the Admin Panel.'} <a href="/admin/settings?section=delivery#delivery-history">View delivery history</a></div>`
+      : ''
+    }
   ${quickActions.length > 0
       ? `<section class="admin-card" aria-label="Quick Actions for Your Role" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.85rem;">
           <div>
-            <h2 style="margin-bottom:0.2rem;font-size:1.05rem;">Quick Actions</h2>
-            <p class="muted" style="margin:0;font-size:0.84rem;">Signed in as <strong>${escapeHtml(userRoles.map(getRoleDisplayLabel).join(' + '))}</strong>. Start a task below.</p>
+            <h2 style="margin:0;font-size:1.05rem;">Quick actions</h2>
           </div>
           <div class="admin-action-group">
             ${quickActions
@@ -805,26 +667,22 @@ export function renderAdminOverview({ user, stats, quickActions = [], schedulerH
            <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${stats.unassignedApps}</span><span class="kpi-card__label">Applications Received</span><span class="kpi-card__hint">Isolated recruiting queue</span></div>`
       : ''
     }
-    ${stats.showLeads
-      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.newInquiries}</span><span class="kpi-card__label">Total Inquiries</span><span class="kpi-card__hint">Durable commercial ledger</span></div>
-           <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${stats.crmFailed}</span><span class="kpi-card__label">CRM Delivery Failures</span><span class="kpi-card__hint">Requires replay or review</span></div>`
-      : ''
-    }
     ${stats.showAnalytics
-      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.analyticsEvents || 0}</span><span class="kpi-card__label">First-Party Events</span><span class="kpi-card__hint">PII-scrubbed measurements</span></div>`
+      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.analyticsEvents || 0}</span><span class="kpi-card__label">Website Analytics Events</span><span class="kpi-card__hint">Anonymous visitor measurements</span></div>`
       : ''
     }
   </div>
 
-  <div class="${stats.showCampaigns || stats.showHiring ? 'grid-2' : ''}" style="align-items:start;">
-    <section class="admin-card">
-      <h2>Scheduler &amp; Delivery Health</h2>
-      <p><strong>Scheduler Status:</strong> <span class="badge ${schedulerHealth?.status === 'healthy' ? 'badge--live' : 'badge--warn'}">${escapeHtml(schedulerHealth?.status || 'ready')}</span></p>
-      <p><strong>Last Successful Sweep:</strong> ${escapeHtml(formatPhoenixDateTime(schedulerHealth?.last_success_at))}</p>
-      <p class="muted" style="font-size:0.84rem;margin-bottom:0;">Counts reflect live database records as of page load.</p>
-    </section>
+  ${crmWork && renderMyWorkPanels(crmWork, crmAcc)
+      ? `<section class="admin-card dashboard-crm" aria-labelledby="dash-crm-title">
+          <div class="admin-card__header"><h2 id="dash-crm-title">My CRM work</h2><a href="/admin/crm" class="btn btn--secondary btn--compact">Open CRM</a></div>
+          ${renderMyWorkPanels(crmWork, crmAcc)}
+        </section>`
+      : ''
+    }
 
-    ${stats.showCampaigns || stats.showHiring
+
+  ${stats.showCampaigns || stats.showHiring
       ? `<section class="admin-card">
             <h2>Expiring Schedules (Next 14 Days)</h2>
             ${expiringItems.length === 0
@@ -840,7 +698,6 @@ export function renderAdminOverview({ user, stats, quickActions = [], schedulerH
           </section>`
       : ''
     }
-  </div>
 
   ${pendingReviews.length > 0
       ? `<section class="admin-card">
@@ -874,47 +731,7 @@ export function renderAdminOverview({ user, stats, quickActions = [], schedulerH
       : ''
     }
 
-  ${recentAudit.length > 0
-      ? `<section class="admin-card">
-          <h2>Recent Non-Hiring Activity</h2>
-          <div class="admin-desktop-only">
-            <div class="table-scroll" tabindex="0" role="region" aria-label="Recent Non-Hiring Activity">
-              <table class="data-table">
-                <thead><tr><th scope="col">Time (Phoenix)</th><th scope="col">Actor</th><th scope="col">Domain</th><th scope="col">Action</th><th scope="col">Object</th></tr></thead>
-                <tbody>
-                  ${recentAudit
-        .map(
-          (a) => `<tr><td>${escapeHtml(formatPhoenixDateTime(a.created_at, false))}</td><td>${escapeHtml(a.actor_name)}</td><td><span class="badge">${escapeHtml(a.domain)}</span></td><td>${escapeHtml(a.action)}</td><td><code>${escapeHtml(a.object_type)}:${escapeHtml(a.object_id.slice(0, 12))}</code></td></tr>`
-        )
-        .join('')}
-                </tbody>
-              </table>
-            </div>
-          </div>
-          <div class="admin-mobile-cards">
-            ${recentAudit
-        .map(
-          (a) => `<div class="admin-mobile-card">
-                  <div class="admin-mobile-card__top"><span class="admin-mobile-card__title">${escapeHtml(a.action)}</span><span class="badge">${escapeHtml(a.domain)}</span></div>
-                  <div class="admin-mobile-card__meta">${escapeHtml(a.actor_name)} &middot; <code>${escapeHtml(a.object_type)}:${escapeHtml(a.object_id.slice(0, 12))}</code><br>${escapeHtml(formatPhoenixDateTime(a.created_at, false))}</div>
-                </div>`
-        )
-        .join('')}
-          </div>
-        </section>`
-      : ''
-    }
-
-  <details class="admin-accordion">
-    <summary>My Role Scope &amp; Effective Permissions (${escapeHtml(userRoles.map(getRoleDisplayLabel).join(' + '))})</summary>
-    <p style="font-size:0.88rem;margin-bottom:0.65rem;">${stats.showHiring ? 'Authorized access to assigned recruiting records.' : 'Hiring records and applicant resumes remain restricted from your role.'}</p>
-    ${effectivePerms.length > 0
-      ? `<div class="perm-chip-list" aria-label="Effective permissions">
-            ${effectivePerms.map((p) => `<span class="perm-chip" title="${escapeHtml(p)}">${escapeHtml(permLabelByKey[p] || p)}</span>`).join('')}
-          </div>`
-      : ''
-    }
-  </details>`;
+`;
 }
 
 export function renderAdminPagesView({
@@ -1953,7 +1770,7 @@ export function renderAdminProjectsView({
         </div>
 
         <div class="dropzone-box" data-dropzone-for="${escapeHtml(idPrefix)}-files" tabindex="0" role="button" aria-label="Choose or drop photos to upload">
-          <input type="file" id="${escapeHtml(idPrefix)}-files" name="photos" multiple accept="image/jpeg,image/png,image/webp,image/heic,.jpg,.jpeg,.png,.webp,.heic" class="dropzone-input">
+          <input type="file" id="${escapeHtml(idPrefix)}-files" name="photos" aria-label="Choose photos to upload" multiple accept="image/jpeg,image/png,image/webp,image/heic,.jpg,.jpeg,.png,.webp,.heic" class="dropzone-input">
           <div class="dropzone-box__content">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
             <strong>Drag &amp; drop photos here, or click to browse</strong>
@@ -2984,292 +2801,6 @@ export function renderAdminJobsView({
   ` : ''}`;
 }
 
-export function renderAdminLeadsView({
-  tab = 'inquiries',
-  inquiries,
-  inquiriesMeta = null,
-  allInquiriesCount = 0,
-  inquiryAttachments = {},
-  filters = {},
-  crmQueue = [],
-  notifications = [],
-  crmFaultMode,
-  csrfToken,
-}) {
-  const queueAlertCount =
-    crmQueue.filter((q) => q.status === 'failed_review' || q.status === 'pending').length +
-    notifications.filter((n) => n.status !== 'sent').length;
-
-  const KIND_LABELS = {
-    new_business: 'New Proposal',
-    existing_service: 'Service Request',
-  };
-  const STAGE_LABELS = {
-    received: 'Received',
-    qualified: 'Qualified',
-    proposal_sent: 'Proposal Sent',
-    closed_won: 'Closed Won',
-    disqualified: 'Disqualified',
-  };
-  const CLASS_LABELS = {
-    valid: 'Valid Lead',
-    existing_service: 'Existing Service',
-    spam: 'Spam',
-    job: 'Job Inquiry',
-    vendor: 'Vendor',
-    out_of_area: 'Out of Area',
-    test: 'Test',
-  };
-  const formatSlug = (s) =>
-    String(s || '')
-      .replace(/[-_]+/g, ' ')
-      .replace(/\b\w/g, (c) => c.toUpperCase());
-
-  const parseLeadPayload = (inq) => {
-    try {
-      return JSON.parse(inq.payload_json || '{}');
-    } catch {
-      return {};
-    }
-  };
-
-  return `
-  <nav class="admin-tabs" aria-label="Leads & CRM sections">
-    <a href="/admin/leads?tab=inquiries" class="admin-tab${tab === 'inquiries' ? ' is-active' : ''}"${tab === 'inquiries' ? ' aria-current="page"' : ''}>Commercial Inquiries (${allInquiriesCount})</a>
-    <a href="/admin/leads?tab=queues" class="admin-tab${tab === 'queues' ? ' is-active' : ''}"${tab === 'queues' ? ' aria-current="page"' : ''}>CRM &amp; Email Queues ${queueAlertCount > 0 ? `<span class="badge badge--warn">${queueAlertCount}</span>` : ''}</a>
-  </nav>
-
-  ${tab === 'inquiries'
-      ? `<section class="admin-card">
-          <div class="admin-card__header">
-            <div>
-              <h2>Commercial Inquiries &amp; Operations Requests</h2>
-              <p class="muted" style="margin:0;font-size:0.86rem;">Review incoming proposals and service requests, inspect customer contact details, update pipeline stages, or download attachments.</p>
-            </div>
-            ${ENV.NODE_ENV !== 'production' && process.env.NODE_ENV !== 'production'
-        ? `<div class="admin-action-group">
-                    <span class="badge ${crmFaultMode === 'none' ? 'badge--live' : 'badge--err'}">CRM Fault Sim: ${escapeHtml(crmFaultMode)}</span>
-                    <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/crm/fault-mode?mode=${crmFaultMode === 'none' ? 'outage_503' : 'none'}">${crmFaultMode === 'none' ? 'Simulate Outage' : 'Restore Normal'}</button>
-                  </div>`
-        : ''
-      }
-          </div>
-
-          <form method="GET" action="/admin/leads" class="admin-filter-bar">
-            <input type="hidden" name="tab" value="inquiries">
-            <div class="field" style="flex:1.4;min-width:13rem;"><label for="ld-q">Search company, location, or ID</label><input id="ld-q" name="q" type="search" placeholder="e.g. Phoenix, company name, or ID..." value="${escapeHtml(filters.q || '')}"></div>
-            <div class="field" style="min-width:11.5rem;"><label for="ld-cls">Classification</label>
-              <select id="ld-cls" name="classification">
-                <option value="">All classifications</option>
-                ${['valid', 'existing_service', 'spam', 'job', 'vendor', 'out_of_area', 'test'].map((c) => `<option value="${c}"${filters.classification === c ? ' selected' : ''}>${escapeHtml(CLASS_LABELS[c] || c)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="field" style="min-width:10.5rem;"><label for="ld-st">Stage</label>
-              <select id="ld-st" name="status">
-                <option value="">All stages</option>
-                ${['received', 'qualified', 'proposal_sent', 'closed_won', 'disqualified'].map((s) => `<option value="${s}"${filters.status === s ? ' selected' : ''}>${escapeHtml(STAGE_LABELS[s] || s)}</option>`).join('')}
-              </select>
-            </div>
-            <div class="admin-action-group">
-              <button type="submit" class="btn btn--primary btn--compact">Apply Filter</button>
-              ${filters.q || filters.classification || filters.status ? '<a href="/admin/leads?tab=inquiries" class="btn btn--secondary btn--compact">Clear</a>' : ''}
-            </div>
-          </form>
-
-          <div class="admin-desktop-only">
-            <div class="table-scroll" tabindex="0" role="region" aria-label="Commercial Inquiries Table">
-              <table class="data-table">
-                <thead><tr><th>Company &amp; Contact</th><th>Service &amp; Attachments</th><th>Stage &amp; Classification</th><th>Received</th><th>Pipeline Update</th></tr></thead>
-                <tbody>
-                  ${inquiries.length === 0
-        ? '<tr><td colspan="5" class="muted">No inquiries matching filter criteria.</td></tr>'
-        : inquiries
-          .map((inq) => {
-            const atts = inquiryAttachments[inq.inquiry_id] || [];
-            const payload = parseLeadPayload(inq);
-            const leadDetail = {
-              inquiry_id: inq.inquiry_id,
-              org_name: inq.org_name,
-              prop_loc: inq.prop_loc || payload.property_city_or_zip || payload.property || '',
-              kind: KIND_LABELS[inq.inquiry_kind] || formatSlug(inq.inquiry_kind),
-              service: formatSlug(inq.service_family),
-              classification: CLASS_LABELS[inq.classification] || inq.classification,
-              status: STAGE_LABELS[inq.status] || inq.status,
-              received_at: formatPhoenixDateTime(inq.received_at, false),
-              name: payload.name || '',
-              email: payload.email || '',
-              telephone: payload.telephone || '',
-              preferred_contact_method: payload.preferred_contact_method || '',
-              property_type: payload.property_type || '',
-              desired_timing: payload.desired_timing || '',
-              description: payload.description || '',
-            };
-            return `<tr>
-                              <td>
-                                <strong>${escapeHtml(inq.org_name)}</strong>
-                                ${payload.name ? `<div style="font-size:0.84rem;color:var(--color-carbon);margin-top:0.15rem;">${escapeHtml(payload.name)}</div>` : ''}
-                                <small class="muted"><code>${escapeHtml(inq.inquiry_id.slice(0, 8))}</code> &middot; ${escapeHtml(inq.prop_loc || '—')}</small>
-                                <div style="margin-top:0.45rem;">
-                                  <button type="button" class="btn btn--secondary btn--compact js-lead-detail-btn" data-lead="${escapeHtml(JSON.stringify(leadDetail))}" style="min-height:34px;padding:0.25rem 0.65rem;font-size:0.79rem;">View Details</button>
-                                </div>
-                              </td>
-                              <td>
-                                <span style="font-weight:600;">${escapeHtml(KIND_LABELS[inq.inquiry_kind] || formatSlug(inq.inquiry_kind))}</span><br>
-                                <small class="muted">${escapeHtml(formatSlug(inq.service_family))}</small>
-                                ${atts.length > 0
-                ? `<div style="margin-top:0.35rem;font-size:0.8rem;">${atts
-                  .map((att) =>
-                    att.scan_state === 'clean'
-                      ? `<a href="/admin/api/inquiries/${escapeHtml(inq.inquiry_id)}/attachments/${escapeHtml(att.attachment_id)}">Download: ${escapeHtml(att.original_name)}</a>`
-                      : `<span class="badge badge--err">${escapeHtml(att.original_name)} (${escapeHtml(att.scan_state)})</span>`
-                  )
-                  .join('<br>')}</div>`
-                : ''
-              }
-                              </td>
-                              <td>
-                                <div style="display:flex;flex-wrap:wrap;gap:0.3rem;">
-                                  <span class="badge">${escapeHtml(CLASS_LABELS[inq.classification] || inq.classification)}</span>
-                                  <span class="badge badge--live">${escapeHtml(STAGE_LABELS[inq.status] || inq.status)}</span>
-                                </div>
-                                ${inq.crm_deal_id ? `<small class="muted" style="display:block;margin-top:0.3rem;">Deal: ${escapeHtml(inq.crm_deal_id)}</small>` : ''}
-                              </td>
-                              <td style="white-space:nowrap;">${escapeHtml(formatPhoenixDateTime(inq.received_at, false))}</td>
-                              <td>
-                                <form method="POST" action="/admin/api/inquiries/${escapeHtml(inq.inquiry_id)}/status" class="js-ajax-form admin-lead-form">
-                                  <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-                                  <select name="classification" aria-label="Classification">
-                                    ${['valid', 'existing_service', 'spam', 'job', 'vendor', 'out_of_area', 'test'].map((c) => `<option value="${c}"${inq.classification === c ? ' selected' : ''}>${escapeHtml(CLASS_LABELS[c] || c)}</option>`).join('')}
-                                  </select>
-                                  <select name="status" aria-label="Pipeline status">
-                                    ${['received', 'qualified', 'proposal_sent', 'closed_won', 'disqualified'].map((s) => `<option value="${s}"${inq.status === s ? ' selected' : ''}>${escapeHtml(STAGE_LABELS[s] || s)}</option>`).join('')}
-                                  </select>
-                                  <input type="number" step="0.01" min="0" name="deal_value" aria-label="Deal value USD" placeholder="Value $" value="${inq.deal_value != null ? escapeHtml(inq.deal_value) : ''}">
-                                  <button type="submit" class="btn btn--primary btn--compact">Save</button>
-                                </form>
-                              </td>
-                            </tr>`;
-          })
-          .join('')
-      }
-                </tbody>
-              </table>
-            </div>
-          </div>
-          <div class="admin-mobile-cards">
-            ${inquiries.length === 0
-        ? '<div class="admin-empty-state">No inquiries matching filter criteria.</div>'
-        : inquiries
-          .map((inq) => {
-            const payload = parseLeadPayload(inq);
-            const leadDetail = {
-              inquiry_id: inq.inquiry_id,
-              org_name: inq.org_name,
-              prop_loc: inq.prop_loc || payload.property_city_or_zip || payload.property || '',
-              kind: KIND_LABELS[inq.inquiry_kind] || formatSlug(inq.inquiry_kind),
-              service: formatSlug(inq.service_family),
-              classification: CLASS_LABELS[inq.classification] || inq.classification,
-              status: STAGE_LABELS[inq.status] || inq.status,
-              received_at: formatPhoenixDateTime(inq.received_at, false),
-              name: payload.name || '',
-              email: payload.email || '',
-              telephone: payload.telephone || '',
-              preferred_contact_method: payload.preferred_contact_method || '',
-              property_type: payload.property_type || '',
-              desired_timing: payload.desired_timing || '',
-              description: payload.description || '',
-            };
-            return `<div class="admin-mobile-card">
-                        <div class="admin-mobile-card__top"><span class="admin-mobile-card__title">${escapeHtml(inq.org_name)}</span><span class="badge badge--live">${escapeHtml(STAGE_LABELS[inq.status] || inq.status)}</span></div>
-                        <div class="admin-mobile-card__meta">${payload.name ? `<strong>${escapeHtml(payload.name)}</strong> &middot; ` : ''}${escapeHtml(formatSlug(inq.service_family))} &middot; ${escapeHtml(inq.prop_loc || '—')}<br>${escapeHtml(formatPhoenixDateTime(inq.received_at, false))}</div>
-                        <div style="margin-bottom:0.5rem;">
-                          <button type="button" class="btn btn--secondary btn--compact js-lead-detail-btn" data-lead="${escapeHtml(JSON.stringify(leadDetail))}">View Details</button>
-                        </div>
-                        <form method="POST" action="/admin/api/inquiries/${escapeHtml(inq.inquiry_id)}/status" class="js-ajax-form admin-mobile-card__actions">
-                          <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
-                          <select name="status" aria-label="Pipeline status" style="min-height:44px;flex:1;">
-                            ${['received', 'qualified', 'proposal_sent', 'closed_won', 'disqualified'].map((s) => `<option value="${s}"${inq.status === s ? ' selected' : ''}>${escapeHtml(STAGE_LABELS[s] || s)}</option>`).join('')}
-                          </select>
-                          <button type="submit" class="btn btn--primary btn--compact">Save</button>
-                        </form>
-                      </div>`;
-          })
-          .join('')
-      }
-          </div>
-          ${renderPaginationNav('/admin/leads', inquiriesMeta, { tab: 'inquiries', ...filters })}
-
-          <dialog id="admin-lead-dialog" aria-labelledby="lead-dialog-title">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:0.75rem;margin-bottom:0.85rem;">
-              <div>
-                <span class="eyebrow" id="lead-dialog-kind" style="margin-bottom:0.2rem;">Inquiry</span>
-                <h2 id="lead-dialog-title" style="margin:0;border:0;padding:0;font-size:1.35rem;">Inquiry Details</h2>
-              </div>
-              <button type="button" id="lead-dialog-close" class="btn btn--secondary btn--compact">Close</button>
-            </div>
-            <dl id="lead-dialog-dl" class="lead-detail-dl"></dl>
-          </dialog>
-        </section>`
-      : `<div class="grid-2" style="align-items:start;">
-          <section class="admin-card">
-            <h2>Freshsales CRM Delivery Queue</h2>
-            ${crmQueue.length === 0
-        ? '<div class="admin-empty-state">No CRM delivery records queued yet.</div>'
-        : `<div class="table-scroll" tabindex="0" role="region" aria-label="Freshsales CRM Delivery Queue">
-                    <table class="data-table" style="font-size:0.84rem;">
-                      <thead><tr><th>Inquiry</th><th>Status</th><th>Attempts</th><th>External ID / Error</th><th>Action</th></tr></thead>
-                      <tbody>
-                        ${crmQueue
-          .map(
-            (q) => `<tr>
-                              <td><code>${escapeHtml(q.inquiry_id.slice(0, 8))}</code></td>
-                              <td><span class="badge ${q.status === 'delivered' ? 'badge--live' : q.status === 'failed_review' ? 'badge--err' : 'badge--warn'}">${escapeHtml(q.status)}</span></td>
-                              <td>${escapeHtml(q.attempts)}</td>
-                              <td>${escapeHtml(q.external_record_id || q.last_error || 'Pending')}</td>
-                              <td>${q.status === 'failed_review' || q.status === 'pending'
-                ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/crm/replay/${escapeHtml(q.delivery_id)}">Replay</button>`
-                : '—'
-              }</td>
-                            </tr>`
-          )
-          .join('')}
-                      </tbody>
-                    </table>
-                  </div>`
-      }
-          </section>
-
-          <section class="admin-card">
-            <h2>M365 Notification Dispatch Queue</h2>
-            ${notifications.length === 0
-        ? '<div class="admin-empty-state">No notification dispatches recorded yet.</div>'
-        : `<div class="table-scroll" tabindex="0" role="region" aria-label="M365 Notification Dispatch Queue">
-                    <table class="data-table" style="font-size:0.84rem;">
-                      <thead><tr><th>Recipient</th><th>Status</th><th>Attempts</th><th>Provider ID / Error</th><th>Action</th></tr></thead>
-                      <tbody>
-                        ${notifications
-          .map(
-            (n) => `<tr>
-                              <td><strong>${escapeHtml(n.recipient_target)}</strong><br><small class="muted">${escapeHtml(n.domain)} &middot; ${escapeHtml(n.subject)}</small></td>
-                              <td><span class="badge ${n.status === 'sent' ? 'badge--live' : n.status === 'failed_review' ? 'badge--err' : 'badge--warn'}">${escapeHtml(n.status)}</span></td>
-                              <td>${escapeHtml(n.attempts)}</td>
-                              <td>${escapeHtml(n.provider_message_id || n.last_error || 'Pending')}</td>
-                              <td>${n.status !== 'sent'
-                ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/notifications/replay/${escapeHtml(n.notification_id)}">Replay</button>`
-                : '—'
-              }</td>
-                            </tr>`
-          )
-          .join('')}
-                      </tbody>
-                    </table>
-                  </div>`
-      }
-          </section>
-        </div>`
-    }`;
-}
-
 export function renderAdminAnalyticsView({ summary, user = null, range = summary.range || 'all' }) {
   const leads = summary.leadsByService || [];
   const leadsByCategory = summary.leadsByCatalogCategory || [];
@@ -3538,6 +3069,49 @@ export function renderAdminReviewsView({ pendingItems = [], logs = [], logsMeta 
   </section>`;
 }
 
+function crmGrantSummary(u) {
+  const info = describeCrmGrants({ ...u, active: 1 });
+  if (info.admin || !info.keys.length) return '';
+  const label = (k) => (CRM_GRANTABLE_PERMISSIONS.find((p) => p.key === k) || {}).label || k;
+  return `<small class="muted" style="display:block;margin-top:0.25rem;">CRM: ${escapeHtml(info.keys.map(label).join(', '))}</small>`;
+}
+
+// Per-user CRM permissions, granted on top of the user's existing role (no new roles).
+function renderCrmGrantPanel(target, csrfToken, canManageUsers) {
+  const info = describeCrmGrants({ ...target, active: 1 });
+  const head = '<h3 style="margin-top:0;">CRM access</h3>';
+  if (info.admin) {
+    return `<section class="panel panel--light crm-grant-panel" style="margin:1rem 0;">${head}<p class="muted" style="margin:0;font-size:0.86rem;">Platform Administrators have full CRM access through their role.</p></section>`;
+  }
+  if (!info.eligible) {
+    return `<section class="panel panel--light crm-grant-panel" style="margin:1rem 0;">${head}<p class="muted" style="margin:0;font-size:0.86rem;">Hiring Owner and Hiring Reviewer accounts cannot receive CRM permissions, so recruiting and customer data stay separate.</p></section>`;
+  }
+  const disabled = canManageUsers ? '' : ' disabled';
+  return `<section class="panel panel--light crm-grant-panel" style="margin:1rem 0;" aria-labelledby="crm-grant-title-${escapeHtml(target.user_id)}">
+    <h3 id="crm-grant-title-${escapeHtml(target.user_id)}" style="margin-top:0;">CRM access</h3>
+    <p class="muted" style="font-size:0.86rem;margin:0 0 0.75rem;">Adds CRM work to this person's existing role without changing it. By default they see their own leads and unassigned leads in their area. Changes apply on their next page load.</p>
+    <form method="POST" action="/admin/api/users/${escapeHtml(target.user_id)}/crm-permissions" class="js-ajax-form crm-form" data-success-msg="CRM permissions saved.">
+      <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
+      <div class="field"><label for="crm-preset-${escapeHtml(target.user_id)}">Quick setup</label>
+        <select id="crm-preset-${escapeHtml(target.user_id)}" name="preset"${disabled}>
+          <option value="">Use the checkboxes below</option>
+          ${Object.entries(CRM_GRANT_PRESETS).map(([k, p]) => `<option value="${escapeHtml(k)}">${escapeHtml(p.label)}</option>`).join('')}
+          <option value="none">Remove all CRM access</option>
+        </select>
+      </div>
+      <fieldset class="admin-fieldset"><legend>CRM permissions</legend>
+        <div class="crm-grant-grid">
+          ${CRM_GRANTABLE_PERMISSIONS.map(
+            (p) => `<label for="crm-g-${escapeHtml(target.user_id)}-${escapeHtml(p.key)}"><input type="checkbox" id="crm-g-${escapeHtml(target.user_id)}-${escapeHtml(p.key)}" name="crm_permissions" value="${escapeHtml(p.key)}" data-checkbox-array="true"${info.keys.includes(p.key) ? ' checked' : ''}${disabled}>
+              <span><strong>${escapeHtml(p.label)}</strong><br><small class="muted">${escapeHtml(p.help)}</small></span></label>`
+          ).join('')}
+        </div>
+      </fieldset>
+      <button type="submit" class="btn btn--primary btn--compact"${disabled}>Save CRM access</button>
+    </form>
+  </section>`;
+}
+
 export function renderAdminUsersView({
   tab = 'directory',
   actionMode = '',
@@ -3559,7 +3133,7 @@ export function renderAdminUsersView({
   const permLabelByKey = Object.fromEntries(PERMISSION_META.map((p) => [p.key, p.label]));
 
   const activeCount = allUsers.filter((u) => Boolean(u.active)).length;
-  const mfaEnrolledCount = allUsers.filter((u) => Boolean(u.mfa_enabled && u.mfa_enrolled)).length;
+  const pendingSetupCount = allUsers.filter((u) => Boolean(u.active && u.must_set_password)).length;
   const totalSessions = Object.values(activeSessionsMap).reduce((sum, n) => sum + Number(n || 0), 0);
 
   const roleAssignedCounts = Object.fromEntries(allRoleNames.map((r) => [r, 0]));
@@ -3594,7 +3168,7 @@ export function renderAdminUsersView({
   <div class="kpi-grid">
     <div class="kpi-card"><span class="kpi-card__num">${allUsers.length}</span><span class="kpi-card__label">Total Users</span><span class="kpi-card__hint">${activeCount} active &middot; ${allUsers.length - activeCount} revoked</span></div>
     <div class="kpi-card"><span class="kpi-card__num">${totalSessions}</span><span class="kpi-card__label">Live Sessions</span><span class="kpi-card__hint">Active signed-in devices</span></div>
-    <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${mfaEnrolledCount}</span><span class="kpi-card__label">MFA Enrolled</span><span class="kpi-card__hint">${allUsers.length - mfaEnrolledCount} pending setup</span></div>
+    <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${pendingSetupCount}</span><span class="kpi-card__label">Awaiting Setup</span><span class="kpi-card__hint">Have not created a password yet</span></div>
     <div class="kpi-card"><span class="kpi-card__num">${allRoleNames.length}</span><span class="kpi-card__label">Staff Roles</span><span class="kpi-card__hint">Least-privilege access</span></div>
   </div>
 
@@ -3608,7 +3182,6 @@ export function renderAdminUsersView({
       ? `<a href="/admin/users?tab=directory&action=create#create-staff-panel" class="btn btn--primary">+ Add User</a>`
       : ''
     }
-      <a href="/admin/mfa-setup" class="btn btn--secondary">My MFA Settings</a>
     </div>
   </div>
 
@@ -3635,7 +3208,7 @@ export function renderAdminUsersView({
                     </div>
                   </div>
                   <fieldset class="admin-fieldset">
-                    <legend>Onboarding Method (Staff Sets Their Own Password &amp; Google Authenticator)</legend>
+                    <legend>Onboarding Method (Staff Set Their Own Password)</legend>
                     <div class="grid-2">
                       <label class="role-checkbox-card" for="nu-mode-manual">
                         <input type="radio" id="nu-mode-manual" name="onboarding_mode" value="manual" checked>
@@ -3667,7 +3240,7 @@ export function renderAdminUsersView({
                   <p id="onboarding-link-meta" class="muted" style="font-size:0.86rem;margin-bottom:0.5rem;"></p>
                   <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
                     <input type="text" id="onboarding-link-input" readonly style="flex:1;min-width:16rem;font-family:monospace;font-size:0.84rem;" aria-label="Single-use onboarding setup link">
-                    <button type="button" id="btn-copy-onboarding-link" class="btn btn--primary btn--compact">Copy Setup Link</button>
+                    <button type="button" id="btn-copy-onboarding-link" class="btn btn--primary btn--compact">Copy link</button>
                   </div>
                 </div>
               </section>`
@@ -3695,8 +3268,7 @@ export function renderAdminUsersView({
                   </div>
 
                   <p class="muted" style="font-size:0.85rem;margin-bottom:1rem;">
-                    <strong>Last Login (Phoenix):</strong> ${lastLogin ? escapeHtml(formatPhoenixDateTime(lastLogin, false)) : 'No login recorded'} &middot;
-                    <strong>MFA:</strong> ${selectedUser.mfa_enabled ? (selectedUser.mfa_enrolled ? 'Enrolled (TOTP)' : 'Pending Setup') : 'Off'}
+                    <strong>Last Login (Phoenix):</strong> ${lastLogin ? escapeHtml(formatPhoenixDateTime(lastLogin, false)) : 'No login recorded'}${selectedUser.must_set_password ? ' &middot; <span class="badge badge--warn">Awaiting account setup</span>' : ''}
                   </p>
 
                   <form id="edit-user-form" method="POST" action="/admin/api/users/${escapeHtml(selectedUser.user_id)}" data-orig-name="${escapeHtml(selectedUser.full_name)}" data-orig-role="${escapeHtml(selectedUser.role)}" data-orig-extra="${escapeHtml(JSON.stringify(extra))}" data-orig-active="${selectedUser.active ? '1' : '0'}">
@@ -3738,8 +3310,8 @@ export function renderAdminUsersView({
                       <button type="submit" class="btn btn--primary" ${canManageUsers ? '' : 'disabled'}>Save User Changes</button>
                       ${canManageUsers
               ? `<div class="admin-action-group">
-                              <button type="button" class="btn btn--secondary btn--compact js-invite-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/mfa-recovery-token" data-delivery="manual">Copy New Setup Link</button>
-                              <button type="button" class="btn btn--secondary btn--compact js-invite-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/mfa-recovery-token" data-delivery="email"${m365Status.configured ? '' : ' disabled title="Microsoft 365 email is not configured"'}>Email Setup Link${m365Status.configured ? '' : ' (M365 Unavailable)'}</button>
+                              <button type="button" class="btn btn--secondary btn--compact js-invite-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/setup-link" data-delivery="manual">${selectedUser.must_set_password ? 'Copy setup link' : 'Copy password reset link'}</button>
+                              ${m365Status.configured ? `<button type="button" class="btn btn--secondary btn--compact js-invite-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/setup-link" data-delivery="email">${selectedUser.must_set_password ? 'Email setup link' : 'Email password reset link'}</button>` : ''}
                               <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/revoke-sessions" data-confirm-title="Revoke All Active Sessions?" data-confirm="Sign out ${escapeHtml(selectedUser.full_name)} immediately from all browsers?">Revoke Sessions</button>
                               ${selectedUser.active
                 ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/users/${encodeURIComponent(selectedUser.user_id)}/deactivate" data-confirm-title="Deactivate Staff Account?" data-confirm="Deactivating ${escapeHtml(selectedUser.full_name)} immediately revokes access and clears all active sessions.">Deactivate</button>`
@@ -3751,13 +3323,15 @@ export function renderAdminUsersView({
                     </div>
                   </form>
                   <div id="edit-onboarding-link-box" class="panel panel--light" hidden style="margin-top:1rem;">
-                    <h3 style="margin-top:0;">Single-Use Setup / Recovery Link</h3>
+                    <h3 style="margin-top:0;">Single-use link</h3>
                     <p id="edit-onboarding-link-meta" class="muted" style="font-size:0.86rem;margin-bottom:0.5rem;"></p>
                     <div style="display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center;">
-                      <input type="text" id="edit-onboarding-link-input" readonly style="flex:1;min-width:16rem;font-family:monospace;font-size:0.84rem;" aria-label="Single-use setup or recovery link">
+                      <input type="text" id="edit-onboarding-link-input" readonly style="flex:1;min-width:16rem;font-family:monospace;font-size:0.84rem;" aria-label="Single-use setup or password reset link">
                       <button type="button" id="btn-copy-edit-onboarding-link" class="btn btn--primary btn--compact">Copy Setup Link</button>
                     </div>
                   </div>
+
+                  ${renderCrmGrantPanel(selectedUser, csrfToken, canManageUsers)}
 
                   <details class="admin-accordion">
                     <summary>Effective Permissions (${effectivePerms.length}) &amp; Activity History (${userAuditLogs.length})</summary>
@@ -3794,7 +3368,7 @@ export function renderAdminUsersView({
           <div class="admin-card__header">
             <div>
               <h2>Staff Directory</h2>
-              <p class="muted" style="margin:0;font-size:0.84rem;">Select <strong>Edit User</strong> to update name, status, roles, password, or MFA controls.</p>
+              <p class="muted" style="margin:0;font-size:0.84rem;">Select <strong>Edit User</strong> to update name, status, roles or password.</p>
             </div>
           </div>
 
@@ -3834,7 +3408,7 @@ export function renderAdminUsersView({
                         <tr>
                           <th scope="col">Staff Member</th>
                           <th scope="col">Assigned Roles</th>
-                          <th scope="col">Status &amp; MFA</th>
+                          <th scope="col">Status</th>
                           <th scope="col">Last Login (Phoenix)</th>
                           <th scope="col">Action</th>
                         </tr>
@@ -3857,11 +3431,12 @@ export function renderAdminUsersView({
                                   <span class="badge badge--oxide">${escapeHtml(getRoleDisplayLabel(u.role))}</span>
                                   ${extra.map((er) => `<span class="badge">${escapeHtml(getRoleDisplayLabel(er))}</span>`).join('')}
                                 </div>
+                                  ${crmGrantSummary(u)}
                               </td>
                               <td>
                                 <div class="admin-action-group">
                                   <span class="badge ${u.active ? 'badge--live' : 'badge--err'}">${u.active ? 'Active' : 'Revoked'}</span>
-                                  <span class="badge ${u.mfa_enabled && u.mfa_enrolled ? 'badge--live' : 'badge--warn'}">${u.mfa_enabled ? (u.mfa_enrolled ? 'MFA Enrolled' : 'MFA Pending') : 'MFA Off'}</span>
+                                  ${u.must_set_password ? '<span class="badge badge--warn">Awaiting setup</span>' : ''}
                                 </div>
                                 <small class="muted">${sessCount} active session(s)</small>
                               </td>
@@ -3896,7 +3471,7 @@ export function renderAdminUsersView({
                         <div class="admin-action-group">
                           <span class="badge badge--oxide">${escapeHtml(getRoleDisplayLabel(u.role))}</span>
                           ${extra.map((er) => `<span class="badge">${escapeHtml(getRoleDisplayLabel(er))}</span>`).join('')}
-                          <span class="badge ${u.mfa_enabled && u.mfa_enrolled ? 'badge--live' : 'badge--warn'}">${u.mfa_enabled ? (u.mfa_enrolled ? 'MFA Enrolled' : 'MFA Pending') : 'MFA Off'}</span>
+                          ${u.must_set_password ? '<span class="badge badge--warn">Awaiting setup</span>' : ''}
                         </div>
                         <div class="admin-mobile-card__actions">
                           <a href="/admin/users?tab=directory&user=${encodeURIComponent(u.user_id)}#user-details-panel" class="btn btn--secondary">Edit User</a>
@@ -4019,43 +3594,26 @@ export function renderAdminUsersView({
 
 export function renderAdminSettingsView({
   settings,
-  users,
-  activeSessionsMap = {},
-  rolePermissionMap = {},
   backupRuns = [],
   retentionPolicies = [],
+  delivery = null,
+  system = null,
+  section = '',
   user,
   csrfToken,
 }) {
-  const canManageUsers = hasPermission(user, PERMISSIONS.MANAGE_USERS);
   const canManageSettings = hasPermission(user, PERMISSIONS.MANAGE_SETTINGS);
   const canManageBackups = hasPermission(user, PERMISSIONS.MANAGE_BACKUPS);
-  const allRoleNames = Object.values(ROLES);
-  const activeUsersCount = users.filter((u) => Boolean(u.active)).length;
-  const activeSessionsTotal = Object.values(activeSessionsMap).reduce((sum, n) => sum + Number(n || 0), 0);
+  const latest = backupRuns[0] || null;
+  const lastVerified = backupRuns.find((b) => b.status === 'verified') || null;
+  const backupTone = !latest ? 'badge--warn' : latest.status === 'verified' ? 'badge--live' : latest.status === 'corrupted' ? 'badge--err' : 'badge--warn';
 
   return `
-  ${canManageUsers
-      ? `<section class="admin-card">
-          <div class="admin-card__header">
-            <div>
-              <h2>Staff Access Summary</h2>
-              <p class="muted" style="margin:0;font-size:0.85rem;">${users.length} total accounts (${activeUsersCount} active) &middot; ${activeSessionsTotal} live session(s) across ${allRoleNames.length} staff roles.</p>
-            </div>
-            <div class="admin-action-group">
-              <a href="/admin/users" class="btn btn--primary">Open Users &amp; Roles</a>
-              <a href="/admin/mfa-setup" class="btn btn--secondary">My MFA Settings</a>
-            </div>
-          </div>
-        </section>`
-      : ''
-    }
-
   ${canManageSettings
       ? `<section class="admin-card">
           <div class="admin-card__header">
             <div>
-              <h2>Company Contact &amp; Credential Profile</h2>
+              <h2>Business details</h2>
               <p class="muted" style="margin:0;font-size:0.85rem;">Shared across public headers, footers, structured schema, and procurement credentials.</p>
             </div>
           </div>
@@ -4080,18 +3638,32 @@ export function renderAdminSettingsView({
       : ''
     }
 
+
   ${canManageBackups
-      ? `<section class="admin-card">
+      ? `<section class="admin-card" aria-labelledby="backup-status-title">
           <div class="admin-card__header">
             <div>
-              <h2>Backups &amp; Data Export</h2>
-              <p class="muted" style="margin:0;font-size:0.85rem;">Portable JSON snapshot plus checksummed full backups with SHA-256 verification and re-evaluated restore.</p>
+              <h2 id="backup-status-title">Backups</h2>
+              <p class="muted" style="margin:0;font-size:0.85rem;">Company-owned copies of website content, media and records. Backups and their history are never deleted from this page.</p>
             </div>
-            <div class="admin-action-group">
-              <a href="/admin/api/backup/export.json" class="btn btn--secondary">Export JSON</a>
-              <button type="button" class="btn btn--primary js-action-btn" data-url="/admin/api/backups/create">Create Verified Backup</button>
-            </div>
+            <button type="button" class="btn btn--primary js-action-btn" data-url="/admin/api/backups/create">Create backup now</button>
           </div>
+          <dl class="lead-detail-dl crm-dl">
+            <div><dt>Last backup</dt><dd>${latest ? `${escapeHtml(formatPhoenixDateTime(latest.created_at, false))} <span class="badge ${backupTone}">${escapeHtml(latest.status)}</span>` : '<span class="badge badge--warn">None yet</span>'}</dd></div>
+            <div><dt>Last verified backup</dt><dd>${lastVerified ? escapeHtml(formatPhoenixDateTime(lastVerified.created_at, false)) : 'None yet'}</dd></div>
+            <div><dt>Backups on record</dt><dd>${escapeHtml(backupRuns.length)}${backupRuns.length >= 20 ? ' (latest 20 shown in history)' : ''}</dd></div>
+          </dl>
+        </section>`
+      : ''
+    }
+
+  <h2 class="admin-section-title" style="font-size:1rem;margin:1.5rem 0 0.75rem;">Advanced</h2>
+
+  ${canManageBackups
+      ? `<details class="admin-advanced" id="backup-history"${section === 'backups' ? ' open' : ''}>
+          <summary>Backup history, verification &amp; restore</summary>
+          <p class="muted" style="font-size:0.85rem;">Each backup is checked with a SHA-256 checksum. Restoring keeps newer inquiries and deletion records.</p>
+          <div class="admin-action-group" style="margin-bottom:0.75rem;"><a href="/admin/api/backup/export.json" class="btn btn--secondary btn--compact">Download JSON export</a></div>
           ${backupRuns.length > 0
         ? `<div class="table-scroll" tabindex="0" role="region" aria-label="Full Backup Runs">
                    <table class="data-table" style="font-size:0.85rem;">
@@ -4118,18 +3690,12 @@ export function renderAdminSettingsView({
                  </div>`
         : '<div class="admin-empty-state">No full filesystem backups recorded yet.</div>'
       }
-        </section>`
-      : ''
-    }
-
-  ${canManageBackups
-      ? `<section class="admin-card">
-          <div class="admin-card__header">
-            <div>
-              <h2>Data Retention Schedule</h2>
-              <p class="muted" style="margin:0;font-size:0.85rem;">Policies marked <strong>Pending Client Approval</strong> never auto-delete data until approved.</p>
-            </div>
-            <button type="button" class="btn btn--secondary js-action-btn" data-url="/admin/api/retention/run" data-confirm-title="Run Retention Purge Sweep?" data-confirm="Execute deletion across explicitly approved retention categories only? Unapproved or legal-hold records remain protected.">Run Retention Sweep</button>
+        </details>
+        <details class="admin-advanced" id="retention"${section === 'retention' ? ' open' : ''}>
+          <summary>Data retention schedule</summary>
+          <div class="admin-card__header" style="margin-bottom:0.75rem;">
+            <p class="muted" style="margin:0;font-size:0.85rem;">Policies marked <strong>Pending Client Approval</strong> never delete data automatically.</p>
+            <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/retention/run" data-confirm-title="Run Retention Purge Sweep?" data-confirm="Execute deletion across explicitly approved retention categories only? Unapproved or legal-hold records remain protected.">Run retention sweep</button>
           </div>
           <div class="table-scroll" tabindex="0" role="region" aria-label="Retention Policies Table">
             <table class="data-table" style="font-size:0.84rem;">
@@ -4155,23 +3721,29 @@ export function renderAdminSettingsView({
               </tbody>
             </table>
           </div>
-        </section>`
+        </details>`
       : ''
     }
 
-  <details class="admin-accordion">
-    <summary>Role Access Overview (${allRoleNames.length} Roles)</summary>
-    <div class="table-scroll" tabindex="0" role="region" aria-label="Role Permission Matrix">
-      <table class="data-table" style="font-size:0.83rem;">
-        <thead><tr><th scope="col">Role</th><th scope="col">Granted Server-Side Permissions</th></tr></thead>
-        <tbody>
-          ${allRoleNames
-      .map(
-        (r) => `<tr><td><strong>${escapeHtml(getRoleDisplayLabel(r))}</strong></td><td><div class="perm-chip-list">${(rolePermissionMap[r] || []).map((p) => `<span class="perm-chip">${escapeHtml(p)}</span>`).join('')}</div></td></tr>`
-      )
-      .join('')}
-        </tbody>
-      </table>
-    </div>
-  </details>`;
+  ${delivery
+      ? `<details class="admin-advanced" id="delivery-history"${section === 'delivery' ? ' open' : ''}>
+          <summary>Delivery history (email notifications &amp; Freshsales)</summary>
+          ${renderDeliveryHistory(delivery)}
+        </details>`
+      : ''
+    }
+
+  ${system
+      ? `<details class="admin-advanced" id="system-status"${section === 'system' ? ' open' : ''}>
+          <summary>System status</summary>
+          <dl class="lead-detail-dl crm-dl">
+            <div><dt>Scheduled jobs</dt><dd><span class="badge ${system.schedulerStatus === 'healthy' ? 'badge--live' : 'badge--warn'}">${escapeHtml(system.schedulerStatus || 'ready')}</span> last run ${escapeHtml(formatPhoenixDateTime(system.schedulerLastSuccess))}</dd></div>
+            <div><dt>CRM</dt><dd>${system.externalCrm ? 'Freshsales delivery enabled' : 'Internal CRM (Freshsales disabled)'}</dd></div>
+            <div><dt>Email (Microsoft 365)</dt><dd>${system.mailConfigured ? 'Configured' : 'Not configured (optional)'}</dd></div>
+            <div><dt>Staff sign-in</dt><dd>Email and password</dd></div>
+          </dl>
+          <p class="muted" style="font-size:0.85rem;margin-bottom:0;">Staff accounts, roles and CRM access are managed in <a href="/admin/users">Users &amp; Roles</a>.</p>
+        </details>`
+      : ''
+    }`;
 }

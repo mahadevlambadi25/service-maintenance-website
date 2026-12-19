@@ -150,6 +150,9 @@ export async function runRetentionSweep(db, { storagePaths, actor = null, nowDat
               nowIso,
             });
           }
+          // CRM activities/follow-ups cascade with the inquiry; also remove its stage history and reminders.
+          await db.prepare(`DELETE FROM crm_stage_history WHERE entity_type = 'lead' AND entity_id = ?`).run(inq.inquiry_id);
+          await db.prepare(`DELETE FROM crm_notifications WHERE link = ?`).run(`/admin/crm/leads/${inq.inquiry_id}`);
           await db.prepare('DELETE FROM inquiries WHERE inquiry_id = ?').run(inq.inquiry_id);
           await logDeletion(db, {
             objectType: 'inquiry',

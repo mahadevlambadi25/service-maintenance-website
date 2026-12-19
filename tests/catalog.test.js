@@ -6,7 +6,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { generateTotpCode } from '../src/lib/crypto.js';
 import { DEMO_USERS, applyServiceCatalogMigration, seedDatabase } from '../src/db/seed.js';
 import { createAppServer } from '../src/server.js';
 import { setCrmFetch } from '../src/services/crm-adapter.js';
@@ -24,8 +23,7 @@ import {
 } from '../src/content/service-catalog.js';
 
 async function loginAs(baseUrl, email) {
-  const user = DEMO_USERS.find((u) => u.email === email);
-  const body = new URLSearchParams({ email, password: 'SM-Staff-2026!', totp_code: generateTotpCode(user.totp_secret) });
+  const body = new URLSearchParams({ email, password: 'SM-Staff-2026!' });
   const res = await fetch(`${baseUrl}/admin/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -166,7 +164,8 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
   });
 
   await t.test('FORMS + CRM: HOA property type and catalog/legacy ids stored as submitted; Freshsales payload shape', async () => {
-    const saved = { d: process.env.FRESHSALES_DOMAIN, k: process.env.FRESHSALES_API_KEY };
+    const saved = { d: process.env.FRESHSALES_DOMAIN, k: process.env.FRESHSALES_API_KEY, p: process.env.CRM_PROVIDER };
+    process.env.CRM_PROVIDER = 'freshsales'; // optional external adapter path (internal CRM is the default)
     process.env.FRESHSALES_DOMAIN = 'catalog-test.myfreshworks.com';
     process.env.FRESHSALES_API_KEY = 'fs-catalog-key';
     const calls = [];
@@ -242,6 +241,7 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
       setCrmFetch(null);
       if (saved.d === undefined) delete process.env.FRESHSALES_DOMAIN; else process.env.FRESHSALES_DOMAIN = saved.d;
       if (saved.k === undefined) delete process.env.FRESHSALES_API_KEY; else process.env.FRESHSALES_API_KEY = saved.k;
+      if (saved.p === undefined) delete process.env.CRM_PROVIDER; else process.env.CRM_PROVIDER = saved.p;
     }
   });
 

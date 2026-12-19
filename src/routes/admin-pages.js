@@ -1,33 +1,29 @@
-import QRCode from 'qrcode';
-import { ENV, isAdminMfaRequired } from '../config.js';
+import { ENV, isExternalCrmEnabled } from '../config.js';
 import { randomToken, signHmac, verifyHmac } from '../lib/crypto.js';
 import { parseRequestBody } from '../lib/multipart.js';
 import { escapeHtml } from '../lib/sanitize.js';
 import { formatPhoenixDateTime, phoenixLocalToUtcIso } from '../lib/time.js';
 import {
   authenticateSession,
-  beginMfaEnrollment,
-  buildMfaPendingCookie,
   buildSessionCookie,
   canAccessApplicationRecord,
   canAccessJobRecord,
   checkRateLimit,
-  clearMfaPendingCookie,
   clearSessionCookie,
-  completeMfaEnrollment,
-  createPendingOrVerifiedSession,
+  completeAccountSetup,
+  createStaffSession,
   getUserRoles,
   hasPermission,
   parseCookies,
   PERMISSIONS,
-  readMfaPendingCookie,
   recordAudit,
   ROLE_PERMISSION_MAP,
-  validateMfaSetupToken,
+  validateAccountSetupToken,
 } from '../services/auth.js';
 import { getAnalyticsSummary } from '../services/analytics.js';
 import { detectCampaignSlotConflicts, resolveActiveCampaigns } from '../services/campaign-engine.js';
-import { getCrmFaultMode } from '../services/crm-adapter.js';
+import { countUnreadNotifications, getMyWork } from '../services/crm.js';
+import { crmAccess } from '../services/crm-access.js';
 import { getMailerStatus } from '../services/mailer.js';
 import * as AdminViews from '../views/admin-views.js';
 import { renderPublicLayout } from '../views/layout.js';
@@ -35,6 +31,7 @@ import { CATALOG_PAGE_IDS, equivalentServiceSlugs } from '../content/service-cat
 import { getCatalogState } from '../services/catalog-state.js';
 import * as PublicPages from '../views/public-pages.js';
 import { getCanonicalSettings } from './public.js';
+import { presentAuditEntries } from '../lib/audit-display.js';
 
 function sendHtml(res, status, html, headers = {}) {
   res.writeHead(status, {
@@ -83,43 +80,28 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
   const pathname = urlObj.pathname;
   if (!pathname.startsWith('/admin')) return false;
 
-  // 1. Login / Logout
+  // 1. Login (email + password)
   if (pathname === '/admin/login') {
-    const mfaRequired = isAdminMfaRequired();
     if (req.method === 'GET') {
-      sendHtml(res, 200, AdminViews.renderAdminLoginPage({ mfaRequired, nonce }));
+      // Already signed in: go straight to the role's dashboard.
+      if (await authenticateSession(db, req)) {
+        redirect(res, '/admin/');
+        return true;
+      }
+      sendHtml(res, 200, AdminViews.renderAdminLoginPage({ nonce, notice: urlObj.searchParams.get('signed_out') ? 'You have been signed out.' : '' }));
       return true;
     }
     if (req.method === 'POST') {
       const ip = req.socket?.remoteAddress || 'unknown';
       const rl = checkRateLimit(`login:${ip}`, 15, 60_000);
       if (!rl.allowed) {
-        sendHtml(
-          res,
-          429,
-          AdminViews.renderAdminLoginPage({ error: 'Too many login attempts. Please wait 60 seconds.', mfaRequired, nonce })
-        );
+        sendHtml(res, 429, AdminViews.renderAdminLoginPage({ error: `Too many sign-in attempts. Please wait ${rl.retryAfterSec} seconds.`, nonce }));
         return true;
       }
       const { fields } = await parseRequestBody(req, 64 * 1024);
-      const authRes = await createPendingOrVerifiedSession(db, {
-        email: fields.email,
-        password: fields.password,
-        totpCode: mfaRequired ? fields.totp_code : undefined,
-        ip,
-      });
+      const authRes = await createStaffSession(db, { email: fields.email, password: fields.password, ip });
       if (!authRes.ok) {
-        sendHtml(
-          res,
-          401,
-          AdminViews.renderAdminLoginPage({
-            error: authRes.error,
-            requireMfa: authRes.requireMfa,
-            mfaRequired,
-            email: fields.email || '',
-            nonce,
-          })
-        );
+        sendHtml(res, authRes.status || 401, AdminViews.renderAdminLoginPage({ error: authRes.error, email: fields.email || '', nonce }));
         return true;
       }
       redirect(res, '/admin/', { 'Set-Cookie': buildSessionCookie(authRes.sessionId) });
@@ -127,237 +109,55 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     }
   }
 
-  // 1b. Authorized Google Authenticator MFA First-Time Setup & Recovery
-  if (pathname === '/admin/mfa-setup') {
-    const setupCsrfCookieName = 'sm_mfa_csrf';
+  // 1b. Single-use account setup / password reset link (issued by a Platform Administrator or the operator CLI)
+  if (pathname === '/admin/account-setup') {
+    const csrfCookieName = 'sm_setup_csrf';
     const ip = req.socket?.remoteAddress || 'unknown';
-    const existingSession = await authenticateSession(db, req);
-    const getSetupSecret = () => process.env.SESSION_SECRET || ENV.SESSION_SECRET;
+    const secret = () => process.env.SESSION_SECRET || ENV.SESSION_SECRET;
     const makeCsrfCookie = (tok) => {
-      const sig = signHmac(tok, getSetupSecret());
       const isHttps = ENV.BASE_URL.startsWith('https://');
-      return `${setupCsrfCookieName}=${encodeURIComponent(`${tok}.${sig}`)}; Path=/admin/mfa-setup; HttpOnly; SameSite=Lax; Max-Age=900${isHttps ? '; Secure' : ''}`;
+      return `${csrfCookieName}=${encodeURIComponent(`${tok}.${signHmac(tok, secret())}`)}; Path=/admin/account-setup; HttpOnly; SameSite=Lax; Max-Age=1800${isHttps ? '; Secure' : ''}`;
     };
     const readCsrfCookie = () => {
-      const cookies = parseCookies(req);
-      const raw = cookies[setupCsrfCookieName];
+      const raw = parseCookies(req)[csrfCookieName];
       if (!raw || !raw.includes('.')) return null;
       const [tok, sig] = raw.split('.');
-      if (!verifyHmac(tok, sig, getSetupSecret())) return null;
-      return tok;
+      return verifyHmac(tok, sig, secret()) ? tok : null;
     };
-
-    if (req.method === 'GET') {
-      const queryToken = String(urlObj.searchParams.get('token') || '').trim();
-      let error = '';
-      let info = '';
-      let email = existingSession?.email || '';
-      let tokenPurpose = '';
-      let validSetupToken = '';
-      let mustSetPassword = false;
-      let status = 200;
-
-      if (queryToken) {
-        const check = await validateMfaSetupToken(db, queryToken);
-        if (!check.ok) {
-          status = check.status || 403;
-          error = check.error;
-        } else {
-          validSetupToken = queryToken;
-          tokenPurpose = check.tokenRow.purpose;
-          email = check.tokenRow.email;
-          mustSetPassword = Boolean(check.tokenRow.must_set_password);
-          info = mustSetPassword
-            ? 'Onboarding link verified. Create your password (minimum 10 characters) to generate your Google Authenticator QR code.'
-            : tokenPurpose === 'first_time_enroll'
-              ? 'First-time authenticator setup link verified. Confirm your account password to generate your Google Authenticator QR code.'
-              : 'Administrator recovery link verified. Confirm your password to re-enroll a new authenticator device.';
-        }
-      }
-
-      const csrfTok = randomToken(24);
+    const renderForm = (status, { token = '', tokenRow = null, error = '' }) => {
+      const csrf = randomToken(24);
       sendHtml(
         res,
         status,
-        AdminViews.renderAdminMfaSetupPage({
-          stage: 'verify_identity',
-          error,
-          info,
-          email,
-          setupToken: validSetupToken,
-          tokenPurpose,
-          mustSetPassword,
-          signedInUser: existingSession,
-          csrfToken: csrfTok,
-          nonce,
-        }),
-        { 'Set-Cookie': makeCsrfCookie(csrfTok) }
+        AdminViews.renderAccountSetupPage({ nonce, token, email: tokenRow?.email || '', purpose: tokenRow?.purpose || '', csrf: tokenRow ? csrf : '', error }),
+        tokenRow ? { 'Set-Cookie': makeCsrfCookie(csrf) } : {}
       );
+    };
+
+    if (req.method === 'GET') {
+      const token = String(urlObj.searchParams.get('token') || '').trim();
+      const check = await validateAccountSetupToken(db, token);
+      renderForm(check.ok ? 200 : check.status || 403, { token: check.ok ? token : '', tokenRow: check.ok ? check.tokenRow : null, error: check.ok ? '' : check.error });
       return true;
     }
-
     if (req.method === 'POST') {
-      const { fields } = await parseRequestBody(req, 64 * 1024);
-      const cookieCsrf = readCsrfCookie();
-      if (!cookieCsrf || !fields.csrf_token || fields.csrf_token !== cookieCsrf) {
-        sendHtml(
-          res,
-          403,
-          AdminViews.renderAdminMfaSetupPage({
-            stage: 'verify_identity',
-            error: 'Security verification expired. Reload /admin/mfa-setup and try again.',
-            signedInUser: existingSession,
-            csrfToken: randomToken(24),
-            nonce,
-          }),
-          { 'Set-Cookie': makeCsrfCookie(randomToken(24)) }
-        );
+      const { fields } = await parseRequestBody(req, 32 * 1024);
+      const token = String(fields.token || '').trim();
+      const cookieTok = readCsrfCookie();
+      if (!cookieTok || cookieTok !== String(fields.csrf_token || '')) {
+        const check = await validateAccountSetupToken(db, token);
+        renderForm(403, { token: check.ok ? token : '', tokenRow: check.ok ? check.tokenRow : null, error: 'Your session on this page expired. Please try again.' });
         return true;
       }
-
-      const step = String(fields.step || 'begin');
-      if (step === 'begin') {
-        const resBegin = await beginMfaEnrollment(db, {
-          email: fields.email,
-          password: fields.password,
-          newPassword: fields.new_password,
-          confirmPassword: fields.confirm_password,
-          setupToken: fields.setup_token,
-          recoveryCode: fields.recovery_code,
-          currentTotp: fields.current_totp,
-          session: existingSession,
-          ip,
-        });
-        if (!resBegin.ok) {
-          const nextCsrf = randomToken(24);
-          sendHtml(
-            res,
-            resBegin.status || 403,
-            AdminViews.renderAdminMfaSetupPage({
-              stage: 'verify_identity',
-              error: resBegin.error,
-              email: fields.email || existingSession?.email || '',
-              setupToken: fields.setup_token || '',
-              mustSetPassword: Boolean(resBegin.mustSetPassword || fields.must_set_password === '1'),
-              signedInUser: existingSession,
-              csrfToken: nextCsrf,
-              nonce,
-            }),
-            { 'Set-Cookie': makeCsrfCookie(nextCsrf) }
-          );
-          return true;
-        }
-
-        const qrSvg = await QRCode.toString(resBegin.otpauthUri, {
-          type: 'svg',
-          width: 220,
-          margin: 2,
-          color: { dark: '#24251F', light: '#FAF8F3' },
-        });
-        const qrDataUri = `data:image/svg+xml;base64,${Buffer.from(qrSvg, 'utf8').toString('base64')}`;
-        const nextCsrf = resBegin.pendingContext.csrf;
-        sendHtml(
-          res,
-          200,
-          AdminViews.renderAdminMfaSetupPage({
-            stage: 'verify_qr',
-            email: resBegin.user.email,
-            qrDataUri,
-            manualSecret: resBegin.pendingPlainSecret,
-            csrfToken: nextCsrf,
-            signedInUser: existingSession,
-            nonce,
-          }),
-          {
-            'Set-Cookie': [makeCsrfCookie(nextCsrf), buildMfaPendingCookie(resBegin.pendingContext)],
-          }
-        );
+      const result = await completeAccountSetup(db, { token, newPassword: fields.new_password, confirmPassword: fields.confirm_password, ip });
+      if (!result.ok) {
+        renderForm(result.status || 422, { token: result.tokenRow ? token : '', tokenRow: result.tokenRow || null, error: result.error });
         return true;
       }
-
-      if (step === 'confirm') {
-        const pendingContext = readMfaPendingCookie(req);
-        if (!pendingContext || pendingContext.csrf !== fields.csrf_token) {
-          const nextCsrf = randomToken(24);
-          sendHtml(
-            res,
-            403,
-            AdminViews.renderAdminMfaSetupPage({
-              stage: 'verify_identity',
-              error: 'Pending MFA setup session expired or invalid. Restart setup cleanly.',
-              signedInUser: existingSession,
-              csrfToken: nextCsrf,
-              nonce,
-            }),
-            { 'Set-Cookie': [makeCsrfCookie(nextCsrf), clearMfaPendingCookie()] }
-          );
-          return true;
-        }
-
-        const resComplete = await completeMfaEnrollment(db, {
-          pendingContext,
-          totpCode: fields.totp_code,
-          ip,
-        });
-
-        if (!resComplete.ok) {
-          if (resComplete.status === 422 && resComplete.pendingPlainSecret) {
-            const qrSvg = await QRCode.toString(resComplete.otpauthUri, {
-              type: 'svg',
-              width: 220,
-              margin: 2,
-              color: { dark: '#24251F', light: '#FAF8F3' },
-            });
-            const qrDataUri = `data:image/svg+xml;base64,${Buffer.from(qrSvg, 'utf8').toString('base64')}`;
-            sendHtml(
-              res,
-              422,
-              AdminViews.renderAdminMfaSetupPage({
-                stage: 'verify_qr',
-                error: resComplete.error,
-                email: resComplete.user?.email || '',
-                qrDataUri,
-                manualSecret: resComplete.pendingPlainSecret,
-                csrfToken: pendingContext.csrf,
-                signedInUser: existingSession,
-                nonce,
-              })
-            );
-            return true;
-          }
-
-          const nextCsrf = randomToken(24);
-          sendHtml(
-            res,
-            resComplete.status || 400,
-            AdminViews.renderAdminMfaSetupPage({
-              stage: 'verify_identity',
-              error: resComplete.error,
-              signedInUser: existingSession,
-              csrfToken: nextCsrf,
-              nonce,
-            }),
-            { 'Set-Cookie': [makeCsrfCookie(nextCsrf), clearMfaPendingCookie()] }
-          );
-          return true;
-        }
-
-        sendHtml(
-          res,
-          200,
-          AdminViews.renderAdminMfaSetupPage({
-            stage: 'complete',
-            email: resComplete.user.email,
-            recoveryCodes: resComplete.recoveryCodes,
-            signedInUser: resComplete.user,
-            nonce,
-          }),
-          {
-            'Set-Cookie': [clearMfaPendingCookie(), buildSessionCookie(resComplete.sessionId)],
-          }
-        );
-        return true;
-      }
+      redirect(res, '/admin/', {
+        'Set-Cookie': [buildSessionCookie(result.sessionId), `${csrfCookieName}=; Path=/admin/account-setup; HttpOnly; SameSite=Lax; Max-Age=0`],
+      });
+      return true;
     }
   }
 
@@ -377,18 +177,20 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     }
     await db.prepare('DELETE FROM sessions WHERE session_id = ?').run(session.session_id);
     await recordAudit(db, session, 'auth', 'logout', 'session', session.session_id);
-    redirect(res, '/admin/login', {
+    redirect(res, '/admin/login?signed_out=1', {
       'Set-Cookie': clearSessionCookie(),
       'Clear-Site-Data': '"cookies", "storage"',
     });
     return true;
   }
 
+  const crmUnread = crmAccess(session).any ? await countUnreadNotifications(db, session.user_id).catch(() => 0) : null;
   const renderShell = (opts) =>
     AdminViews.renderAdminShell({
       user: session,
       csrfToken: session.csrf_token,
       nonce,
+      crmUnread,
       ...opts,
     });
 
@@ -556,7 +358,8 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       hasPermission(session, PERMISSIONS.UPLOAD_PROJECT_MEDIA) ||
       hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS);
     const showHiring = hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS);
-    const showLeads = hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM);
+    const crmAcc = crmAccess(session);
+    const showLeads = crmAcc.any;
     const showAnalytics = hasPermission(session, PERMISSIONS.VIEW_ANALYTICS);
 
     let scopedOpenJobs = 0;
@@ -583,15 +386,17 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       liveProjects: showProjects ? (await db.prepare(`SELECT COUNT(*) as c FROM projects WHERE activation_state = 'Live' AND is_private_test = 0`).get()).c : 0,
       openJobs: scopedOpenJobs,
       unassignedApps: scopedReceivedApps,
-      newInquiries: showLeads ? (await db.prepare(`SELECT COUNT(*) as c FROM inquiries`).get()).c : 0,
-      crmFailed: showLeads ? (await db.prepare(`SELECT COUNT(*) as c FROM crm_delivery_queue WHERE status = 'failed_review'`).get()).c : 0,
+      // Delivery problems are a system issue: shown to administrators only, as an alert rather than a KPI.
+      deliveryIssues: crmAcc.admin
+        ? Number((await db.prepare(`SELECT COUNT(*) as c FROM notification_queue WHERE status = 'failed_review' AND domain <> 'hiring'`).get()).c || 0)
+        : 0,
       analyticsEvents: showAnalytics ? (await db.prepare(`SELECT COUNT(*) as c FROM analytics_events`).get()).c : 0,
+      mailConfigured: crmAcc.admin ? getMailerStatus().configured : true,
     };
 
     const quickActions = [];
     if (hasPermission(session, PERMISSIONS.MANAGE_USERS)) {
       quickActions.push({ label: '+ Add Staff User', href: '/admin/users?tab=directory&action=create#create-staff-panel', primary: true });
-      quickActions.push({ label: 'Company & Backup Settings', href: '/admin/settings', primary: false });
     }
     if (hasPermission(session, PERMISSIONS.APPROVE_CONTENT) || hasPermission(session, PERMISSIONS.PUBLISH_CONTENT)) {
       quickActions.push({ label: 'Open Review Queue', href: '/admin/reviews', primary: quickActions.length === 0 });
@@ -610,17 +415,15 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     } else if (hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS)) {
       quickActions.push({ label: 'Review Assigned Applicants', href: '/admin/jobs?tab=applications', primary: quickActions.length === 0 });
     }
-    if (hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)) {
-      quickActions.push({ label: 'View Commercial Leads', href: '/admin/leads', primary: false });
+    // CRM users without lead or follow-up work (e.g. reports only) get a direct shortcut instead of an empty work panel.
+    if (crmAcc.any && !crmAcc.admin && !crmAcc.areas.length && !crmAcc.followups) {
+      quickActions.push({ label: crmAcc.reports ? 'CRM Reports' : 'Open CRM', href: crmAcc.reports ? '/admin/crm/reports' : '/admin/crm', primary: quickActions.length === 0 });
     }
     if (hasPermission(session, PERMISSIONS.VIEW_ANALYTICS) && !hasPermission(session, PERMISSIONS.MANAGE_USERS)) {
       quickActions.push({ label: 'Open Performance Reports', href: '/admin/analytics', primary: quickActions.length === 0 });
     }
 
-    const schedulerHealth = await db.prepare('SELECT * FROM scheduler_health WHERE id = 1').get();
-    const recentAudit = hasPermission(session, PERMISSIONS.VIEW_AUDIT)
-      ? await db.prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' ORDER BY created_at DESC LIMIT 12`).all()
-      : [];
+    const crmWork = crmAcc.any ? await getMyWork(db, crmAcc, { limit: 5 }) : null;
 
     const pendingReviews = [];
     if (showContent) {
@@ -782,12 +585,11 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
           user: session,
           stats,
           quickActions,
-          schedulerHealth,
-          recentAudit,
           pendingReviews,
           expiringItems,
-          rolePermissionMap: ROLE_PERMISSION_MAP,
           contributorData,
+          crmWork,
+          crmAcc,
         }),
       })
     );
@@ -1242,69 +1044,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     return true;
   }
 
-  // 8. Leads & CRM Operations (with search, filter, pagination & secure inquiry attachments)
-  if (pathname === '/admin/leads') {
-    if (!hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)) {
-      forbidden(res, session, session.csrf_token, nonce);
-      return true;
-    }
-    const q = String(urlObj.searchParams.get('q') || '').trim().toLowerCase();
-    const classFilter = String(urlObj.searchParams.get('classification') || '').trim();
-    const statusFilter = String(urlObj.searchParams.get('status') || '').trim();
-
-    const allInquiries = await db
-      .prepare(
-        `SELECT i.*, a.organization_name as org_name, p.city_or_zip as prop_loc
-         FROM inquiries i
-         JOIN accounts a ON a.account_id = i.account_id
-         LEFT JOIN properties p ON p.property_id = i.property_id
-         ORDER BY i.received_at DESC`
-      )
-      .all();
-
-    const filteredInquiries = allInquiries.filter((inq) => {
-      if (classFilter && inq.classification !== classFilter) return false;
-      if (statusFilter && inq.status !== statusFilter) return false;
-      if (q && !`${inq.inquiry_id} ${inq.org_name} ${inq.prop_loc || ''} ${inq.service_family}`.toLowerCase().includes(q)) return false;
-      return true;
-    });
-    const pagedInquiries = paginateRows(filteredInquiries, urlObj.searchParams.get('page') || '1', 20);
-
-    const inquiryAttachments = {};
-    for (const inq of pagedInquiries.items) {
-      inquiryAttachments[inq.inquiry_id] = await db
-        .prepare('SELECT attachment_id, inquiry_id, original_name, mime_type, byte_size, scan_state, created_at FROM inquiry_attachments WHERE inquiry_id = ?')
-        .all(inq.inquiry_id);
-    }
-
-    const crmQueue = await db.prepare('SELECT * FROM crm_delivery_queue ORDER BY created_at DESC LIMIT 50').all();
-    const notifications = await db.prepare(`SELECT * FROM notification_queue WHERE domain != 'hiring' ORDER BY created_at DESC LIMIT 50`).all();
-    const rawLeadsTab = String(urlObj.searchParams.get('tab') || '').trim();
-    const leadsTab = rawLeadsTab === 'queues' ? 'queues' : 'inquiries';
-
-    sendHtml(
-      res,
-      200,
-      renderShell({
-        title: 'Leads & CRM Queue',
-        subtitle: 'Monitor commercial inquiries, replay Freshsales/M365 deliveries, and download inquiry attachments.',
-        currentSection: 'leads',
-        bodyHtml: AdminViews.renderAdminLeadsView({
-          tab: leadsTab,
-          inquiries: pagedInquiries.items,
-          inquiriesMeta: pagedInquiries,
-          allInquiriesCount: allInquiries.length,
-          inquiryAttachments,
-          filters: { q, classification: classFilter, status: statusFilter },
-          crmQueue,
-          notifications,
-          crmFaultMode: getCrmFaultMode(),
-          csrfToken: session.csrf_token,
-        }),
-      })
-    );
-    return true;
-  }
+  // 8. Leads & CRM: served by src/routes/admin-crm.js (/admin/crm/*; /admin/leads redirects there).
 
   // 9. Reviews & Activity
   if (pathname === '/admin/reviews') {
@@ -1318,7 +1058,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     }
     const domainFilter = String(urlObj.searchParams.get('domain') || '').trim();
     const q = String(urlObj.searchParams.get('q') || '').trim().toLowerCase();
-    const logsAll = await db.prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' ORDER BY created_at DESC LIMIT 200`).all();
+    const logsAll = presentAuditEntries(await db.prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' ORDER BY created_at DESC LIMIT 200`).all());
     const filteredLogs = logsAll.filter((l) => {
       if (domainFilter && l.domain !== domainFilter) return false;
       if (q && !`${l.actor_name} ${l.domain} ${l.action} ${l.object_type} ${l.object_id}`.toLowerCase().includes(q)) return false;
@@ -1409,7 +1149,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     const actionMode = String(urlObj.searchParams.get('action') || '').trim();
 
     const allUsers = await db
-      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, mfa_enabled, mfa_enrolled, mfa_enrolled_at, must_set_password, last_login_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
+      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, crm_permissions_json, must_set_password, last_login_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
       .all();
     const sessionRows = await db
       .prepare('SELECT user_id, COUNT(*) as session_count FROM sessions WHERE expires_at > ? GROUP BY user_id')
@@ -1435,9 +1175,11 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
 
     const selectedUser = allUsers.find((u) => u.user_id === selectedUserId) || null;
     const userAuditLogs = selectedUser
-      ? await db
-          .prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' AND (actor_id = ? OR object_id = ?) ORDER BY created_at DESC LIMIT 25`)
-          .all(selectedUser.user_id, selectedUser.user_id)
+      ? presentAuditEntries(
+          await db
+            .prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' AND (actor_id = ? OR object_id = ?) ORDER BY created_at DESC LIMIT 40`)
+            .all(selectedUser.user_id, selectedUser.user_id)
+        ).slice(0, 25)
       : [];
 
     sendHtml(
@@ -1479,34 +1221,49 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       return true;
     }
     const settings = await getCanonicalSettings(db);
-    const users = await db
-      .prepare('SELECT user_id, email, full_name, role, extra_roles_json, mfa_enabled, mfa_enrolled, mfa_enrolled_at, active, created_at, updated_at FROM users ORDER BY active DESC, role ASC, full_name ASC')
-      .all();
-    const sessionRows = await db
-      .prepare('SELECT user_id, COUNT(*) as session_count FROM sessions WHERE expires_at > ? GROUP BY user_id')
-      .all(new Date().toISOString());
-    const activeSessionsMap = Object.fromEntries(sessionRows.map((r) => [r.user_id, r.session_count]));
+    const isAdmin = hasPermission(session, PERMISSIONS.MANAGE_USERS);
     const backupRuns = hasPermission(session, PERMISSIONS.MANAGE_BACKUPS)
       ? await db.prepare('SELECT * FROM backup_runs ORDER BY created_at DESC LIMIT 20').all()
       : [];
     const retentionPolicies = hasPermission(session, PERMISSIONS.MANAGE_BACKUPS)
       ? await db.prepare('SELECT * FROM retention_policies ORDER BY policy_key ASC').all()
       : [];
+    // Delivery history (moved here from the CRM): administrators only. Records are shown, never replayed automatically.
+    const delivery = hasPermission(session, PERMISSIONS.MANAGE_LEADS_CRM)
+      ? {
+          crmQueue: await db.prepare('SELECT * FROM crm_delivery_queue ORDER BY created_at DESC LIMIT 50').all(),
+          notifications: await db.prepare(`SELECT * FROM notification_queue WHERE domain <> 'hiring' ORDER BY created_at DESC LIMIT 50`).all(),
+          externalCrmEnabled: isExternalCrmEnabled(),
+          mailConfigured: getMailerStatus().configured,
+        }
+      : null;
+    let system = null;
+    if (isAdmin) {
+      const health = await db.prepare('SELECT * FROM scheduler_health WHERE id = 1').get();
+      system = {
+        schedulerStatus: health?.status,
+        schedulerLastSuccess: health?.last_success_at,
+        externalCrm: isExternalCrmEnabled(),
+        mailConfigured: getMailerStatus().configured,
+      };
+    }
+    const sectionRaw = String(urlObj.searchParams.get('section') || '');
+    const section = ['backups', 'retention', 'delivery', 'system'].includes(sectionRaw) ? sectionRaw : '';
 
     sendHtml(
       res,
       200,
       renderShell({
-        title: 'Settings, Backups & Governance',
-        subtitle: 'Canonical business identity, company-owned backups, data retention policies, and staff access shortcuts.',
+        title: 'Settings & Backups',
+        subtitle: 'Business details shown on the website, and company-owned backups.',
         currentSection: 'settings',
         bodyHtml: AdminViews.renderAdminSettingsView({
           settings,
-          users,
-          activeSessionsMap,
-          rolePermissionMap: ROLE_PERMISSION_MAP,
           backupRuns,
           retentionPolicies,
+          delivery,
+          system,
+          section,
           user: session,
           csrfToken: session.csrf_token,
         }),

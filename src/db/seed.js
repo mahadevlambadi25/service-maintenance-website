@@ -11,49 +11,42 @@ export const DEMO_USERS = [
     email: 'admin@smiaz.local',
     full_name: 'Elena Vance (Platform Admin)',
     role: ROLES.PLATFORM_ADMIN,
-    totp_secret: 'JBSWY3DPEHPK3PXP',
   },
   {
     user_id: 'usr-editor-01',
     email: 'editor@smiaz.local',
     full_name: 'Marcus Chen (Content Editor)',
     role: ROLES.CONTENT_EDITOR,
-    totp_secret: 'KRSXG5CTMVRXEZLU',
   },
   {
     user_id: 'usr-publisher-01',
     email: 'publisher@smiaz.local',
     full_name: 'Michael Phillips (Approver & Publisher)',
     role: ROLES.APPROVER_PUBLISHER,
-    totp_secret: 'MFRGGZDFMZTWQ2LK',
   },
   {
     user_id: 'usr-hiring-owner-01',
     email: 'hiring@smiaz.local',
     full_name: 'Sarah Jenkins (Hiring Owner)',
     role: ROLES.HIRING_OWNER,
-    totp_secret: 'NBSWY3DPFQQHO33N',
   },
   {
     user_id: 'usr-hiring-reviewer-01',
     email: 'reviewer@smiaz.local',
     full_name: 'David Morales (Hiring Reviewer)',
     role: ROLES.HIRING_REVIEWER,
-    totp_secret: 'ONSWG4TFOQQG64RA',
   },
   {
     user_id: 'usr-contributor-01',
     email: 'projects@smiaz.local',
     full_name: 'Carlos Reyes (Project Contributor)',
     role: ROLES.PROJECT_CONTRIBUTOR,
-    totp_secret: 'ORSXG5DJNZTQ64RA',
   },
   {
     user_id: 'usr-analyst-01',
     email: 'analyst@smiaz.local',
     full_name: 'Priya Nair (Analyst)',
     role: ROLES.ANALYST,
-    totp_secret: 'PBSWY3DPEB3W64RA',
   },
 ];
 
@@ -954,8 +947,7 @@ export async function seedDatabase(db = null) {
     now
   );
 
-  // 2. Staff Users (7 RBAC roles) — demo/QA accounts with a published password and fixed TOTP
-  //    secrets. Only created when the database has NO users at all (first-time bootstrap), so
+  // 2. Staff Users (7 RBAC roles) — demo/QA accounts with a published password. Only created when the database has NO users at all (first-time bootstrap), so
   //    re-running the seed or a migration can never resurrect demo accounts that were deleted,
   //    and never adds them next to real staff accounts.
   //    Never in a production environment (see isProductionEnvironment): there the first Platform
@@ -967,8 +959,8 @@ export async function seedDatabase(db = null) {
   for (const u of shouldSeedDemoUsers ? DEMO_USERS : []) {
     await db.prepare(
       `INSERT OR IGNORE INTO users (user_id, email, full_name, password_hash, role, extra_roles_json, totp_secret, mfa_enabled, active, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, '[]', ?, 1, 1, ?, ?)`
-    ).run(u.user_id, u.email, u.full_name, devPassHash, u.role, u.totp_secret, now, now);
+       VALUES (?, ?, ?, ?, ?, '[]', '', 0, 1, ?, ?)`
+    ).run(u.user_id, u.email, u.full_name, devPassHash, u.role, now, now);
   }
 
   // 3. Pages & initial approved/draft revisions

@@ -355,6 +355,18 @@ test('detectPgNeedsMigration detects missing users.last_login_at and additive mi
   };
   assert.equal(await detectPgNeedsMigration(upToDatePool), false);
 
+  // 2b. Hiring review columns: a database without them must be migrated (staging caught this before release).
+  for (const col of ['note_kind', 'recommendation']) {
+    const missingHiringCol = {
+      async query(sql) {
+        if (sql.includes('business_settings')) return { rows: [{ id: 1 }] };
+        if (sql.includes('application_notes') && sql.includes(col)) throw new Error(`column "${col}" does not exist`);
+        return { rows: [{ ok: 1 }] };
+      },
+    };
+    assert.equal(await detectPgNeedsMigration(missingHiringCol), true, `missing application_notes.${col} triggers migration`);
+  }
+
   // 3. Legacy SQLite database missing last_login_at preserves existing user rows when migrated
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-mig-legacy-'));
   const legacyPath = path.join(tmpDir, 'legacy.db');

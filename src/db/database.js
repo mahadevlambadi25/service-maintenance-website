@@ -253,6 +253,8 @@ export async function detectPgNeedsMigration(runtimePool) {
     await runtimePool.query('SELECT notification_id FROM crm_notifications LIMIT 1');
     await runtimePool.query('SELECT crm_permissions_json FROM users LIMIT 1');
     await runtimePool.query('SELECT setting_key FROM crm_settings LIMIT 1');
+    // Hiring reviews (additive columns).
+    await runtimePool.query('SELECT note_kind, recommendation FROM application_notes LIMIT 1');
     return !check.rows?.length;
   } catch {
     return true;

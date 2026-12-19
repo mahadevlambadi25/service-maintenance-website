@@ -10,6 +10,7 @@ import { recordAnalyticsEvent } from '../services/analytics.js';
 import { processDeliveryQueues, scheduleBackgroundWork } from '../services/delivery-worker.js';
 import { createObjectStore } from '../services/object-store.js';
 import { isUniqueViolation, onLeadCreated, resolveCustomerRecords, resolveRouting } from '../services/crm.js';
+import { autoAssignNewApplication, jobOwnerIds, notifyHiring } from '../services/hiring.js';
 
 function createSignedUploadToken(payload) {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -756,6 +757,7 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
 
     const nowIso = new Date().toISOString();
     const applicationId = generateUuid();
+    let receivedFor = null; // { job, reviewerId } for in-app notifications after the transaction
     const submittedReqId = String(fields.requisition_id || '');
     const submittedCycleId = String(fields.opening_cycle_id || '');
 
@@ -883,6 +885,10 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
           );
         }
 
+        // Share the application out to a reviewer on this job (least busy); stays unassigned if the job has none.
+        const reviewerId = await autoAssignNewApplication(tx, liveJob, applicationId);
+        receivedFor = { job: liveJob, reviewerId };
+
         // Notify assigned Hiring Owner (never include applicant resume or answers in email notification!)
         const owner = await tx.prepare('SELECT email FROM users WHERE user_id = ?').get(liveJob.hiring_owner_id);
         await tx.prepare(
@@ -918,6 +924,22 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
       }
       sendJson(res, 503, { ok: false, code: 'storage_unavailable', message: 'Unable to record application right now.' });
       return true;
+    }
+
+    if (receivedFor) {
+      // In-app notifications (no applicant details): failures never block the submission.
+      const { job: j, reviewerId } = receivedFor;
+      const link = `/admin/jobs?tab=applications&req=${encodeURIComponent(j.requisition_id)}`;
+      await notifyHiring(db, jobOwnerIds(j), {
+        type: 'application_received',
+        title: `New application for "${j.title}"`,
+        body: reviewerId ? 'Assigned to a reviewer automatically.' : 'No reviewer is assigned to this job yet.',
+        link,
+        dedupeKey: `hiring:received:${applicationId}`,
+      }).catch(() => {});
+      if (reviewerId) {
+        await notifyHiring(db, [reviewerId], { type: 'application_assigned', title: `New application assigned to you for "${j.title}"`, link, dedupeKey: `hiring:assigned:${applicationId}:${reviewerId}` }).catch(() => {});
+      }
     }
 
     scheduleBackgroundWork(processDeliveryQueues(db));

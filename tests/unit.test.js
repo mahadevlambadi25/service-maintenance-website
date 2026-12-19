@@ -229,8 +229,23 @@ test('canAccessJobRecord and canAccessApplicationRecord enforce strict assigned 
 
   assert.equal(await canAccessApplicationRecord(fakeDb, owner1, app), true);
   assert.equal(await canAccessApplicationRecord(fakeDb, owner2, app), false);
-  assert.equal(await canAccessApplicationRecord(fakeDb, reviewerAssigned, app), true);
-  assert.equal(await canAccessApplicationRecord(fakeDb, reviewerUnassigned, app), false);
+  // Reviewers see only applications assigned to them, on jobs they are still assigned to.
+  assert.equal(await canAccessApplicationRecord(fakeDb, reviewerAssigned, app), false, 'unassigned application hidden from reviewer');
+  const mine = { ...app, assigned_reviewer_id: 'u-rev-1' };
+  assert.equal(await canAccessApplicationRecord(fakeDb, reviewerAssigned, mine), true);
+  assert.equal(await canAccessApplicationRecord(fakeDb, reviewerUnassigned, mine), false);
+  const heldByOther = { ...app, assigned_reviewer_id: 'u-rev-2' };
+  assert.equal(await canAccessApplicationRecord(fakeDb, reviewerUnassigned, heldByOther), false, 'not on the job: no access even if assigned');
+  // Removal from the job revokes access to applications still assigned to the reviewer.
+  const removedDb = { prepare: () => ({ get: () => ({ ...job, assigned_reviewers_json: '[]' }) }) };
+  assert.equal(await canAccessApplicationRecord(removedDb, reviewerAssigned, mine), false);
+  // Archived jobs are hidden from reviewers but kept for the owner.
+  const archived = { ...job, status: 'Archived' };
+  const archivedDb = { prepare: () => ({ get: () => archived }) };
+  assert.equal(canAccessJobRecord(reviewerAssigned, archived), false);
+  assert.equal(await canAccessApplicationRecord(archivedDb, reviewerAssigned, mine), false);
+  assert.equal(canAccessJobRecord(owner1, archived), true);
+  assert.equal(await canAccessApplicationRecord(archivedDb, owner1, mine), true);
 });
 
 test('password hashes are salted scrypt values and never contain the password', () => {
@@ -339,6 +354,18 @@ test('detectPgNeedsMigration detects missing users.last_login_at and additive mi
     },
   };
   assert.equal(await detectPgNeedsMigration(upToDatePool), false);
+
+  // 2b. Hiring review columns: a database without them must be migrated (staging caught this before release).
+  for (const col of ['note_kind', 'recommendation']) {
+    const missingHiringCol = {
+      async query(sql) {
+        if (sql.includes('business_settings')) return { rows: [{ id: 1 }] };
+        if (sql.includes('application_notes') && sql.includes(col)) throw new Error(`column "${col}" does not exist`);
+        return { rows: [{ ok: 1 }] };
+      },
+    };
+    assert.equal(await detectPgNeedsMigration(missingHiringCol), true, `missing application_notes.${col} triggers migration`);
+  }
 
   // 3. Legacy SQLite database missing last_login_at preserves existing user rows when migrated
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sm-mig-legacy-'));

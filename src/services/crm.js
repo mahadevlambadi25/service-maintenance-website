@@ -1585,17 +1585,20 @@ export async function saveProperty(db, actor, propertyId, fields) {
 // ------------------------------------------------------------------
 // Notifications
 // ------------------------------------------------------------------
+// Hiring notifications share this table (type prefix "hiring_") but are listed only in the hiring workspace.
+const NOT_HIRING = " AND notification_type NOT LIKE 'hiring_%'";
+
 export async function countUnreadNotifications(db, userId) {
-  return Number((await db.prepare('SELECT COUNT(*) AS c FROM crm_notifications WHERE user_id = ? AND read_at IS NULL').get(userId))?.c || 0);
+  return Number((await db.prepare(`SELECT COUNT(*) AS c FROM crm_notifications WHERE user_id = ? AND read_at IS NULL${NOT_HIRING}`).get(userId))?.c || 0);
 }
 
 export async function listNotifications(db, userId, { filter = 'all', page = 1, pageSize = 25 } = {}) {
   const unreadSql = filter === 'unread' ? ' AND read_at IS NULL' : '';
-  const total = Number((await db.prepare(`SELECT COUNT(*) AS c FROM crm_notifications WHERE user_id = ?${unreadSql}`).get(userId))?.c || 0);
+  const total = Number((await db.prepare(`SELECT COUNT(*) AS c FROM crm_notifications WHERE user_id = ?${unreadSql}${NOT_HIRING}`).get(userId))?.c || 0);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const current = Math.max(1, Math.min(totalPages, Number(page) || 1));
   const items = await db
-    .prepare(`SELECT * FROM crm_notifications WHERE user_id = ?${unreadSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`)
+    .prepare(`SELECT * FROM crm_notifications WHERE user_id = ?${unreadSql}${NOT_HIRING} ORDER BY created_at DESC LIMIT ? OFFSET ?`)
     .all(userId, pageSize, (current - 1) * pageSize);
   return { items, page: current, pageSize, total, totalPages };
 }
@@ -1610,7 +1613,7 @@ export async function markNotificationsRead(db, userId, notificationId = null) {
     if (!exists) return fail(404, 'Notification not found.');
     return { ok: true, updated: Number(res?.changes || 0), message: 'Notification marked as read.' };
   }
-  const res = await db.prepare('UPDATE crm_notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(nowIso, userId);
+  const res = await db.prepare(`UPDATE crm_notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL${NOT_HIRING}`).run(nowIso, userId);
   return { ok: true, updated: Number(res?.changes || 0), message: 'All notifications marked as read.' };
 }
 

@@ -1,6 +1,7 @@
 # Hiring Module: Workflow Audit, Changes and Staging Report
 
-Branch: `feature/hiring-workflow` (not merged, not deployed to production)
+Status: **Live in production** since 2026-12-19 (merge commit `9742ede`, production deployment `ktrh2zf6n`). See section 11.
+Branch: `feature/hiring-workflow` (merged into `main`)
 Staging preview: deployment `lymp7tzep` (Neon branch `staging-preview`)
 Date: 2026-12-19
 
@@ -25,13 +26,17 @@ The problem was in the assignment logic, not in frontend filtering or backend au
 2. `usr-hiring-reviewer-01` is a demo account and is **inactive** in production and staging.
 3. The backend correctly shows reviewers only the jobs listing them. Real reviewers were never listed, so they saw nothing.
 
-Production evidence (read-only query, nothing changed):
+Production evidence before the release (read-only query):
 
 - Job `REQ-471154` (Open) is assigned only to the inactive demo reviewer.
 - The active Hiring Reviewer account is assigned to no job.
 - The job's one application is assigned to the Hiring Owner.
 
-**Action after release:** the Hiring Owner should open `REQ-471154`, choose the real reviewer under *Reviewers* and save. The open application then moves to that reviewer automatically. No production data was changed during this work.
+**Completed after release (2026-12-19, 07:15 UTC, approved by the site owner):** `REQ-471154` was reassigned from the inactive demo reviewer to the active Hiring Reviewer `usr-c3860fc1-950`. This used the app's own reviewer-assignment code, the same code as *Save reviewers* in the UI. Its open application moved to that reviewer.
+
+- The activity history shows it as "System (release: reviewer reassignment approved by site owner)".
+- The reviewer received two in-app notifications (job assigned, application assigned). No email was sent.
+- No other production data was changed.
 
 ## 3. Hiring Owner workflow
 
@@ -89,7 +94,11 @@ Production evidence (read-only query, nothing changed):
 - Assignment takes effect immediately.
 - Removing a reviewer revokes access immediately. Their open applications move to the job's remaining reviewers (least-loaded first). Final-decision applications are left as they are.
 - New applications are auto-assigned to the least-loaded active reviewer on the job.
-- Direct URLs (`?job=`, `?app=`, `/admin/preview`), resume downloads and every API endpoint run the same checks and return 403/404. This was tested on staging (section 8).
+- Direct URLs and API calls are checked on the server. This was tested on staging (section 8) and on a copy of production (section 11).
+  - `?app=` for an application outside the user's scope returns 403.
+  - `/admin/preview?job=` is for the Hiring Owner only; anyone else gets 403.
+  - Resume downloads and every hiring API endpoint run the same access checks and return 403 or 404.
+  - `?job=` (the owner's job-management panel) is ignored for reviewers. A reviewer who opens `/admin/jobs?job=<id>` gets their normal page (status 200) with only their own assigned jobs and applications. No reviewer list, edit form, activity history or publish/close/archive controls are shown, so nothing is exposed. Every job-management action is also refused by the API with 403.
 
 ## 6. Notifications and activity history
 
@@ -170,6 +179,38 @@ The existing colours, typography and components are reused. No new CSS was added
 
 ## 10. Known limitations and follow-ups
 
-- The production job `REQ-471154` needs its real reviewer assigned by the Hiring Owner after release (section 2).
+- Done: `REQ-471154` now has its real reviewer (section 2).
+- The production Hiring Owner account's display name is "hiring reviewer", which is easy to confuse with the real reviewer. It can be renamed under Users. This was not changed.
 - The public 404 caching described in section 8 is unchanged.
 - The trailing-slash routing issue is still tracked separately.
+
+## 11. Production release
+
+- **Status:** Live in production.
+- **Merge commit:** `9742ede` on `main`.
+- **Deployment:** `ktrh2zf6n`, serving https://service-maintenance-website.vercel.app.
+- **Recovery point before deploying:**
+  - Point-in-time restore is available for 6 hours. The pre-release marker is 2026-12-19 07:13:17 UTC.
+  - Recovery branch `prod-pre-internal-crm-20261219` is kept.
+  - The two rows changed by the reassignment were saved before the change.
+- **Migration:** `application_notes.note_kind` and `application_notes.recommendation` were added on first start. Row counts were unchanged.
+- **Health:** Postgres, production branch, internal CRM, Freshsales disabled, Microsoft 365 mail unconfigured.
+
+**Post-deployment checks**
+
+| Check | Result |
+| --- | --- |
+| Hiring workflow signed in as the real production Hiring Owner and Hiring Reviewer accounts, on a temporary copy of production (sign-in passwords were set on the copy only; the copy was deleted afterwards) | 60/60 |
+| Full release regression on the same copy: 7 roles, session masking, CRM, password-only sign-in, no MFA text on 320 pages | 101/101 |
+| Live production catalog and public pages (read-only) | 128/128 |
+
+The 60 hiring checks covered:
+
+- the owner and reviewer dashboards and their KPIs
+- REQ-471154 with its reviewer, and the reviewer seeing it
+- review, then the owner's decision, with notifications both ways
+- creating and publishing a job, then removing a reviewer (access cut off immediately)
+- every reviewer-blocked action
+- desktop (1440 px) and mobile (390 px) layouts, with no JavaScript errors
+
+The review and decision ran only on the copy. In production, the REQ-471154 application is still "Received", waiting for the reviewer.

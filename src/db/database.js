@@ -255,6 +255,12 @@ export async function detectPgNeedsMigration(runtimePool) {
     await runtimePool.query('SELECT setting_key FROM crm_settings LIMIT 1');
     // Hiring reviews (additive columns).
     await runtimePool.query('SELECT note_kind, recommendation FROM application_notes LIMIT 1');
+    // Content workflow review metadata (additive columns).
+    await runtimePool.query('SELECT submitted_at, submitted_by, approved_at FROM pages LIMIT 1');
+    await runtimePool.query('SELECT review_comment, submitted_at, submitted_by, approved_at FROM articles LIMIT 1');
+    await runtimePool.query('SELECT review_comment, submitted_at, submitted_by, approved_at FROM projects LIMIT 1');
+    await runtimePool.query('SELECT review_comment, submitted_at, submitted_by, approved_at FROM campaigns LIMIT 1');
+    await runtimePool.query('SELECT review_comment, submitted_at, submitted_by, approved_at FROM testimonials_claims LIMIT 1');
     return !check.rows?.length;
   } catch {
     return true;
@@ -1077,6 +1083,26 @@ export async function migrateSchema(db) {
     // Hiring reviews: 'note' = progress note, 'review' = submitted review (completes the review), with a recommendation.
     ['application_notes', 'note_kind', "TEXT NOT NULL DEFAULT 'note'"],
     ['application_notes', 'recommendation', 'TEXT'],
+    // Content workflow review/submission metadata (additive only; no fake status columns or values).
+    ['pages', 'submitted_at', 'TEXT'],
+    ['pages', 'submitted_by', 'TEXT'],
+    ['pages', 'approved_at', 'TEXT'],
+    ['articles', 'review_comment', 'TEXT'],
+    ['articles', 'submitted_at', 'TEXT'],
+    ['articles', 'submitted_by', 'TEXT'],
+    ['articles', 'approved_at', 'TEXT'],
+    ['projects', 'review_comment', 'TEXT'],
+    ['projects', 'submitted_at', 'TEXT'],
+    ['projects', 'submitted_by', 'TEXT'],
+    ['projects', 'approved_at', 'TEXT'],
+    ['campaigns', 'review_comment', 'TEXT'],
+    ['campaigns', 'submitted_at', 'TEXT'],
+    ['campaigns', 'submitted_by', 'TEXT'],
+    ['campaigns', 'approved_at', 'TEXT'],
+    ['testimonials_claims', 'review_comment', 'TEXT'],
+    ['testimonials_claims', 'submitted_at', 'TEXT'],
+    ['testimonials_claims', 'submitted_by', 'TEXT'],
+    ['testimonials_claims', 'approved_at', 'TEXT'],
   ];
 
   for (const [table, column, definition] of additiveColumns) {

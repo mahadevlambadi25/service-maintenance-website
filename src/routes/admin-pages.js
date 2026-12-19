@@ -47,6 +47,16 @@ import {
 } from '../services/hiring.js';
 import * as HiringViews from '../views/admin-hiring-views.js';
 import { hiringActionLabel } from '../views/admin-hiring-views.js';
+import {
+  buildContentReadinessChecks,
+  contentActionLabel,
+  contentReviewHref,
+  countUnreadContentNotifications,
+  listContentNotifications,
+  loadUnifiedContentItems,
+  markContentNotificationsRead,
+} from '../services/content-workflow.js';
+import * as ContentViews from '../views/admin-content-views.js';
 
 function sendHtml(res, status, html, headers = {}) {
   res.writeHead(status, {
@@ -204,6 +214,22 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS)
       ? await countUnreadHiringNotifications(db, session.user_id).catch(() => 0)
       : null;
+  const hasContentWorkflowRole =
+    hasPermission(session, PERMISSIONS.EDIT_CONTENT) ||
+    hasPermission(session, PERMISSIONS.APPROVE_CONTENT) ||
+    hasPermission(session, PERMISSIONS.PUBLISH_CONTENT) ||
+    hasPermission(session, PERMISSIONS.EDIT_PROJECTS) ||
+    hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS) ||
+    hasPermission(session, PERMISSIONS.MANAGE_CAMPAIGNS);
+  const contentUnread = hasContentWorkflowRole
+    ? await countUnreadContentNotifications(db, session.user_id).catch(() => 0)
+    : null;
+  const contentNotifHref =
+    hasPermission(session, PERMISSIONS.APPROVE_CONTENT) ||
+    hasPermission(session, PERMISSIONS.PUBLISH_CONTENT) ||
+    hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS)
+      ? '/admin/reviews?tab=notifications'
+      : '/admin/content/notifications';
   const renderShell = (opts) =>
     AdminViews.renderAdminShell({
       user: session,
@@ -211,6 +237,8 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       nonce,
       crmUnread,
       hiringUnread,
+      contentUnread,
+      contentNotifHref,
       ...opts,
     });
 
@@ -245,6 +273,78 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
       );
       return true;
     }
+    // Article preview (draft / in review / approved)
+    const previewArticleId = urlObj.searchParams.get('article');
+    if (previewArticleId) {
+      if (!hasPermission(session, PERMISSIONS.VIEW_CONTENT) && !hasPermission(session, PERMISSIONS.EDIT_CONTENT) && !hasPermission(session, PERMISSIONS.APPROVE_CONTENT)) {
+        forbidden(res, session, session.csrf_token, nonce);
+        return true;
+      }
+      const article = await db.prepare('SELECT * FROM articles WHERE article_id = ?').get(previewArticleId);
+      if (!article) {
+        sendHtml(res, 404, 'Article not found');
+        return true;
+      }
+      const vp = urlObj.searchParams.get('viewport') === 'mobile' ? 'mobile' : 'desktop';
+      const dUrl = new URLSearchParams(urlObj.searchParams);
+      dUrl.set('viewport', 'desktop');
+      const mUrl = new URLSearchParams(urlObj.searchParams);
+      mUrl.set('viewport', 'mobile');
+      sendHtml(
+        res,
+        200,
+        renderPublicLayout({
+          title: `[PREVIEW] ${article.title}`,
+          metaDescription: article.summary || 'Article preview',
+          canonicalPath: `/insights/${article.slug}/`,
+          noindex: true,
+          settings: await getCanonicalSettings(db),
+          previewInfo: { label: `Article Preview (${article.editorial_state} / ${article.activation_state})`, viewport: vp, desktopUrl: `/admin/preview?${dUrl}`, mobileUrl: `/admin/preview?${mUrl}` },
+          nonce,
+          bodyHtml: PublicPages.renderArticleDetailPage({ article }),
+        })
+      );
+      return true;
+    }
+
+    // Campaign landing-page preview (draft / in review / approved)
+    const previewCampaignId = urlObj.searchParams.get('campaign');
+    if (previewCampaignId) {
+      if (!hasPermission(session, PERMISSIONS.MANAGE_CAMPAIGNS) && !hasPermission(session, PERMISSIONS.PUBLISH_CAMPAIGNS) && !hasPermission(session, PERMISSIONS.APPROVE_CONTENT)) {
+        forbidden(res, session, session.csrf_token, nonce);
+        return true;
+      }
+      const camp = await db.prepare('SELECT * FROM campaigns WHERE campaign_id = ?').get(previewCampaignId);
+      if (!camp) {
+        sendHtml(res, 404, 'Campaign not found');
+        return true;
+      }
+      if (camp.asset_id) {
+        const asset = await db.prepare('SELECT * FROM media_assets WHERE asset_id = ?').get(camp.asset_id);
+        if (asset) camp.asset = asset;
+      }
+      const vp = urlObj.searchParams.get('viewport') === 'mobile' ? 'mobile' : 'desktop';
+      const dUrl = new URLSearchParams(urlObj.searchParams);
+      dUrl.set('viewport', 'desktop');
+      const mUrl = new URLSearchParams(urlObj.searchParams);
+      mUrl.set('viewport', 'mobile');
+      sendHtml(
+        res,
+        200,
+        renderPublicLayout({
+          title: `[PREVIEW] ${camp.heading}`,
+          metaDescription: camp.summary || 'Campaign preview',
+          canonicalPath: `/lp/${camp.slug}/`,
+          noindex: true,
+          settings: await getCanonicalSettings(db),
+          previewInfo: { label: `Campaign Preview (${camp.editorial_state} / ${camp.activation_state})`, viewport: vp, desktopUrl: `/admin/preview?${dUrl}`, mobileUrl: `/admin/preview?${mUrl}` },
+          nonce,
+          bodyHtml: PublicPages.renderCampaignLandingPage({ campaign: camp, expired: false }),
+        })
+      );
+      return true;
+    }
+
     const projectSlug = urlObj.searchParams.get('project');
     if (projectSlug) {
       if (!hasPermission(session, PERMISSIONS.EDIT_PROJECTS) && !hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS)) {
@@ -278,7 +378,7 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     };
     const vpUrls = buildViewportUrls();
 
-    if (projectSlug && hasPermission(session, PERMISSIONS.EDIT_PROJECTS)) {
+    if (projectSlug && (hasPermission(session, PERMISSIONS.EDIT_PROJECTS) || hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS))) {
       const project = await db
         .prepare(
           `SELECT p.*, m.alt_text as cover_alt, m.credit as cover_credit, m.focal_x as cover_focal_x, m.focal_y as cover_focal_y
@@ -484,13 +584,24 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     const crmWork = crmAcc.any ? await getMyWork(db, crmAcc, { limit: 5 }) : null;
 
     const pendingReviews = [];
-    if (showContent) {
-      const pgs = await db.prepare(`SELECT page_id, slug, owner_name, updated_at FROM pages WHERE editorial_state = 'In review'`).all();
-      for (const p of pgs) pendingReviews.push({ type: 'Page', title: p.slug, owner: p.owner_name, updated_at: p.updated_at, href: `/admin/pages?id=${p.page_id}` });
-    }
-    if (showProjects) {
-      const projs = await db.prepare(`SELECT project_id, title, owner_id, updated_at FROM projects WHERE editorial_state = 'In review'`).all();
-      for (const p of projs) pendingReviews.push({ type: 'Project', title: p.title, owner: p.owner_id || 'Contributor', updated_at: p.updated_at, href: `/admin/projects?id=${p.project_id}` });
+    if (showContent || showProjects || showCampaigns) {
+      const { items: reviewItems } = await loadUnifiedContentItems(db, {
+        includePages: showContent,
+        includeProjects: showProjects,
+        includeCampaigns: showCampaigns,
+      });
+      for (const it of reviewItems.filter((i) => i.stage === 'in_review' || i.stage === 'approved').slice(0, 10)) {
+        pendingReviews.push({
+          type: it.typeLabel,
+          title: it.title,
+          owner: it.editorName,
+          stage: it.stage,
+          stageLabel: it.stageLabel,
+          badgeClass: it.badgeClass,
+          updated_at: it.updatedAt,
+          href: it.reviewHref,
+        });
+      }
     }
 
     const expiringItems = [];
@@ -524,6 +635,40 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
           });
         }
       }
+    }
+
+    const isContentEditorOnly =
+      hasPermission(session, PERMISSIONS.EDIT_CONTENT) &&
+      !hasPermission(session, PERMISSIONS.APPROVE_CONTENT) &&
+      !hasPermission(session, PERMISSIONS.PUBLISH_CONTENT) &&
+      !hasPermission(session, PERMISSIONS.MANAGE_USERS) &&
+      !hasPermission(session, PERMISSIONS.MANAGE_VACANCIES) &&
+      !hasPermission(session, PERMISSIONS.REVIEW_APPLICATIONS) &&
+      !crmAcc.any;
+
+    if (isContentEditorOnly) {
+      const { items } = await loadUnifiedContentItems(db, { includePages: true, includeProjects: true, includeCampaigns: true });
+      const notifications = await listContentNotifications(db, session.user_id, 10);
+      const unread = await countUnreadContentNotifications(db, session.user_id);
+      const filterStage = String(urlObj.searchParams.get('cw') || '').trim();
+      sendHtml(
+        res,
+        200,
+        renderShell({
+          title: 'Content Editor Dashboard',
+          subtitle: 'Draft pages, articles, campaigns, and projects; respond to Approver feedback; submit for approval.',
+          currentSection: 'overview',
+          bodyHtml: ContentViews.renderContentEditorDashboard({
+            user: session,
+            items,
+            filterStage,
+            notifications,
+            unread,
+            csrfToken: session.csrf_token,
+          }),
+        })
+      );
+      return true;
     }
 
     const isContributorOnly =
@@ -1237,18 +1382,181 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
 
   // 8. Leads & CRM: served by src/routes/admin-crm.js (/admin/crm/*; /admin/leads redirects there).
 
-  // 9. Reviews & Activity
+  // 8b. Content workflow notifications (for Editors, Contributors, Approvers & Publishers)
+  if (pathname === '/admin/content/notifications') {
+    if (!hasContentWorkflowRole) {
+      forbidden(res, session, session.csrf_token, nonce);
+      return true;
+    }
+    const notifications = await listContentNotifications(db, session.user_id, 50);
+    const unread = await countUnreadContentNotifications(db, session.user_id);
+    sendHtml(
+      res,
+      200,
+      renderShell({
+        title: 'Content Notifications',
+        subtitle: 'Approval requests, change feedback, approvals, and live publication updates.',
+        currentSection: 'overview',
+        bodyHtml: ContentViews.renderContentNotificationsPage({ notifications, unread, csrfToken: session.csrf_token }),
+      })
+    );
+    return true;
+  }
+
+  const contentNotifMatch = pathname.match(/^\/admin\/content\/notifications\/([a-zA-Z0-9-]+)$/);
+  if (contentNotifMatch) {
+    if (!hasContentWorkflowRole) {
+      forbidden(res, session, session.csrf_token, nonce);
+      return true;
+    }
+    const n = await db
+      .prepare(`SELECT * FROM crm_notifications WHERE notification_id = ? AND user_id = ? AND notification_type LIKE 'content_%'`)
+      .get(contentNotifMatch[1], session.user_id);
+    if (n) await markContentNotificationsRead(db, session.user_id, n.notification_id);
+    const target = n && typeof n.link === 'string' && n.link.startsWith('/admin/') ? n.link : contentNotifHref;
+    redirect(res, target);
+    return true;
+  }
+
+  // 9. Reviews & Publishing Queue + Single-Screen Content Review Item
+  if (pathname === '/admin/reviews/item') {
+    const type = String(urlObj.searchParams.get('type') || '').trim();
+    const id = String(urlObj.searchParams.get('id') || '').trim();
+    if (!['page', 'article', 'project', 'campaign', 'claim'].includes(type) || !id) {
+      redirect(res, '/admin/reviews');
+      return true;
+    }
+    const canViewType =
+      type === 'project'
+        ? hasPermission(session, PERMISSIONS.EDIT_PROJECTS) || hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS) || hasPermission(session, PERMISSIONS.APPROVE_CONTENT)
+        : type === 'campaign'
+          ? hasPermission(session, PERMISSIONS.MANAGE_CAMPAIGNS) || hasPermission(session, PERMISSIONS.PUBLISH_CAMPAIGNS) || hasPermission(session, PERMISSIONS.APPROVE_CONTENT)
+          : hasPermission(session, PERMISSIONS.VIEW_CONTENT) || hasPermission(session, PERMISSIONS.EDIT_CONTENT) || hasPermission(session, PERMISSIONS.APPROVE_CONTENT) || hasPermission(session, PERMISSIONS.PUBLISH_CONTENT);
+    if (!canViewType) {
+      forbidden(res, session, session.csrf_token, nonce);
+      return true;
+    }
+    const { items } = await loadUnifiedContentItems(db, {
+      includePages: type === 'page' || type === 'article' || type === 'claim',
+      includeProjects: type === 'project',
+      includeCampaigns: type === 'campaign',
+    });
+    const item = items.find((i) => i.type === type && i.id === id);
+    if (!item) {
+      sendHtml(
+        res,
+        404,
+        renderShell({
+          title: 'Content Item Not Found',
+          currentSection: 'reviews',
+          bodyHtml: `<div class="status-banner status-banner--error">The requested content item could not be found.</div><a href="/admin/reviews" class="btn btn--secondary">Back to Review Queue</a>`,
+        })
+      );
+      return true;
+    }
+
+    let checks = [];
+    let mediaData = null;
+    let revisions = [];
+    let revCompare = null;
+
+    if (type === 'page') {
+      revisions = await db.prepare('SELECT * FROM page_revisions WHERE page_id = ? ORDER BY revision_number DESC').all(id);
+      checks = await buildContentReadinessChecks(db, 'page', item.raw, { latestRev: item.latestRev });
+      const pubRev = item.raw.published_revision
+        ? revisions.find((r) => Number(r.revision_number) === Number(item.raw.published_revision))
+        : revisions[1] || null;
+      if (pubRev && item.latestRev && Number(pubRev.revision_number) !== Number(item.latestRev.revision_number)) {
+        revCompare = { revA: pubRev, revB: item.latestRev };
+      }
+    } else if (type === 'project') {
+      const pairs = await db.prepare('SELECT * FROM project_before_after_pairs WHERE project_id = ? ORDER BY sort_order ASC').all(id);
+      const galleryItems = await db
+        .prepare(
+          `SELECT g.*, m.original_filename, m.rights_status, m.alt_text FROM project_gallery_items g
+           JOIN media_assets m ON m.asset_id = g.asset_id WHERE g.project_id = ? ORDER BY g.sort_order ASC`
+        )
+        .all(id);
+      const assets = await db.prepare('SELECT * FROM media_assets').all();
+      const assetById = new Map(assets.map((a) => [a.asset_id, a]));
+      checks = await buildContentReadinessChecks(db, 'project', item.raw, { galleryItems, pairs, assets });
+      mediaData = {
+        cover: item.raw.cover_asset_id ? assetById.get(item.raw.cover_asset_id) || null : null,
+        galleryItems,
+        pairs,
+        assetById,
+      };
+    } else if (type === 'campaign') {
+      checks = await buildContentReadinessChecks(db, 'campaign', item.raw);
+      const asset = item.raw.asset_id ? await db.prepare('SELECT * FROM media_assets WHERE asset_id = ?').get(item.raw.asset_id) : null;
+      mediaData = asset ? { asset } : null;
+    } else {
+      checks = await buildContentReadinessChecks(db, type, item.raw);
+    }
+
+    const rawAudit = await db
+      .prepare(`SELECT actor_name, actor_role, action, details_json, created_at FROM audit_log WHERE object_type = ? AND object_id = ? AND domain != 'hiring' ORDER BY created_at DESC LIMIT 40`)
+      .all(type, id);
+    const history = rawAudit.map((row) => {
+      let det = {};
+      try { det = JSON.parse(row.details_json || '{}'); } catch {}
+      const parts = [];
+      if (det.revision) parts.push(`v${det.revision}`);
+      if (det.review_comment) parts.push(`Feedback: "${det.review_comment}"`);
+      if (det.reapproval_triggered) parts.push('Triggered re-approval');
+      if (det.activation_state) parts.push(`Status: ${det.activation_state}`);
+      if (det.status) parts.push(`Status: ${det.status}`);
+      return {
+        actor_name: row.actor_name,
+        actor_role: row.actor_role,
+        created_at: row.created_at,
+        label: contentActionLabel(row.action),
+        detail: parts.join(' · '),
+      };
+    });
+
+    sendHtml(
+      res,
+      200,
+      renderShell({
+        title: `Review: ${item.title}`,
+        subtitle: `Inspect content, media, readiness checklist, and review history for this ${item.typeLabel.toLowerCase()}.`,
+        currentSection: 'reviews',
+        bodyHtml: ContentViews.renderContentReviewDetailView({
+          item,
+          type,
+          checks,
+          mediaData,
+          revCompare,
+          revisions,
+          history,
+          user: session,
+          csrfToken: session.csrf_token,
+        }),
+      })
+    );
+    return true;
+  }
+
   if (pathname === '/admin/reviews') {
     if (
       !hasPermission(session, PERMISSIONS.APPROVE_CONTENT) &&
       !hasPermission(session, PERMISSIONS.PUBLISH_CONTENT) &&
+      !hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS) &&
       !hasPermission(session, PERMISSIONS.VIEW_AUDIT)
     ) {
       forbidden(res, session, session.csrf_token, nonce);
       return true;
     }
+    const canApproveOrPublish =
+      hasPermission(session, PERMISSIONS.APPROVE_CONTENT) ||
+      hasPermission(session, PERMISSIONS.PUBLISH_CONTENT) ||
+      hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS);
     const domainFilter = String(urlObj.searchParams.get('domain') || '').trim();
     const q = String(urlObj.searchParams.get('q') || '').trim().toLowerCase();
+    const rawTab = String(urlObj.searchParams.get('tab') || '').trim();
+    const tab = rawTab || (canApproveOrPublish ? 'pending' : 'audit');
+
     const logsAll = presentAuditEntries(await db.prepare(`SELECT * FROM audit_log WHERE domain != 'hiring' ORDER BY created_at DESC LIMIT 200`).all());
     const filteredLogs = logsAll.filter((l) => {
       if (domainFilter && l.domain !== domainFilter) return false;
@@ -1257,40 +1565,36 @@ export async function handleAdminPages(req, res, db, urlObj, nonce) {
     });
     const pagedLogs = paginateRows(filteredLogs, urlObj.searchParams.get('page') || '1', 25);
 
-    const pendingItems = [];
-    if (hasPermission(session, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(session, PERMISSIONS.EDIT_CONTENT)) {
-      const revPages = await db.prepare(`SELECT page_id, slug, title, owner_name, updated_at FROM pages WHERE editorial_state = 'In review' ORDER BY updated_at DESC`).all();
-      for (const p of revPages) {
-        pendingItems.push({ type: 'Page', title: `${p.slug} — ${p.title}`, owner: p.owner_name, updated_at: p.updated_at, href: `/admin/pages?id=${p.page_id}` });
-      }
-      const revArticles = await db.prepare(`SELECT article_id, title, author_name, updated_at FROM articles WHERE editorial_state = 'In review' ORDER BY updated_at DESC`).all();
-      for (const a of revArticles) {
-        pendingItems.push({ type: 'Article', title: a.title, owner: a.author_name, updated_at: a.updated_at, href: `/admin/pages?article=${a.article_id}` });
-      }
-      const revClaims = await db.prepare(`SELECT claim_id, title, owner_name, updated_at FROM testimonials_claims WHERE status IN ('proposed wording', 'evidence needed') ORDER BY updated_at DESC LIMIT 20`).all();
-      for (const c of revClaims) {
-        pendingItems.push({ type: 'Claim/Proof', title: c.title, owner: c.owner_name, updated_at: c.updated_at, href: `/admin/pages?claim=${c.claim_id}` });
-      }
-    }
-    if (hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS) || hasPermission(session, PERMISSIONS.EDIT_PROJECTS)) {
-      const revProjs = await db.prepare(`SELECT project_id, title, owner_id, updated_at FROM projects WHERE editorial_state = 'In review' ORDER BY updated_at DESC`).all();
-      for (const pr of revProjs) {
-        pendingItems.push({ type: 'Project', title: pr.title, owner: pr.owner_id || 'Contributor', updated_at: pr.updated_at, href: `/admin/projects?id=${pr.project_id}` });
-      }
-    }
+    const { items } = canApproveOrPublish
+      ? await loadUnifiedContentItems(db, {
+          includePages: hasPermission(session, PERMISSIONS.APPROVE_CONTENT) || hasPermission(session, PERMISSIONS.PUBLISH_CONTENT),
+          includeProjects: hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS) || hasPermission(session, PERMISSIONS.APPROVE_CONTENT),
+          includeCampaigns: hasPermission(session, PERMISSIONS.PUBLISH_CAMPAIGNS) || hasPermission(session, PERMISSIONS.APPROVE_CONTENT),
+        })
+      : { items: [] };
+
+    const notifications = canApproveOrPublish ? await listContentNotifications(db, session.user_id, 50) : [];
+    const unread = canApproveOrPublish ? await countUnreadContentNotifications(db, session.user_id) : 0;
 
     sendHtml(
       res,
       200,
       renderShell({
-        title: 'Reviews & Activity',
-        subtitle: 'Editorial review queue and non-hiring operational audit history.',
+        title: canApproveOrPublish ? 'Approvals & Publishing' : 'Audit Trail',
+        subtitle: canApproveOrPublish
+          ? 'Review pending submissions, publish approved content, manage changes requested, and inspect activity.'
+          : 'Non-hiring operational audit history (read-only governance view).',
         currentSection: 'reviews',
-        bodyHtml: AdminViews.renderAdminReviewsView({
-          pendingItems,
+        bodyHtml: ContentViews.renderApproverPublisherWorkspace({
+          tab,
+          items,
+          notifications,
+          unread,
           logs: pagedLogs.items,
           logsMeta: pagedLogs,
           filters: { domain: domainFilter, q },
+          user: session,
+          csrfToken: session.csrf_token,
         }),
       })
     );

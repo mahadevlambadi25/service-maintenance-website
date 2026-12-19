@@ -213,7 +213,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
     const livePages = await db
       .prepare(
         `SELECT slug, updated_at FROM pages
-         WHERE editorial_state = 'Approved' AND activation_state = 'Live' AND indexable = 1`
+         WHERE activation_state = 'Live' AND (editorial_state = 'Approved' OR published_revision IS NOT NULL) AND indexable = 1`
       )
       .all();
     for (const p of livePages) {
@@ -308,9 +308,9 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
       ...opts,
     });
 
-  // 5. CMS-Backed Standard Pages
+  // 5. CMS-Backed Standard Pages (serves immutable published_revision even while a newer draft is in progress!)
   const page = await db
-    .prepare(`SELECT * FROM pages WHERE slug = ? AND editorial_state = 'Approved' AND activation_state = 'Live'`)
+    .prepare(`SELECT * FROM pages WHERE slug = ? AND activation_state = 'Live' AND (editorial_state = 'Approved' OR published_revision IS NOT NULL)`)
     .get(pathname);
 
   if (page) {

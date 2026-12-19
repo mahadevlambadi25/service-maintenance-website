@@ -12,14 +12,15 @@
     "db:migrate": "node src/db/migrate.js",
     "admin:recover": "node scripts/admin-recovery.mjs",
     "admin:create": "node scripts/admin-recovery.mjs --create-admin",
-    "test": "node --test tests/unit.test.js tests/integration.test.js tests/catalog.test.js tests/qa.test.js tests/db-resilience.test.js tests/project-cover.test.js tests/crm.test.js tests/crm-permissions.test.js",
+    "test": "node --test tests/unit.test.js tests/integration.test.js tests/catalog.test.js tests/qa.test.js tests/db-resilience.test.js tests/project-cover.test.js tests/crm.test.js tests/crm-permissions.test.js tests/content-workflow.test.js",
     "test:unit": "node --test tests/unit.test.js",
     "test:integration": "node --test tests/integration.test.js",
     "test:catalog": "node --test tests/catalog.test.js",
     "test:qa": "node --test tests/qa.test.js",
     "test:db": "node --test tests/db-resilience.test.js",
     "test:cover": "node --test tests/project-cover.test.js",
-    "test:crm": "node --test tests/crm.test.js tests/crm-permissions.test.js"
+    "test:crm": "node --test tests/crm.test.js tests/crm-permissions.test.js",
+    "test:content": "node --test tests/content-workflow.test.js"
   },
   "engines": {
     "node": ">=22.0.0"

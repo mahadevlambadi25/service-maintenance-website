@@ -88,14 +88,29 @@ export const CONTACT_OUTCOMES = {
   email_sent: 'Email Sent',
   not_interested: 'Customer Not Interested',
 };
-export const PROPOSAL_STATUSES = ['draft', 'sent', 'viewed', 'accepted', 'rejected', 'expired'];
+export const PROPOSAL_STATUSES = ['draft', 'pending_approval', 'sent', 'viewed', 'accepted', 'rejected', 'expired'];
 export const PROPOSAL_STATUS_LABELS = {
   draft: 'Draft',
+  pending_approval: 'Pending Approval',
   sent: 'Sent',
   viewed: 'Viewed',
   accepted: 'Accepted',
   rejected: 'Rejected',
   expired: 'Expired',
+};
+export const PROPOSAL_RESPONSES = {
+  awaiting_response: 'Awaiting Response',
+  interested: 'Interested',
+  changes_requested: 'Changes Requested',
+  accepted: 'Accepted',
+  rejected: 'Rejected',
+};
+export const SERVICE_JOB_STATUSES = ['scheduled', 'in_progress', 'completed', 'cancelled'];
+export const SERVICE_JOB_STATUS_LABELS = {
+  scheduled: 'Scheduled',
+  in_progress: 'In Progress',
+  completed: 'Completed',
+  cancelled: 'Cancelled',
 };
 export const HANDOVER_STATUSES = ['pending', 'acknowledged', 'completed'];
 export const HANDOVER_STATUS_LABELS = {
@@ -581,7 +596,7 @@ export async function listLeads(db, filters = {}, { page = 1, pageSize = 20 } = 
 export async function getLead(db, inquiryId) {
   const lead = await db.prepare(`${LEAD_SELECT} WHERE i.inquiry_id = ?`).get(inquiryId);
   if (!lead) return null;
-  const [attachments, opportunity, tasks, activities, history, proposals, handover] = await Promise.all([
+  const [attachments, opportunity, tasks, activities, history, proposals, handover, serviceJobs] = await Promise.all([
     db
       .prepare('SELECT attachment_id, original_name, mime_type, byte_size, scan_state, created_at FROM inquiry_attachments WHERE inquiry_id = ? ORDER BY created_at')
       .all(inquiryId),
@@ -593,8 +608,9 @@ export async function getLead(db, inquiryId) {
       .all(inquiryId),
     listProposals(db, { inquiry_id: inquiryId }),
     db.prepare('SELECT * FROM crm_handovers WHERE inquiry_id = ?').get(inquiryId),
+    listServiceJobs(db, { inquiry_id: inquiryId }),
   ]);
-  return { lead, payload: parsePayload(lead), attachments, opportunity: opportunity || null, tasks, activities, history, proposals, handover: handover || null };
+  return { lead, payload: parsePayload(lead), attachments, opportunity: opportunity || null, tasks, activities, history, proposals, handover: handover || null, serviceJobs };
 }
 
 async function loadLeadForUpdate(db, inquiryId) {
@@ -715,6 +731,9 @@ export async function updateLead(db, actor, inquiryId, fields) {
       if (!allowed.includes(nextStatus)) return fail(400, 'That status cannot be set on this lead.');
       const opp = await tx.prepare('SELECT opportunity_id FROM crm_opportunities WHERE inquiry_id = ?').get(inq.inquiry_id);
       if (opp) return fail(409, 'This lead has an opportunity. Update the stage on the opportunity instead.');
+      if (nextStatus === 'disqualified' && !str(fields.note ?? fields.disqualification_reason ?? '', 2000)) {
+        return fail(400, 'Enter a reason in the note field before disqualifying this lead.');
+      }
     }
     const nowIso = new Date().toISOString();
     const contactedAt = inq.contacted_at || (nextStatus === 'contacted' ? nowIso : null);
@@ -1058,14 +1077,17 @@ export async function getPipelineBoard(db, { owner = '', leadScope = null, oppSc
 export async function getOpportunity(db, opportunityId) {
   const opp = await db.prepare(`${OPP_SELECT} WHERE o.opportunity_id = ?`).get(opportunityId);
   if (!opp) return null;
-  const [history, tasks, activities, proposals, handover] = await Promise.all([
+  const [history, tasks, activities, proposals, handover, serviceJobs] = await Promise.all([
     db.prepare(`SELECT * FROM crm_stage_history WHERE entity_type = 'opportunity' AND entity_id = ? ORDER BY created_at DESC`).all(opportunityId),
     listTasks(db, { opportunity_id: opportunityId, status: 'all' }, { pageSize: 50 }).then((r) => r.items),
-    listActivities(db, { opportunity_id: opportunityId }),
+    opp.inquiry_id
+      ? db.prepare(`SELECT * FROM crm_activities WHERE opportunity_id = ? OR inquiry_id = ? ORDER BY occurred_at DESC, created_at DESC LIMIT 150`).all(opportunityId, opp.inquiry_id)
+      : listActivities(db, { opportunity_id: opportunityId }),
     listProposals(db, { opportunity_id: opportunityId }),
     db.prepare('SELECT * FROM crm_handovers WHERE opportunity_id = ?').get(opportunityId),
+    listServiceJobs(db, { opportunity_id: opportunityId }),
   ]);
-  return { opportunity: opp, history, tasks, activities, proposals, handover: handover || null };
+  return { opportunity: opp, history, tasks, activities, proposals, handover: handover || null, serviceJobs };
 }
 
 export async function createOpportunityFromLead(db, actor, inquiryId, fields = {}) {
@@ -1188,6 +1210,15 @@ export async function updateOpportunity(db, actor, opportunityId, fields) {
     if (nextStage === 'closed_won' && (value.value === null || value.value <= 0)) {
       return fail(400, 'Enter the final deal value (greater than 0) before marking the deal as Won.');
     }
+    const acceptanceNote = fields.acceptance_note !== undefined
+      ? str(fields.acceptance_note, 2000) || null
+      : (fields.note !== undefined ? str(fields.note, 2000) || null : opp.acceptance_note || null);
+    if (nextStage === 'closed_won' && opp.stage !== 'closed_won' && !acceptanceNote) {
+      return fail(400, 'Record acceptance confirmation or evidence before marking the deal as Won.');
+    }
+    const negotiationNotes = fields.negotiation_notes !== undefined
+      ? str(fields.negotiation_notes, 4000) || null
+      : opp.negotiation_notes || null;
     const nowIso = new Date().toISOString();
     const isClosed = nextStage === 'closed_won' || nextStage === 'closed_lost';
     const closedAt = isClosed ? (opp.stage === nextStage ? opp.closed_at || nowIso : nowIso) : null;
@@ -1199,10 +1230,10 @@ export async function updateOpportunity(db, actor, opportunityId, fields) {
     const res = await tx
       .prepare(
         `UPDATE crm_opportunities SET name = ?, description = ?, owner_user_id = ?, stage = ?, estimated_value = ?, expected_close_date = ?,
-           lost_reason = ?, lost_reason_detail = ?, closed_at = ?, closed_by = ?, closed_by_name = ?, won_value = ?, converted_at = ?, version = version + 1, updated_at = ?
+           lost_reason = ?, lost_reason_detail = ?, closed_at = ?, closed_by = ?, closed_by_name = ?, won_value = ?, converted_at = ?, acceptance_note = ?, negotiation_notes = ?, version = version + 1, updated_at = ?
          WHERE opportunity_id = ?${hasVersion ? ' AND version = ?' : ''}`
       )
-      .run(name, description, ownerId, nextStage, value.value, closeDate.value, lostReason, lostDetail, closedAt, closedBy, closedByName, wonValue, convertedAt, nowIso, opp.opportunity_id, ...(hasVersion ? [Number(fields.version)] : []));
+      .run(name, description, ownerId, nextStage, value.value, closeDate.value, lostReason, lostDetail, closedAt, closedBy, closedByName, wonValue, convertedAt, acceptanceNote, negotiationNotes, nowIso, opp.opportunity_id, ...(hasVersion ? [Number(fields.version)] : []));
     if (Number(res?.changes || 0) !== 1) return fail(409, STALE_MESSAGE);
 
     // Transactional Won Lead -> Customer conversion + idempotent Operations handover record (never creates fake completed projects).
@@ -1350,8 +1381,45 @@ export async function reopenOpportunity(db, actor, opportunityId, { target_stage
 }
 
 // ------------------------------------------------------------------
-// Proposals (manual evidence-based tracking; never fakes views or acceptances)
+// Proposals (manual evidence-based tracking; versioned revisions; never fakes views or acceptances)
 // ------------------------------------------------------------------
+export function parseProposalLineItems(raw) {
+  if (!raw) return [];
+  let arr = raw;
+  if (typeof raw === 'string') {
+    try { arr = JSON.parse(raw); } catch { return []; }
+  }
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .map((item) => {
+      const description = str(item?.description ?? item?.desc ?? '', 300);
+      const qtyRaw = Number(item?.quantity ?? item?.qty ?? 1);
+      const priceRaw = Number(item?.unit_price ?? item?.price ?? 0);
+      if (!description) return null;
+      const quantity = Number.isFinite(qtyRaw) && qtyRaw > 0 && qtyRaw <= 100000 ? Math.round(qtyRaw * 100) / 100 : 1;
+      const unit_price = Number.isFinite(priceRaw) && priceRaw >= 0 && priceRaw <= 1e9 ? Math.round(priceRaw * 100) / 100 : 0;
+      return { description, quantity, unit_price, total: Math.round(quantity * unit_price * 100) / 100 };
+    })
+    .filter(Boolean)
+    .slice(0, 50);
+}
+
+function extractLineItemsFromFields(fields) {
+  if (fields.line_items !== undefined) return parseProposalLineItems(fields.line_items);
+  if (fields.line_items_json !== undefined) return parseProposalLineItems(fields.line_items_json);
+  const items = [];
+  for (let i = 1; i <= 10; i++) {
+    const desc = str(fields[`item_desc_${i}`] ?? '', 300);
+    if (!desc) continue;
+    const qty = Number(fields[`item_qty_${i}`] ?? 1);
+    const price = Number(fields[`item_price_${i}`] ?? 0);
+    const quantity = Number.isFinite(qty) && qty > 0 && qty <= 100000 ? Math.round(qty * 100) / 100 : 1;
+    const unit_price = Number.isFinite(price) && price >= 0 && price <= 1e9 ? Math.round(price * 100) / 100 : 0;
+    items.push({ description: desc, quantity, unit_price, total: Math.round(quantity * unit_price * 100) / 100 });
+  }
+  return items.length ? items : null;
+}
+
 export async function listProposals(db, filter = {}) {
   const where = [];
   const params = [];
@@ -1374,7 +1442,7 @@ export async function listProposals(db, filter = {}) {
        FROM crm_proposals pr
        LEFT JOIN accounts a ON a.account_id = pr.account_id
        ${whereSql}
-       ORDER BY pr.updated_at DESC, pr.created_at DESC`
+       ORDER BY COALESCE(pr.version_number, 1) DESC, pr.updated_at DESC, pr.created_at DESC`
     )
     .all(...params);
 }
@@ -1382,8 +1450,12 @@ export async function listProposals(db, filter = {}) {
 export async function createProposal(db, actor, fields = {}) {
   const title = str(fields.title, 200);
   if (!title) return fail(400, 'Enter a proposal title.');
-  const amount = optionalNumber(fields.amount);
-  if (!amount.ok || amount.value === null) return fail(400, 'Enter a valid non-negative proposal amount.');
+  const extractedItems = extractLineItemsFromFields(fields);
+  const itemsTotal = extractedItems && extractedItems.length ? Math.round(extractedItems.reduce((s, it) => s + it.total, 0) * 100) / 100 : null;
+  const amount = optionalNumber(
+    fields.amount !== undefined && String(fields.amount).trim() !== '' ? fields.amount : (itemsTotal !== null ? itemsTotal : '')
+  );
+  if (!amount.ok || amount.value === null) return fail(400, 'Enter a valid non-negative proposal amount (or add priced service line items).');
   const proposalDate = validDateOnly(fields.proposal_date);
   if (!proposalDate.ok) return fail(400, 'Proposal date must be a valid date.');
   const validUntil = validDateOnly(fields.valid_until);
@@ -1393,15 +1465,57 @@ export async function createProposal(db, actor, fields = {}) {
   }
   const status = String(fields.status || 'draft');
   if (!PROPOSAL_STATUSES.includes(status)) return fail(400, 'Invalid proposal status.');
+  // Prevent silently creating a proposal already marked Accepted without going through explicit confirmation.
+  if (status === 'accepted' && !fields.acceptance_confirmed) {
+    return fail(400, 'Create the proposal as Draft or Sent first, then record customer acceptance explicitly.');
+  }
   const ctx = await resolveRelatedContext(db, fields);
   if (!ctx || (!ctx.inquiry_id && !ctx.opportunity_id)) return fail(404, 'Link the proposal to an existing lead or opportunity.');
   const nowIso = new Date().toISOString();
   const proposalId = generateUuid();
+  let versionNumber = 1;
+  const parentId = fields.parent_proposal_id ? str(fields.parent_proposal_id, 80) : null;
+  const idempotencyKey = fields.idempotency_key ? str(fields.idempotency_key, 120) || null : null;
+  const customerResponse = status === 'sent' ? 'awaiting_response' : null;
+  const terms = str(fields.terms_and_conditions, 4000) || null;
+  const lineItemsJson = extractedItems ? JSON.stringify(extractedItems) : null;
+  const dedupeCutoffIso = new Date(Date.now() - 10_000).toISOString();
+  let duplicateResult = null;
   await db.transaction(async (tx) => {
+    if (idempotencyKey) {
+      const byKey = await tx.prepare('SELECT proposal_id, version_number FROM crm_proposals WHERE idempotency_key = ?').get(idempotencyKey);
+      if (byKey) {
+        duplicateResult = { ok: true, duplicate: true, proposal_id: byKey.proposal_id, version_number: byKey.version_number, ctx, message: `Proposal v${byKey.version_number} already saved.` };
+        return;
+      }
+    }
+    const scopeCol = ctx.opportunity_id ? 'opportunity_id' : 'inquiry_id';
+    const scopeVal = ctx.opportunity_id || ctx.inquiry_id;
+    // Serialize concurrent version allocation on Postgres using a row-level lock on the parent record.
+    if (tx.dialect === 'postgres' && ctx.opportunity_id) {
+      await tx.prepare('SELECT opportunity_id FROM crm_opportunities WHERE opportunity_id = ? FOR UPDATE').get(ctx.opportunity_id);
+    } else if (tx.dialect === 'postgres' && ctx.inquiry_id) {
+      await tx.prepare('SELECT inquiry_id FROM inquiries WHERE inquiry_id = ? FOR UPDATE').get(ctx.inquiry_id);
+    }
+    // Guard rapid accidental double-clicks creating identical duplicate proposals.
+    const nullSafeEq = tx.dialect === 'postgres' ? 'IS NOT DISTINCT FROM' : 'IS';
+    const recentDup = await tx
+      .prepare(
+        `SELECT proposal_id, version_number FROM crm_proposals
+         WHERE ${scopeCol} = ? AND title = ? AND amount = ? AND status = ? AND COALESCE(parent_proposal_id, '') = ? AND created_by ${nullSafeEq} ? AND created_at >= ?
+         LIMIT 1`
+      )
+      .get(scopeVal, title, amount.value, status, parentId || '', actor?.user_id || null, dedupeCutoffIso);
+    if (recentDup) {
+      duplicateResult = { ok: true, duplicate: true, proposal_id: recentDup.proposal_id, version_number: recentDup.version_number, ctx, message: `Proposal v${recentDup.version_number} already saved (duplicate request ignored).` };
+      return;
+    }
+    const maxRow = await tx.prepare(`SELECT MAX(COALESCE(version_number, 1)) AS v FROM crm_proposals WHERE ${scopeCol} = ?`).get(scopeVal);
+    if (parentId || Number(maxRow?.v || 0) > 0) versionNumber = Number(maxRow?.v || 0) + 1;
     await tx
       .prepare(
-        `INSERT INTO crm_proposals (proposal_id, inquiry_id, opportunity_id, account_id, title, amount, services_summary, proposal_date, valid_until, status, notes, sent_at, responded_at, created_by, created_by_name, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO crm_proposals (proposal_id, inquiry_id, opportunity_id, account_id, title, amount, services_summary, proposal_date, valid_until, status, notes, sent_at, responded_at, version_number, parent_proposal_id, line_items_json, terms_and_conditions, customer_response, customer_feedback, idempotency_key, created_by, created_by_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         proposalId,
@@ -1410,20 +1524,27 @@ export async function createProposal(db, actor, fields = {}) {
         ctx.account_id || null,
         title,
         amount.value,
-        str(fields.services_summary, 2000) || null,
+        str(fields.services_summary, 2000) || (extractedItems ? extractedItems.map((it) => `${it.quantity}× ${it.description}`).join('; ') : null),
         proposalDate.value || getDateKeyInTz(nowIso, BUSINESS_TZ),
         validUntil.value || null,
         status,
         str(fields.notes, 2000) || null,
         status === 'sent' ? nowIso : null,
         ['accepted', 'rejected', 'expired'].includes(status) ? nowIso : null,
+        versionNumber,
+        parentId,
+        lineItemsJson,
+        terms,
+        customerResponse,
+        str(fields.customer_feedback, 2000) || null,
+        idempotencyKey,
         actor?.user_id || null,
         actor?.full_name || 'System',
         nowIso,
         nowIso
       );
     await logActivity(tx, {
-      subject: `Proposal created (${PROPOSAL_STATUS_LABELS[status]}): ${title} ($${amount.value.toLocaleString('en-US')})`,
+      subject: `Proposal v${versionNumber} created (${PROPOSAL_STATUS_LABELS[status]}): ${title} ($${amount.value.toLocaleString('en-US')})`,
       body: str(fields.services_summary, 1000) || null,
       ctx,
       actor,
@@ -1434,18 +1555,61 @@ export async function createProposal(db, actor, fields = {}) {
         await recordLeadMilestone(tx, inq, 'qualified', nowIso);
         await recordLeadMilestone(tx, inq, 'proposal_sent', nowIso);
       }
+      if (ctx.opportunity_id) {
+        const opp = await tx.prepare('SELECT stage FROM crm_opportunities WHERE opportunity_id = ?').get(ctx.opportunity_id);
+        if (opp && opp.stage === 'qualified') {
+          await tx.prepare(`UPDATE crm_opportunities SET stage = 'proposal_sent', version = version + 1, updated_at = ? WHERE opportunity_id = ?`).run(nowIso, ctx.opportunity_id);
+          await recordStageChange(tx, { entityType: 'opportunity', entityId: ctx.opportunity_id, from: 'qualified', to: 'proposal_sent', actor, note: `Proposal v${versionNumber} sent: ${title}` });
+        }
+      }
     }
   });
-  return { ok: true, proposal_id: proposalId, ctx, message: `Proposal "${title}" saved as ${PROPOSAL_STATUS_LABELS[status]}.` };
+  if (duplicateResult) return duplicateResult;
+  return { ok: true, proposal_id: proposalId, version_number: versionNumber, ctx, message: `Proposal v${versionNumber} "${title}" saved as ${PROPOSAL_STATUS_LABELS[status]}.` };
 }
 
-export async function updateProposal(db, actor, proposalId, fields = {}) {
+export async function reviseProposal(db, actor, parentProposalId, fields = {}, opts = {}) {
+  const parent = await db.prepare('SELECT * FROM crm_proposals WHERE proposal_id = ?').get(parentProposalId);
+  if (!parent) return fail(404, 'Original proposal not found.');
+  const requestedStatus = fields.status && ['draft', 'pending_approval', 'sent'].includes(fields.status) ? fields.status : 'draft';
+  if (requestedStatus === 'sent' && opts.canApprove === false) {
+    return fail(403, 'Sending a revised proposal directly requires a CRM manager or administrator. Save it as Draft or Pending Approval instead.');
+  }
+  return createProposal(db, actor, {
+    inquiry_id: parent.inquiry_id,
+    opportunity_id: parent.opportunity_id,
+    account_id: parent.account_id,
+    parent_proposal_id: parent.proposal_id,
+    title: fields.title || parent.title,
+    amount: fields.amount !== undefined && String(fields.amount).trim() !== '' ? fields.amount : parent.amount,
+    services_summary: fields.services_summary !== undefined ? fields.services_summary : parent.services_summary,
+    proposal_date: fields.proposal_date || '',
+    valid_until: fields.valid_until !== undefined ? fields.valid_until : parent.valid_until,
+    terms_and_conditions: fields.terms_and_conditions !== undefined ? fields.terms_and_conditions : parent.terms_and_conditions,
+    line_items_json: fields.line_items_json !== undefined ? fields.line_items_json : (fields.item_desc_1 ? undefined : parent.line_items_json),
+    ...fields,
+    status: requestedStatus,
+  });
+}
+
+export async function updateProposal(db, actor, proposalId, fields = {}, opts = {}) {
   return db.transaction(async (tx) => {
     const existing = await tx.prepare('SELECT * FROM crm_proposals WHERE proposal_id = ?').get(proposalId);
     if (!existing) return fail(404, 'Proposal not found.');
+    // Accepted proposals are immutable; create a revised proposal version instead.
+    if (existing.status === 'accepted') {
+      return fail(409, 'Accepted proposals cannot be modified. Create a revised proposal version instead.');
+    }
     const nextStatus = fields.status ? String(fields.status) : existing.status;
     if (!PROPOSAL_STATUSES.includes(nextStatus)) return fail(400, 'Invalid proposal status.');
-    const amount = fields.amount !== undefined ? optionalNumber(fields.amount) : { ok: true, value: existing.amount };
+    // Approving a proposal from Pending Approval -> Sent requires a manager/admin approval grant.
+    if (existing.status === 'pending_approval' && ['sent', 'accepted'].includes(nextStatus) && !opts.canApprove) {
+      return fail(403, 'Approving a pending proposal requires a CRM manager or administrator.');
+    }
+    const extractedItems = extractLineItemsFromFields(fields);
+    const amount = fields.amount !== undefined && String(fields.amount).trim() !== ''
+      ? optionalNumber(fields.amount)
+      : (extractedItems && extractedItems.length ? { ok: true, value: Math.round(extractedItems.reduce((s, it) => s + it.total, 0) * 100) / 100 } : { ok: true, value: existing.amount });
     if (!amount.ok || amount.value === null) return fail(400, 'Enter a valid non-negative proposal amount.');
     const title = fields.title !== undefined ? str(fields.title, 200) : existing.title;
     if (!title) return fail(400, 'Proposal title is required.');
@@ -1453,26 +1617,38 @@ export async function updateProposal(db, actor, proposalId, fields = {}) {
     const validUntil = fields.valid_until !== undefined ? validDateOnly(fields.valid_until) : { ok: true, value: existing.valid_until };
     if (!proposalDate.ok || !validUntil.ok) return fail(400, 'Enter valid proposal and expiry dates.');
     if (proposalDate.value && validUntil.value && validUntil.value < proposalDate.value) return fail(400, 'Expiry date must be on or after the proposal date.');
+    let customerResponse = fields.customer_response !== undefined ? String(fields.customer_response || '') || null : existing.customer_response || null;
+    if (customerResponse && !PROPOSAL_RESPONSES[customerResponse]) return fail(400, 'Invalid customer response value.');
+    // Default awaiting_response when marking a proposal Sent without an explicit response yet.
+    if (nextStatus === 'sent' && !customerResponse) customerResponse = 'awaiting_response';
+    const customerFeedback = fields.customer_feedback !== undefined ? str(fields.customer_feedback, 2000) || null : existing.customer_feedback || null;
+    const terms = fields.terms_and_conditions !== undefined ? str(fields.terms_and_conditions, 4000) || null : existing.terms_and_conditions || null;
+    const lineItemsJson = extractedItems !== null ? JSON.stringify(extractedItems) : existing.line_items_json || null;
     const nowIso = new Date().toISOString();
     const sentAt = existing.sent_at || (nextStatus === 'sent' ? nowIso : null);
-    const respondedAt = existing.responded_at || (['accepted', 'rejected', 'expired'].includes(nextStatus) ? nowIso : null);
+    const respondedAt = existing.responded_at || (['accepted', 'rejected', 'expired'].includes(nextStatus) || (customerResponse && customerResponse !== 'awaiting_response') ? nowIso : null);
     const servicesSummary = fields.services_summary !== undefined ? str(fields.services_summary, 2000) || null : existing.services_summary;
     const notes = fields.notes !== undefined ? str(fields.notes, 2000) || null : existing.notes;
     await tx
       .prepare(
-        `UPDATE crm_proposals SET title = ?, amount = ?, services_summary = ?, proposal_date = ?, valid_until = ?, status = ?, notes = ?, sent_at = ?, responded_at = ?, updated_at = ?
+        `UPDATE crm_proposals SET title = ?, amount = ?, services_summary = ?, proposal_date = ?, valid_until = ?, status = ?, notes = ?, sent_at = ?, responded_at = ?, line_items_json = ?, terms_and_conditions = ?, customer_response = ?, customer_feedback = ?, updated_at = ?
          WHERE proposal_id = ?`
       )
-      .run(title, amount.value, servicesSummary, proposalDate.value, validUntil.value, nextStatus, notes, sentAt, respondedAt, nowIso, proposalId);
+      .run(title, amount.value, servicesSummary, proposalDate.value, validUntil.value, nextStatus, notes, sentAt, respondedAt, lineItemsJson, terms, customerResponse, customerFeedback, nowIso, proposalId);
     const ctx = { account_id: existing.account_id, inquiry_id: existing.inquiry_id, opportunity_id: existing.opportunity_id };
-    if (nextStatus !== existing.status) {
+    const statusChanged = nextStatus !== existing.status;
+    const respChanged = customerResponse !== (existing.customer_response || null);
+    if (statusChanged || respChanged) {
+      const parts = [];
+      if (statusChanged) parts.push(`status ${PROPOSAL_STATUS_LABELS[existing.status]} → ${PROPOSAL_STATUS_LABELS[nextStatus]}`);
+      if (respChanged && customerResponse) parts.push(`customer response: ${PROPOSAL_RESPONSES[customerResponse]}`);
       await logActivity(tx, {
-        subject: `Proposal status changed: ${PROPOSAL_STATUS_LABELS[existing.status]} → ${PROPOSAL_STATUS_LABELS[nextStatus]} (${title})`,
-        body: notes || null,
+        subject: `Proposal v${existing.version_number || 1} updated: ${parts.join(' · ')} (${title})`,
+        body: customerFeedback || notes || null,
         ctx,
         actor,
       });
-      if (nextStatus === 'sent' && existing.inquiry_id) {
+      if (statusChanged && nextStatus === 'sent' && existing.inquiry_id) {
         const inq = await tx.prepare('SELECT * FROM inquiries WHERE inquiry_id = ?').get(existing.inquiry_id);
         if (inq) {
           await recordLeadMilestone(tx, inq, 'qualified', nowIso);
@@ -1482,21 +1658,30 @@ export async function updateProposal(db, actor, proposalId, fields = {}) {
           const opp = await tx.prepare('SELECT stage FROM crm_opportunities WHERE opportunity_id = ?').get(existing.opportunity_id);
           if (opp && opp.stage === 'qualified') {
             await tx.prepare(`UPDATE crm_opportunities SET stage = 'proposal_sent', version = version + 1, updated_at = ? WHERE opportunity_id = ?`).run(nowIso, existing.opportunity_id);
-            await recordStageChange(tx, { entityType: 'opportunity', entityId: existing.opportunity_id, from: 'qualified', to: 'proposal_sent', actor, note: `Proposal sent: ${title}` });
+            await recordStageChange(tx, { entityType: 'opportunity', entityId: existing.opportunity_id, from: 'qualified', to: 'proposal_sent', actor, note: `Proposal v${existing.version_number || 1} sent: ${title}` });
           }
         }
       }
     }
-    return { ok: true, proposal_id: proposalId, ctx, status: nextStatus, message: `Proposal updated (${PROPOSAL_STATUS_LABELS[nextStatus]}).` };
+    return { ok: true, proposal_id: proposalId, ctx, status: nextStatus, customer_response: customerResponse, message: `Proposal updated (${PROPOSAL_STATUS_LABELS[nextStatus]}${customerResponse ? ` · ${PROPOSAL_RESPONSES[customerResponse]}` : ''}).` };
   });
 }
 
 // ------------------------------------------------------------------
 // Service Handovers (keeps sales & operations separate; no fake projects created)
 // ------------------------------------------------------------------
-export async function listHandovers(db, { status = '' } = {}) {
-  const where = status && HANDOVER_STATUSES.includes(status) ? 'WHERE h.status = ?' : '';
-  const params = where ? [status] : [];
+export async function listHandovers(db, { status = '', ownerUserId = null } = {}) {
+  const where = [];
+  const params = [];
+  if (status && HANDOVER_STATUSES.includes(status)) {
+    where.push('h.status = ?');
+    params.push(status);
+  }
+  if (ownerUserId) {
+    where.push(`(o.owner_user_id = ? OR (o.owner_user_id IS NULL AND EXISTS (SELECT 1 FROM inquiries i WHERE i.inquiry_id = h.inquiry_id AND i.owner_user_id = ?)))`);
+    params.push(ownerUserId, ownerUserId);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   return db
     .prepare(
       `SELECT h.*, a.organization_name AS org_name, o.name AS opp_name, o.stage AS opp_stage, u.full_name AS ops_name
@@ -1504,7 +1689,7 @@ export async function listHandovers(db, { status = '' } = {}) {
        LEFT JOIN accounts a ON a.account_id = h.account_id
        LEFT JOIN crm_opportunities o ON o.opportunity_id = h.opportunity_id
        LEFT JOIN users u ON u.user_id = h.ops_contact_user_id
-       ${where}
+       ${whereSql}
        ORDER BY h.updated_at DESC, h.created_at DESC`
     )
     .all(...params);
@@ -1562,6 +1747,570 @@ export async function saveHandover(db, actor, opportunityId, fields = {}) {
     }
     return { ok: true, message: `Service handover saved (${HANDOVER_STATUS_LABELS[nextStatus]}).` };
   });
+}
+
+// ------------------------------------------------------------------
+// Service Delivery Jobs (post-handover execution; strictly separate from Hiring jobs & sales completion)
+// ------------------------------------------------------------------
+export async function listServiceJobs(db, filter = {}) {
+  const where = [];
+  const params = [];
+  if (filter.status && SERVICE_JOB_STATUSES.includes(filter.status)) {
+    where.push('j.status = ?');
+    params.push(filter.status);
+  }
+  if (filter.opportunity_id) {
+    where.push('j.opportunity_id = ?');
+    params.push(filter.opportunity_id);
+  }
+  if (filter.inquiry_id) {
+    where.push('j.inquiry_id = ?');
+    params.push(filter.inquiry_id);
+  }
+  if (filter.handover_id) {
+    where.push('j.handover_id = ?');
+    params.push(filter.handover_id);
+  }
+  if (filter.assigned_user_id) {
+    where.push('j.assigned_user_id = ?');
+    params.push(filter.assigned_user_id);
+  }
+  if (filter.owner_user_id) {
+    where.push('(o.owner_user_id = ? OR j.assigned_user_id = ?)');
+    params.push(filter.owner_user_id, filter.owner_user_id);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  return db
+    .prepare(
+      `SELECT j.*, a.organization_name AS org_name, o.name AS opp_name, o.stage AS opp_stage, u.full_name AS assignee_name
+       FROM crm_service_jobs j
+       LEFT JOIN accounts a ON a.account_id = j.account_id
+       LEFT JOIN crm_opportunities o ON o.opportunity_id = j.opportunity_id
+       LEFT JOIN users u ON u.user_id = j.assigned_user_id
+       ${whereSql}
+       ORDER BY CASE j.status WHEN 'in_progress' THEN 0 WHEN 'scheduled' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END, j.updated_at DESC, j.created_at DESC`
+    )
+    .all(...params);
+}
+
+export async function getServiceJob(db, serviceJobId) {
+  return db
+    .prepare(
+      `SELECT j.*, a.organization_name AS org_name, o.name AS opp_name, o.stage AS opp_stage, u.full_name AS assignee_name
+       FROM crm_service_jobs j
+       LEFT JOIN accounts a ON a.account_id = j.account_id
+       LEFT JOIN crm_opportunities o ON o.opportunity_id = j.opportunity_id
+       LEFT JOIN users u ON u.user_id = j.assigned_user_id
+       WHERE j.service_job_id = ?`
+    )
+    .get(serviceJobId);
+}
+
+export async function createServiceJob(db, actor, fields = {}) {
+  const title = str(fields.title, 200);
+  if (!title) return fail(400, 'Enter a service job title.');
+  const scheduledDate = validDateOnly(fields.scheduled_date);
+  if (!scheduledDate.ok) return fail(400, 'Scheduled date must be a valid date.');
+  const status = fields.status ? String(fields.status) : 'scheduled';
+  if (!SERVICE_JOB_STATUSES.includes(status)) return fail(400, 'Invalid service job status.');
+  return db.transaction(async (tx) => {
+    const handover = fields.handover_id
+      ? await tx.prepare('SELECT * FROM crm_handovers WHERE handover_id = ?').get(fields.handover_id)
+      : (fields.opportunity_id ? await tx.prepare('SELECT * FROM crm_handovers WHERE opportunity_id = ?').get(fields.opportunity_id) : null);
+    const oppId = fields.opportunity_id || handover?.opportunity_id || null;
+    const opp = oppId ? await tx.prepare('SELECT * FROM crm_opportunities WHERE opportunity_id = ?').get(oppId) : null;
+    if (!opp && !handover) return fail(404, 'Link the service job to a won opportunity or service handover.');
+    if (!handover && opp?.stage !== 'closed_won') {
+      return fail(409, 'Service jobs can only be created after a deal is Won or handed over to Operations.');
+    }
+    let assignedUser = null;
+    if (fields.assigned_user_id !== undefined && String(fields.assigned_user_id).trim() !== '') {
+      const res = await resolveAssignee(tx, fields.assigned_user_id, 'service');
+      if (!res.ok) return fail(400, 'Select an active operations/service staff member.');
+      assignedUser = res.user;
+    }
+    const nowIso = new Date().toISOString();
+    const serviceJobId = generateUuid();
+    const scopeSummary = str(fields.scope_summary, 2000) || handover?.agreed_services || (opp ? serviceLabel(opp.service_family) : null);
+    const propertyLocation = str(fields.property_location, 500) || handover?.property_location || null;
+    const progressNotes = str(fields.progress_notes, 2000) || null;
+    await tx
+      .prepare(
+        `INSERT INTO crm_service_jobs (service_job_id, handover_id, opportunity_id, inquiry_id, account_id, property_id, title, scope_summary, property_location, assigned_user_id, assigned_user_name, scheduled_date, status, progress_notes, completion_note, completed_at, completed_by, completed_by_name, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        serviceJobId,
+        handover?.handover_id || null,
+        opp?.opportunity_id || handover?.opportunity_id || null,
+        opp?.inquiry_id || handover?.inquiry_id || null,
+        opp?.account_id || handover?.account_id || null,
+        opp?.property_id || handover?.property_id || null,
+        title,
+        scopeSummary,
+        propertyLocation,
+        assignedUser?.user_id || null,
+        assignedUser?.full_name || null,
+        scheduledDate.value,
+        status,
+        progressNotes,
+        status === 'completed' ? str(fields.completion_note, 2000) || null : null,
+        status === 'completed' ? nowIso : null,
+        status === 'completed' ? actor?.user_id || null : null,
+        status === 'completed' ? actor?.full_name || 'System' : null,
+        actor?.user_id || null,
+        nowIso,
+        nowIso
+      );
+    // Keep handover status synchronized to Handed Over when execution starts (never changes sales deal status).
+    if (handover && handover.status === 'pending') {
+      await tx.prepare(`UPDATE crm_handovers SET status = 'acknowledged', updated_at = ? WHERE handover_id = ?`).run(nowIso, handover.handover_id);
+    }
+    const ctx = {
+      account_id: opp?.account_id || handover?.account_id || null,
+      contact_id: opp?.contact_id || null,
+      property_id: opp?.property_id || handover?.property_id || null,
+      inquiry_id: opp?.inquiry_id || handover?.inquiry_id || null,
+      opportunity_id: opp?.opportunity_id || handover?.opportunity_id || null,
+    };
+    await logActivity(tx, {
+      subject: `Service job created (${SERVICE_JOB_STATUS_LABELS[status]}): ${title}`,
+      body: [assignedUser ? `Assigned to ${assignedUser.full_name}` : null, scheduledDate.value ? `Scheduled ${scheduledDate.value}` : null, scopeSummary].filter(Boolean).join(' · ') || null,
+      ctx,
+      actor,
+    });
+    if (assignedUser && assignedUser.user_id !== actor?.user_id) {
+      await notifyUsers(tx, [assignedUser.user_id], {
+        type: 'service_job_assigned',
+        title: `Service job assigned: ${title}`,
+        body: propertyLocation || scopeSummary || '',
+        link: opp?.opportunity_id ? `/admin/crm/opportunities/${opp.opportunity_id}#service-delivery` : '/admin/crm/service-jobs',
+        dedupeKey: `service_job:${serviceJobId}:${assignedUser.user_id}`,
+      });
+    }
+    return { ok: true, service_job_id: serviceJobId, message: `Service job "${title}" created (${SERVICE_JOB_STATUS_LABELS[status]}).` };
+  });
+}
+
+export async function updateServiceJob(db, actor, serviceJobId, fields = {}) {
+  return db.transaction(async (tx) => {
+    const existing = await tx.prepare('SELECT * FROM crm_service_jobs WHERE service_job_id = ?').get(serviceJobId);
+    if (!existing) return fail(404, 'Service job not found.');
+    const nextStatus = fields.status ? String(fields.status) : existing.status;
+    if (!SERVICE_JOB_STATUSES.includes(nextStatus)) return fail(400, 'Invalid service job status.');
+    const scheduledDate = fields.scheduled_date !== undefined ? validDateOnly(fields.scheduled_date) : { ok: true, value: existing.scheduled_date };
+    if (!scheduledDate.ok) return fail(400, 'Scheduled date must be a valid date.');
+    let assignedUserId = existing.assigned_user_id;
+    let assignedUserName = existing.assigned_user_name;
+    if (fields.assigned_user_id !== undefined) {
+      const res = await resolveAssignee(tx, fields.assigned_user_id, 'service');
+      if (!res.ok) return fail(400, 'Select an active operations/service staff member.');
+      assignedUserId = res.user?.user_id || null;
+      assignedUserName = res.user?.full_name || null;
+    }
+    const title = fields.title !== undefined ? str(fields.title, 200) : existing.title;
+    if (!title) return fail(400, 'Service job title is required.');
+    const scopeSummary = fields.scope_summary !== undefined ? str(fields.scope_summary, 2000) || null : existing.scope_summary;
+    const progressNotes = fields.progress_notes !== undefined ? str(fields.progress_notes, 2000) || null : existing.progress_notes;
+    const completionNote = fields.completion_note !== undefined ? str(fields.completion_note, 2000) || null : existing.completion_note;
+    if (nextStatus === 'completed' && !completionNote) {
+      return fail(400, 'Add a brief completion note before marking the service job Completed.');
+    }
+    const nowIso = new Date().toISOString();
+    const completedAt = nextStatus === 'completed' ? (existing.completed_at || nowIso) : null;
+    const completedBy = nextStatus === 'completed' ? (existing.completed_by || actor?.user_id || null) : null;
+    const completedByName = nextStatus === 'completed' ? (existing.completed_by_name || actor?.full_name || 'System') : null;
+    await tx
+      .prepare(
+        `UPDATE crm_service_jobs SET title = ?, scope_summary = ?, assigned_user_id = ?, assigned_user_name = ?, scheduled_date = ?, status = ?, progress_notes = ?, completion_note = ?, completed_at = ?, completed_by = ?, completed_by_name = ?, updated_at = ?
+         WHERE service_job_id = ?`
+      )
+      .run(title, scopeSummary, assignedUserId, assignedUserName, scheduledDate.value, nextStatus, progressNotes, completionNote, completedAt, completedBy, completedByName, nowIso, serviceJobId);
+    if (nextStatus === 'completed' && existing.handover_id) {
+      await tx.prepare(`UPDATE crm_handovers SET status = 'completed', updated_at = ? WHERE handover_id = ?`).run(nowIso, existing.handover_id);
+    }
+    const ctx = { account_id: existing.account_id, property_id: existing.property_id, inquiry_id: existing.inquiry_id, opportunity_id: existing.opportunity_id };
+    if (nextStatus !== existing.status || progressNotes !== existing.progress_notes || assignedUserId !== existing.assigned_user_id) {
+      await logActivity(tx, {
+        subject: `Service job updated (${SERVICE_JOB_STATUS_LABELS[nextStatus]}): ${title}`,
+        body: nextStatus === 'completed' ? completionNote : progressNotes || null,
+        ctx,
+        actor,
+      });
+    }
+    if (assignedUserId && assignedUserId !== existing.assigned_user_id && assignedUserId !== actor?.user_id) {
+      await notifyUsers(tx, [assignedUserId], {
+        type: 'service_job_assigned',
+        title: `Service job assigned: ${title}`,
+        body: existing.property_location || scopeSummary || '',
+        link: existing.opportunity_id ? `/admin/crm/opportunities/${existing.opportunity_id}#service-delivery` : '/admin/crm/service-jobs',
+        dedupeKey: `service_job:${serviceJobId}:${assignedUserId}:${nowIso}`,
+      });
+    }
+    return { ok: true, service_job_id: serviceJobId, status: nextStatus, message: `Service job updated (${SERVICE_JOB_STATUS_LABELS[nextStatus]}).` };
+  });
+}
+
+// ------------------------------------------------------------------
+// Shared Lead Requirements & 13-Step Guided Workflow Engine
+// ------------------------------------------------------------------
+export function computeLeadRequirements(lead, payload = {}) {
+  const serviceText = serviceLabel(lead?.service_family);
+  const propType = String(payload?.property_type || lead?.prop_type || '').trim();
+  const propertyDetails = String(payload?.property_details || lead?.prop_label || lead?.prop_loc || payload?.property_city_or_zip || '').trim();
+  const siteCountRaw = payload?.site_count !== undefined && payload?.site_count !== '' ? String(payload.site_count).trim() : '';
+  const siteCount = siteCountRaw
+    ? `${siteCountRaw} ${siteCountRaw === '1' ? 'site' : 'sites'}`
+    : (payload?.multiple_properties ? 'Multiple sites (count not specified)' : '');
+  const urgency = String(payload?.desired_timing || payload?.urgency || '').trim();
+  const budget = String(payload?.budget || '').trim();
+  const description = String(payload?.description || '').trim();
+  const missing = [];
+  if (!propType) missing.push('Property type');
+  if (!propertyDetails) missing.push('Property address / details');
+  if (!siteCount) missing.push('Number of sites');
+  if (!urgency) missing.push('Urgency');
+  if (!description) missing.push('Additional requirements');
+  return { serviceText, propType, propertyDetails, siteCount, urgency, budget, description, missing };
+}
+
+/**
+ * Pure 13-step guided workflow calculator shared by Lead Detail and Opportunity Detail.
+ * Strictly separates Proposal Status, Opportunity Stage, Follow-up Status, and Service Job Status.
+ * Never advances a step merely because a button was clicked; derives state from real persisted records.
+ */
+export function computeGuidedWorkflow({
+  lead = null,
+  payload = {},
+  opportunity = null,
+  proposals = [],
+  tasks = [],
+  activities = [],
+  handover = null,
+  serviceJobs = [],
+  perms = {},
+  canProposal = false,
+  canCreateOpp = false,
+  canLogActivity = false,
+  canScheduleFollowUp = false,
+  canHandover = false,
+  canServiceJob = false,
+  onOpportunityPage = false,
+} = {}) {
+  const kind = lead?.inquiry_kind || 'new_business';
+  const reqs = lead ? computeLeadRequirements(lead, payload) : { missing: [] };
+  const ownerId = lead ? lead.owner_user_id : opportunity?.owner_user_id;
+  const isAssigned = Boolean(ownerId);
+  const contactActs = (activities || []).filter((a) => ['call', 'email', 'meeting'].includes(a.activity_type) || Boolean(a.outcome));
+  const latestContact = contactActs[0] || null;
+  const hasAnyContact = Boolean(lead?.contacted_at) || contactActs.length > 0;
+  const needsCallbackFollowUp = Boolean(
+    latestContact && ['no_answer', 'call_back_requested'].includes(latestContact.outcome) &&
+    !contactActs.some((a) => ['connected', 'email_sent', 'meeting'].includes(a.outcome || a.activity_type))
+  );
+  const openTasks = (tasks || []).filter((t) => t.status === 'open');
+  const overdueTasks = openTasks.filter((t) => t.due_at && t.due_at < new Date().toISOString());
+  const isDisqualified = lead?.status === 'disqualified';
+  const isQualified = Boolean(opportunity) || lead?.status === 'qualified' || ['proposal_sent', 'negotiation', 'closed_won', 'closed_lost'].includes(lead?.status);
+  const hasOpp = Boolean(opportunity);
+  const sortedProposals = [...(proposals || [])].sort((a, b) => Number(b.version_number || 1) - Number(a.version_number || 1) || String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+  const latestProp = sortedProposals[0] || null;
+  const hasDraftProp = sortedProposals.some((p) => p.status === 'draft');
+  const hasPendingApprovalProp = sortedProposals.some((p) => p.status === 'pending_approval');
+  const sentProps = sortedProposals.filter((p) => ['sent', 'viewed', 'accepted', 'rejected', 'expired'].includes(p.status));
+  const hasSentProp = sentProps.length > 0 || ['proposal_sent', 'negotiation', 'closed_won', 'closed_lost'].includes(opportunity?.stage);
+  const changesRequestedProp = latestProp && latestProp.customer_response === 'changes_requested';
+  const hasCustomerResponse = sentProps.some((p) => p.customer_response && p.customer_response !== 'awaiting_response');
+  const inNegotiation = opportunity?.stage === 'negotiation' || Boolean(opportunity?.negotiation_notes);
+  const isWon = opportunity?.stage === 'closed_won';
+  const isLost = opportunity?.stage === 'closed_lost' || isDisqualified;
+  const isConverted = Boolean(opportunity?.converted_at) || isWon;
+  const handoverDone = Boolean(handover && ['acknowledged', 'completed'].includes(handover.status));
+  const hasJob = (serviceJobs || []).length > 0;
+  const activeJobs = (serviceJobs || []).filter((j) => ['scheduled', 'in_progress'].includes(j.status));
+  const completedJobs = (serviceJobs || []).filter((j) => j.status === 'completed');
+  const serviceCompleted = completedJobs.length > 0 && activeJobs.length === 0;
+
+  const oppHref = opportunity ? `/admin/crm/opportunities/${opportunity.opportunity_id}` : '#lead-create-opportunity';
+  const anchor = (leadId, oppId) => (onOpportunityPage ? oppId : leadId);
+
+  const steps = [
+    { id: 1, key: 'received', label: 'Lead Received', done: true },
+    { id: 2, key: 'assign', label: 'Assign Lead', done: isAssigned },
+    { id: 3, key: 'contact', label: 'Contact Customer', done: hasAnyContact && !needsCallbackFollowUp },
+    { id: 4, key: 'requirements', label: 'Verify Requirements', done: lead ? reqs.missing.length === 0 : hasOpp },
+    { id: 5, key: 'qualify', label: 'Qualify Lead', done: isQualified },
+    { id: 6, key: 'opportunity', label: 'Create Opportunity', done: hasOpp },
+    { id: 7, key: 'proposal', label: 'Send Proposal', done: hasSentProp },
+    { id: 8, key: 'response', label: 'Customer Response', done: isWon || isLost || (hasCustomerResponse && !changesRequestedProp) },
+    { id: 9, key: 'negotiation', label: 'Negotiation', conditional: true, done: inNegotiation || isWon },
+    { id: 10, key: 'outcome', label: 'Deal Outcome', done: isWon || isLost },
+    { id: 11, key: 'convert', label: 'Customer Conversion', done: isConverted },
+    { id: 12, key: 'handover', label: 'Service Handover', done: handoverDone || hasJob },
+    { id: 13, key: 'delivery', label: 'Service Completed', done: serviceCompleted },
+  ];
+
+  // Determine the single active step & structured Next Best Action answering all 4 questions.
+  let currentStepId = 13;
+  let nba = null;
+
+  if (!isAssigned) {
+    currentStepId = 2;
+    nba = {
+      currentStep: 'Step 2 — Assign Lead',
+      whatToDo: 'Assign an active employee who will own this lead and handle customer contact.',
+      primaryLabel: perms.assignAny || perms.takeIt ? 'Assign Lead' : '',
+      primaryHref: onOpportunityPage ? '#opd-owner' : '#lead-owner-card',
+      afterCompletion: 'Next step: Contact Customer.',
+    };
+  } else if (isLost) {
+    currentStepId = 10;
+    nba = {
+      currentStep: 'Step 10 — Deal Closed (Lost)',
+      whatToDo: opportunity?.lost_reason
+        ? `Closed as Lost. Recorded reason: ${opportunity.lost_reason_detail || opportunity.lost_reason}.`
+        : 'Lead was disqualified. History is preserved.',
+      primaryLabel: opportunity && !onOpportunityPage && perms.oppLink ? 'View Opportunity' : '',
+      primaryHref: oppHref,
+      afterCompletion: 'An authorized manager can reopen the deal if requirements resume.',
+      tone: 'closed',
+    };
+  } else if (serviceCompleted) {
+    currentStepId = 13;
+    nba = {
+      currentStep: 'Step 13 — Service Completed',
+      whatToDo: 'All linked service delivery jobs are marked Completed. Sales and delivery history are preserved.',
+      primaryLabel: 'View Service Jobs',
+      primaryHref: '/admin/crm/service-jobs',
+      afterCompletion: 'Workflow complete.',
+      tone: 'done',
+    };
+  } else if (hasJob) {
+    currentStepId = 13;
+    const job = activeJobs[0] || serviceJobs[0];
+    nba = {
+      currentStep: 'Step 13 — Service Delivery',
+      whatToDo: `${activeJobs.length} active service job(s) in progress (${job.title}). Record progress updates and mark Completed once work finishes.`,
+      primaryLabel: canServiceJob ? 'Update Service Job' : 'View Service Jobs',
+      primaryHref: onOpportunityPage ? '#service-delivery' : `${oppHref}#service-delivery`,
+      afterCompletion: 'Final state: Service Completed.',
+    };
+  } else if (isWon && !handoverDone) {
+    currentStepId = 12;
+    nba = {
+      currentStep: 'Step 12 — Service Handover',
+      whatToDo: 'Customer is converted. Assign an Operations contact and confirm agreed services, property details, and special instructions.',
+      primaryLabel: canHandover || !onOpportunityPage ? 'Complete Service Handover' : '',
+      primaryHref: onOpportunityPage ? '#service-handover' : `${oppHref}#service-handover`,
+      afterCompletion: 'Next step: Start Service Delivery (create & assign service job).',
+    };
+  } else if (isWon && handoverDone) {
+    currentStepId = 13;
+    nba = {
+      currentStep: 'Step 13 — Start Service Delivery',
+      whatToDo: 'Handover is acknowledged by Operations. Create a service delivery job, assign service staff, and schedule the work.',
+      primaryLabel: canServiceJob || !onOpportunityPage ? 'Start Service Delivery' : 'View Service Jobs',
+      primaryHref: onOpportunityPage ? '#service-delivery' : `${oppHref}#service-delivery`,
+      afterCompletion: 'Next step: Track job progress until Service Completed.',
+    };
+  } else if (hasOpp && changesRequestedProp) {
+    currentStepId = 8;
+    nba = {
+      currentStep: 'Step 8 — Create Revised Proposal',
+      whatToDo: `Customer requested changes on proposal v${latestProp.version_number || 1}${latestProp.customer_feedback ? `: "${latestProp.customer_feedback}"` : '.'}`,
+      primaryLabel: canProposal ? 'Create Revised Proposal' : '',
+      primaryHref: anchor('#lead-proposals', '#proposals'),
+      afterCompletion: 'Next step: Send the revised proposal while preserving version history.',
+    };
+  } else if (opportunity?.stage === 'negotiation') {
+    currentStepId = 9;
+    nba = {
+      currentStep: 'Step 9 — Negotiation & Deal Outcome',
+      whatToDo: 'Record agreed pricing/scope terms, send a revised proposal if needed, then record final Won confirmation or Lost reason.',
+      primaryLabel: onOpportunityPage ? 'Update Deal Outcome' : 'Open Opportunity',
+      primaryHref: onOpportunityPage ? '#opp-update-card' : oppHref,
+      afterCompletion: 'If Won: Customer Conversion & Service Handover start automatically.',
+    };
+  } else if (hasOpp && hasPendingApprovalProp) {
+    currentStepId = 7;
+    nba = {
+      currentStep: 'Step 7 — Proposal Pending Approval',
+      whatToDo: 'Review the pending proposal details and pricing, then mark it Sent once approved and delivered to the customer.',
+      primaryLabel: canProposal ? 'Review Proposal' : '',
+      primaryHref: anchor('#lead-proposals', '#proposals'),
+      afterCompletion: 'Next step: Track Customer Response.',
+    };
+  } else if (hasOpp && hasDraftProp && !hasSentProp) {
+    currentStepId = 7;
+    nba = {
+      currentStep: 'Step 7 — Send Proposal',
+      whatToDo: `Draft proposal v${latestProp?.version_number || 1} is ready. Review line items, terms, and validity, then mark it Sent once delivered.`,
+      primaryLabel: canProposal ? 'Review Draft Proposal' : '',
+      primaryHref: anchor('#lead-proposals', '#proposals'),
+      afterCompletion: 'Next step: Track Customer Response & schedule follow-up.',
+    };
+  } else if (hasOpp && !hasSentProp) {
+    currentStepId = 7;
+    nba = {
+      currentStep: 'Step 7 — Create Proposal',
+      whatToDo: 'Opportunity is created. Add service items, quantities, pricing, terms, and validity date.',
+      primaryLabel: canProposal ? 'Create Proposal' : '',
+      primaryHref: anchor('#lead-create-proposal', '#opp-create-proposal'),
+      afterCompletion: 'Next step: Send Proposal to the customer.',
+    };
+  } else if (hasSentProp && !hasCustomerResponse) {
+    currentStepId = 8;
+    nba = {
+      currentStep: 'Step 8 — Track Customer Response',
+      whatToDo: openTasks.length
+        ? `Proposal sent. Record the customer response (Interested, Changes Requested, Accepted, or Rejected). ${overdueTasks.length ? `${overdueTasks.length} overdue follow-up(s) need attention.` : ''}`
+        : 'Proposal sent and awaiting response. Record customer feedback or schedule a follow-up reminder.',
+      primaryLabel: canScheduleFollowUp && !openTasks.length ? 'Schedule Follow-up' : 'Record Customer Response',
+      primaryHref: canScheduleFollowUp && !openTasks.length ? anchor('#lead-schedule-followup', '#opp-schedule-followup') : anchor('#lead-proposals', '#proposals'),
+      afterCompletion: 'Next step: Negotiation (if needed) or Deal Outcome (Won / Lost).',
+    };
+  } else if (hasOpp && hasCustomerResponse) {
+    currentStepId = 10;
+    nba = {
+      currentStep: 'Step 10 — Record Deal Outcome',
+      whatToDo: latestProp?.customer_response === 'accepted'
+        ? 'Customer indicated acceptance. Confirm acceptance evidence and final deal value to mark the deal Won.'
+        : 'Move to Negotiation to finalize terms, or record final Won / Lost outcome.',
+      primaryLabel: onOpportunityPage ? 'Update Deal Outcome' : 'Open Opportunity',
+      primaryHref: onOpportunityPage ? '#opp-update-card' : oppHref,
+      afterCompletion: 'If Won: Customer Conversion → Service Handover → Service Delivery.',
+    };
+  } else if (isQualified && !hasOpp && kind === 'new_business') {
+    currentStepId = 6;
+    nba = {
+      currentStep: 'Step 6 — Create Opportunity',
+      whatToDo: 'Lead is qualified. Enter deal name, estimated value, and expected closing date to enter the sales pipeline.',
+      primaryLabel: canCreateOpp ? 'Create Opportunity' : '',
+      primaryHref: '#lead-create-opportunity',
+      afterCompletion: 'Next step: Create and Send Proposal.',
+    };
+  } else if (!hasAnyContact) {
+    currentStepId = 3;
+    nba = {
+      currentStep: 'Step 3 — Contact Customer',
+      whatToDo: 'Call or email the customer, then record the contact outcome and discussion summary in the timeline.',
+      primaryLabel: canLogActivity ? 'Record Contact' : (lead?.contact_phone ? 'Call Customer' : lead?.contact_email ? 'Email Customer' : ''),
+      primaryHref: canLogActivity ? '#lead-record-activity' : (lead?.contact_phone ? `tel:${lead.contact_phone}` : lead?.contact_email ? `mailto:${lead.contact_email}` : ''),
+      afterCompletion: 'Next step: Verify Requirements (or Schedule Follow-up if No Answer).',
+    };
+  } else if (needsCallbackFollowUp) {
+    currentStepId = 3;
+    nba = {
+      currentStep: 'Step 3 — Schedule Follow-up',
+      whatToDo: `Last contact outcome was "${CONTACT_OUTCOMES[latestContact.outcome] || latestContact.outcome}". Schedule your next outreach attempt.`,
+      primaryLabel: canScheduleFollowUp ? 'Schedule Follow-up' : 'Record Contact',
+      primaryHref: canScheduleFollowUp ? '#lead-schedule-followup' : '#lead-record-activity',
+      afterCompletion: 'Next step: Once connected, Verify Customer Requirements.',
+    };
+  } else if (reqs.missing.length > 0) {
+    currentStepId = 4;
+    nba = {
+      currentStep: 'Step 4 — Verify Requirements',
+      whatToDo: `Complete the missing required details: ${reqs.missing.join(', ')}. Do not assume budget or scope.`,
+      primaryLabel: perms.edit ? 'Complete Requirements' : '',
+      primaryHref: '#lead-update-requirements',
+      afterCompletion: 'Next step: Qualify Lead.',
+    };
+  } else if (kind === 'new_business' && !isQualified) {
+    currentStepId = 5;
+    nba = {
+      currentStep: 'Step 5 — Qualify Lead',
+      whatToDo: 'Requirements are verified. Confirm whether this lead is a good fit and set status to Qualified (or Disqualified with a reason).',
+      primaryLabel: perms.edit ? 'Qualify Lead' : '',
+      primaryHref: '#lead-owner-card',
+      afterCompletion: 'Next step: Create Opportunity.',
+    };
+  } else if (kind === 'existing_service' && lead?.status !== 'resolved') {
+    currentStepId = 13;
+    nba = {
+      currentStep: 'Resolve Service Request',
+      whatToDo: 'Coordinate the requested maintenance work and mark this service request Resolved once completed.',
+      primaryLabel: perms.edit ? 'Update Status' : '',
+      primaryHref: '#lead-owner-card',
+      afterCompletion: 'Service request will be closed with full history preserved.',
+    };
+  }
+
+  const annotatedSteps = steps.map((st) => ({
+    ...st,
+    state: st.done
+      ? 'completed'
+      : st.id === currentStepId
+        ? 'current'
+        : st.conditional
+          ? 'conditional'
+          : 'upcoming',
+  }));
+  const completedCount = annotatedSteps.filter((s) => s.state === 'completed').length;
+  const progressPct = Math.round((completedCount / annotatedSteps.length) * 100);
+
+  return {
+    steps: annotatedSteps,
+    currentStepId,
+    completedCount,
+    totalSteps: annotatedSteps.length,
+    progressPct,
+    overdueCount: overdueTasks.length,
+    nba,
+  };
+}
+
+/** Phase 6 — Admin Control overview across all 11 workflow stages from real DB counts. */
+export async function getAdminWorkflowSummary(db) {
+  const nowIso = new Date().toISOString();
+  const todayBounds = tzDayBoundsToUtc(getDateKeyInTz(nowIso, ADMIN_DISPLAY_TZ), ADMIN_DISPLAY_TZ);
+  const c = async (sql, params = []) => Number((await db.prepare(sql).get(...params))?.c || 0);
+  const openPh = OPEN_LEAD_STATUSES.map(() => '?').join(', ');
+  const [
+    unassignedLeads,
+    awaitingContact,
+    openLeadsPayload,
+    oppsInProgress,
+    proposalsAwaiting,
+    followUpsDueToday,
+    followUpsOverdue,
+    negotiations,
+    wonDeals,
+    lostDeals,
+    pendingHandovers,
+    jobsInProgress,
+    completedServices,
+  ] = await Promise.all([
+    c(`SELECT COUNT(*) AS c FROM inquiries WHERE owner_user_id IS NULL AND status IN (${openPh}) AND classification IN ('valid', 'existing_service')`, OPEN_LEAD_STATUSES),
+    c(`SELECT COUNT(*) AS c FROM inquiries WHERE owner_user_id IS NOT NULL AND status = 'received' AND contacted_at IS NULL AND classification IN ('valid', 'existing_service')`),
+    db.prepare(`SELECT i.service_family, i.payload_json, p.property_type AS prop_type, p.site_label AS prop_label, p.city_or_zip AS prop_loc FROM inquiries i LEFT JOIN properties p ON p.property_id = i.property_id WHERE i.status IN ('received', 'contacted') AND i.classification = 'valid'`).all(),
+    c(`SELECT COUNT(*) AS c FROM crm_opportunities WHERE stage IN ('qualified', 'proposal_sent', 'negotiation')`),
+    c(`SELECT COUNT(*) AS c FROM crm_proposals WHERE status = 'sent' AND (customer_response IS NULL OR customer_response = 'awaiting_response')`),
+    c(`SELECT COUNT(*) AS c FROM crm_tasks WHERE status = 'open' AND due_at >= ? AND due_at < ?`, [todayBounds.startIso, todayBounds.endIso]),
+    c(`SELECT COUNT(*) AS c FROM crm_tasks WHERE status = 'open' AND due_at < ?`, [nowIso]),
+    c(`SELECT COUNT(*) AS c FROM crm_opportunities WHERE stage = 'negotiation'`),
+    c(`SELECT COUNT(*) AS c FROM crm_opportunities WHERE stage = 'closed_won'`),
+    c(`SELECT COUNT(*) AS c FROM crm_opportunities WHERE stage = 'closed_lost'`),
+    c(`SELECT COUNT(*) AS c FROM crm_handovers WHERE status = 'pending'`),
+    c(`SELECT COUNT(*) AS c FROM crm_service_jobs WHERE status IN ('scheduled', 'in_progress')`),
+    c(`SELECT COUNT(*) AS c FROM crm_service_jobs WHERE status = 'completed'`),
+  ]);
+  const incompleteRequirements = (openLeadsPayload || []).filter((row) => computeLeadRequirements(row, parsePayload(row)).missing.length > 0).length;
+  return {
+    unassignedLeads,
+    awaitingContact,
+    incompleteRequirements,
+    oppsInProgress,
+    proposalsAwaiting,
+    followUpsDueToday,
+    followUpsOverdue,
+    negotiations,
+    wonDeals,
+    lostDeals,
+    pendingHandovers,
+    jobsInProgress,
+    completedServices,
+  };
 }
 
 // ------------------------------------------------------------------
@@ -2842,10 +3591,10 @@ export async function getMyWork(db, acc, { limit = 6 } = {}) {
       .all(me, nowIso, limit),
     count(`SELECT COUNT(*) AS c FROM crm_tasks t WHERE t.assigned_user_id = ? AND t.status = 'open' AND t.due_at < ?`, [me, nowIso]),
     acc.sales
-      ? db.prepare(`SELECT pr.*, a.organization_name AS org_name FROM crm_proposals pr LEFT JOIN accounts a ON a.account_id = pr.account_id LEFT JOIN inquiries i ON i.inquiry_id = pr.inquiry_id WHERE pr.status = 'sent' AND (pr.created_by = ? OR i.owner_user_id = ?${acc.admin || acc.team ? ' OR 1=1' : ''}) ORDER BY pr.sent_at ASC LIMIT ?`).all(me, me, limit)
+      ? db.prepare(`SELECT pr.*, a.organization_name AS org_name FROM crm_proposals pr LEFT JOIN accounts a ON a.account_id = pr.account_id LEFT JOIN inquiries i ON i.inquiry_id = pr.inquiry_id WHERE pr.status = 'sent' AND (pr.customer_response IS NULL OR pr.customer_response = 'awaiting_response') AND (pr.created_by = ? OR i.owner_user_id = ?${acc.admin || acc.team ? ' OR 1=1' : ''}) ORDER BY pr.sent_at ASC LIMIT ?`).all(me, me, limit)
       : [],
     acc.sales
-      ? count(`SELECT COUNT(*) AS c FROM crm_proposals pr LEFT JOIN inquiries i ON i.inquiry_id = pr.inquiry_id WHERE pr.status = 'sent' AND (pr.created_by = ? OR i.owner_user_id = ?${acc.admin || acc.team ? ' OR 1=1' : ''})`, [me, me])
+      ? count(`SELECT COUNT(*) AS c FROM crm_proposals pr LEFT JOIN inquiries i ON i.inquiry_id = pr.inquiry_id WHERE pr.status = 'sent' AND (pr.customer_response IS NULL OR pr.customer_response = 'awaiting_response') AND (pr.created_by = ? OR i.owner_user_id = ?${acc.admin || acc.team ? ' OR 1=1' : ''})`, [me, me])
       : 0,
     worksLeads ? db.prepare(`${LEAD_SELECT} WHERE i.owner_user_id = ? AND i.classification NOT IN ('spam', 'test') ORDER BY i.updated_at DESC LIMIT ?`).all(me, limit) : [],
     worksLeads ? db.prepare(`${LEAD_SELECT} WHERE i.owner_user_id = ? AND i.status IN (${closedPh}) ORDER BY i.updated_at DESC LIMIT ?`).all(me, 'closed_won', 'closed_lost', 'resolved', limit) : [],

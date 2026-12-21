@@ -260,6 +260,10 @@ export async function detectPgNeedsMigration(runtimePool) {
     await runtimePool.query('SELECT outcome FROM crm_activities LIMIT 1');
     await runtimePool.query('SELECT closed_by, closed_by_name, won_value, converted_at FROM crm_opportunities LIMIT 1');
     await runtimePool.query('SELECT converted_from_inquiry_id, converted_at, final_deal_value FROM accounts LIMIT 1');
+    // Guided CRM workflow (additive table & columns).
+    await runtimePool.query('SELECT service_job_id FROM crm_service_jobs LIMIT 1');
+    await runtimePool.query('SELECT version_number, parent_proposal_id, line_items_json, terms_and_conditions, customer_response, customer_feedback, idempotency_key FROM crm_proposals LIMIT 1');
+    await runtimePool.query('SELECT acceptance_note, negotiation_notes FROM crm_opportunities LIMIT 1');
     // Hiring reviews (additive columns).
     await runtimePool.query('SELECT note_kind, recommendation FROM application_notes LIMIT 1');
     // Content workflow review metadata (additive columns).
@@ -1072,6 +1076,30 @@ const CORE_SCHEMA_DDL = `
     updated_at TEXT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS crm_service_jobs (
+    service_job_id TEXT PRIMARY KEY,
+    handover_id TEXT REFERENCES crm_handovers(handover_id) ON DELETE SET NULL,
+    opportunity_id TEXT REFERENCES crm_opportunities(opportunity_id) ON DELETE SET NULL,
+    inquiry_id TEXT REFERENCES inquiries(inquiry_id) ON DELETE SET NULL,
+    account_id TEXT REFERENCES accounts(account_id) ON DELETE SET NULL,
+    property_id TEXT REFERENCES properties(property_id) ON DELETE SET NULL,
+    title TEXT NOT NULL,
+    scope_summary TEXT,
+    property_location TEXT,
+    assigned_user_id TEXT REFERENCES users(user_id),
+    assigned_user_name TEXT,
+    scheduled_date TEXT,
+    status TEXT NOT NULL DEFAULT 'scheduled',
+    progress_notes TEXT,
+    completion_note TEXT,
+    completed_at TEXT,
+    completed_by TEXT,
+    completed_by_name TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
   CREATE INDEX IF NOT EXISTS idx_inquiries_received ON inquiries(received_at);
   CREATE INDEX IF NOT EXISTS idx_applications_req ON applications(requisition_id, opening_cycle_id);
   CREATE INDEX IF NOT EXISTS idx_campaigns_slot ON campaigns(placement_slot, activation_state);
@@ -1162,6 +1190,16 @@ export async function migrateSchema(db) {
     ['accounts', 'converted_from_inquiry_id', 'TEXT'],
     ['accounts', 'converted_at', 'TEXT'],
     ['accounts', 'final_deal_value', 'DOUBLE PRECISION'],
+    // Guided CRM workflow (additive columns only; historical rows preserved).
+    ['crm_proposals', 'version_number', 'INTEGER NOT NULL DEFAULT 1'],
+    ['crm_proposals', 'parent_proposal_id', 'TEXT'],
+    ['crm_proposals', 'line_items_json', 'TEXT'],
+    ['crm_proposals', 'terms_and_conditions', 'TEXT'],
+    ['crm_proposals', 'customer_response', 'TEXT'],
+    ['crm_proposals', 'customer_feedback', 'TEXT'],
+    ['crm_proposals', 'idempotency_key', 'TEXT'],
+    ['crm_opportunities', 'acceptance_note', 'TEXT'],
+    ['crm_opportunities', 'negotiation_notes', 'TEXT'],
   ];
 
   for (const [table, column, definition] of additiveColumns) {
@@ -1185,7 +1223,12 @@ export async function migrateSchema(db) {
     CREATE INDEX IF NOT EXISTS idx_crm_notif_user ON crm_notifications(user_id, read_at, created_at);
     CREATE INDEX IF NOT EXISTS idx_crm_proposals_inq ON crm_proposals(inquiry_id, status);
     CREATE INDEX IF NOT EXISTS idx_crm_proposals_opp ON crm_proposals(opportunity_id, status);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_proposals_idem ON crm_proposals(idempotency_key);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_crm_proposals_opp_ver ON crm_proposals(opportunity_id, version_number);
     CREATE INDEX IF NOT EXISTS idx_crm_handovers_status ON crm_handovers(status, created_at);
+    CREATE INDEX IF NOT EXISTS idx_crm_service_jobs_status ON crm_service_jobs(status, scheduled_date);
+    CREATE INDEX IF NOT EXISTS idx_crm_service_jobs_opp ON crm_service_jobs(opportunity_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_crm_service_jobs_assignee ON crm_service_jobs(assigned_user_id, status);
   `);
 
   await seedRetentionDefaults(db);

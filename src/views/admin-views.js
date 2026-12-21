@@ -6,6 +6,7 @@ import { ENV, ROLES, ROOT_DIR } from '../config.js';
 import { escapeHtml } from '../lib/sanitize.js';
 import { formatPhoenixDateTime, utcIsoToPhoenixInput } from '../lib/time.js';
 import { CRM_GRANT_PRESETS, CRM_GRANTABLE_PERMISSIONS, getUserRoles, hasPermission, PERMISSIONS } from '../services/auth.js';
+import { deriveWorkflowStage, workflowBadgeClass, workflowLabel } from '../services/content-workflow.js';
 import { crmAccess, describeCrmGrants } from '../services/crm-access.js';
 import { renderDeliveryHistory, renderMyWorkPanels } from './admin-crm-views.js';
 
@@ -347,7 +348,7 @@ export function renderAccountSetupPage({ nonce = '', token = '', email = '', pur
   });
 }
 
-export function renderAdminShell({ title, subtitle = '', user, csrfToken, currentSection, bodyHtml, nonce = '', flash = '', crmUnread = null, hiringUnread = null }) {
+export function renderAdminShell({ title, subtitle = '', user, csrfToken, currentSection, bodyHtml, nonce = '', flash = '', crmUnread = null, hiringUnread = null, contentUnread = null, contentNotifHref = '/admin/reviews?tab=notifications' }) {
   const navIcons = {
     overview: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>',
     pages: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
@@ -369,7 +370,7 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
     { id: 'crm', href: '/admin/crm', label: 'CRM', group: 'Operations', show: crmAccess(user).any },
     { id: 'jobs', href: '/admin/jobs', label: 'Careers & Applications', group: 'Operations', show: hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
     { id: 'analytics', href: '/admin/analytics', label: 'Analytics & Reports', group: 'Operations', show: hasPermission(user, PERMISSIONS.VIEW_ANALYTICS) || hasPermission(user, PERMISSIONS.MANAGE_LEADS_CRM) || hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
-    { id: 'reviews', href: '/admin/reviews', label: 'Reviews & Activity', group: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) ? 'Content' : 'System', show: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(user, PERMISSIONS.VIEW_AUDIT) },
+    { id: 'reviews', href: '/admin/reviews', label: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_PROJECTS) ? 'Approvals & Publishing' : 'Audit Trail', group: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_PROJECTS) ? 'Content' : 'System', show: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_PROJECTS) || hasPermission(user, PERMISSIONS.VIEW_AUDIT) },
     { id: 'users', href: '/admin/users', label: 'Users & Roles', group: 'System', show: hasPermission(user, PERMISSIONS.MANAGE_USERS) },
     { id: 'settings', href: '/admin/settings', label: 'Settings & Backups', group: 'System', show: hasPermission(user, PERMISSIONS.MANAGE_USERS) || hasPermission(user, PERMISSIONS.MANAGE_SETTINGS) || hasPermission(user, PERMISSIONS.MANAGE_BACKUPS) },
   ].filter((item) => item.show);
@@ -451,6 +452,9 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
       : ''}
           ${hiringUnread !== null && hiringUnread !== undefined
       ? `<a href="/admin/jobs?tab=notifications" class="admin-meta-pill admin-notif-pill" aria-label="Hiring notifications: ${escapeHtml(hiringUnread)} unread">${crmUnread !== null && crmUnread !== undefined ? 'Hiring notifications' : 'Notifications'}${Number(hiringUnread) > 0 ? ` <span class="badge badge--warn">${escapeHtml(hiringUnread)}</span>` : ''}</a>`
+      : ''}
+          ${contentUnread !== null && contentUnread !== undefined
+      ? `<a href="${escapeHtml(contentNotifHref)}" class="admin-meta-pill admin-notif-pill" aria-label="Content notifications: ${escapeHtml(contentUnread)} unread">${(crmUnread !== null && crmUnread !== undefined) || (hiringUnread !== null && hiringUnread !== undefined) ? 'Content alerts' : 'Notifications'}${Number(contentUnread) > 0 ? ` <span class="badge badge--warn">${escapeHtml(contentUnread)}</span>` : ''}</a>`
       : ''}
           <span class="admin-meta-pill">America/Phoenix &middot; ${escapeHtml(formatPhoenixDateTime(new Date(), false))}</span>
         </div>
@@ -666,7 +670,7 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
   const workspaceMeta = isPlatformAdmin
     ? { title: 'Platform Administration', desc: 'Oversee staff access, commercial CRM activity, system settings, and operational activity logs.' }
     : isPublisher
-      ? { title: 'Reviews & Publishing Workspace', desc: 'Review submitted pages, articles, projects, and campaigns before publishing live to the public site.' }
+      ? { title: 'Approvals & Publishing Workspace', desc: 'Review submitted pages, articles, projects, and campaigns before publishing live to the public site.' }
       : isEditor
         ? { title: 'Content Editor Workspace', desc: 'Edit draft website pages, articles, campaigns, and projects, then submit work for review.' }
         : stats.showHiring && stats.hiringIsOwner
@@ -682,14 +686,14 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
         ...quickActions,
         { label: 'Open CRM', href: '/admin/crm', primary: false },
         { label: 'Settings & Backups', href: '/admin/settings', primary: false },
-        { label: 'Reviews & Activity', href: '/admin/reviews', primary: false },
+        { label: 'Audit Trail', href: '/admin/reviews', primary: false },
       ].filter((item, idx, arr) => arr.findIndex((x) => x.href === item.href) === idx)
     : quickActions;
 
   const overviewKpis = [];
   if (stats.showContent) {
     overviewKpis.push({ icon: overviewIcons.pages, value: stats.livePages, label: 'Live Public Pages', hint: 'Published website routes', href: '/admin/pages?state=Live', cta: 'View pages' });
-    overviewKpis.push({ icon: overviewIcons.review, value: stats.inReviewCount, label: 'Pages In Review', hint: 'Awaiting publisher sign-off', href: isPublisher ? '/admin/reviews' : '/admin/pages?state=In%20review', cta: isPublisher ? 'Open queue' : 'Inspect', accent: Number(stats.inReviewCount) > 0 });
+    overviewKpis.push({ icon: overviewIcons.review, value: stats.inReviewCount, label: 'Pages In Review', hint: 'Awaiting publisher sign-off', href: isPublisher ? '/admin/reviews?tab=pending' : '/admin/pages?state=In%20review', cta: isPublisher ? 'Open queue' : 'Inspect', accent: Number(stats.inReviewCount) > 0 });
   }
   if (stats.showCampaigns) {
     overviewKpis.push({ icon: overviewIcons.campaign, value: stats.liveCampaigns, label: 'Live Seasonal Campaigns', hint: 'Active in America/Phoenix', href: '/admin/campaigns', cta: 'Campaigns' });
@@ -853,11 +857,11 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
           <div class="admin-desktop-only">
             <div class="table-scroll" tabindex="0" role="region" aria-label="Items Awaiting Review">
               <table class="data-table">
-                <thead><tr><th scope="col">Type</th><th scope="col">Title</th><th scope="col">Owner</th><th scope="col">Updated (Phoenix)</th><th scope="col">Action</th></tr></thead>
+                <thead><tr><th scope="col">Type</th><th scope="col">Title</th><th scope="col">Editor</th><th scope="col">Status</th><th scope="col">Updated (Phoenix)</th><th scope="col">Action</th></tr></thead>
                 <tbody>
                   ${pendingReviews
         .map(
-          (r) => `<tr><td><span class="badge badge--warn">${escapeHtml(r.type)}</span></td><td><strong>${escapeHtml(r.title)}</strong></td><td>${escapeHtml(r.owner)}</td><td class="audit-time-cell">${escapeHtml(formatPhoenixDateTime(r.updated_at, false))}</td><td><a href="${escapeHtml(r.href)}" class="btn btn--secondary btn--compact">Open</a></td></tr>`
+          (r) => `<tr><td><span class="badge">${escapeHtml(r.type)}</span></td><td><strong>${escapeHtml(r.title)}</strong></td><td>${escapeHtml(r.owner)}</td><td><span class="badge ${escapeHtml(r.badgeClass || 'badge--warn')}">${escapeHtml(r.stageLabel || 'In Review')}</span></td><td class="audit-time-cell">${escapeHtml(formatPhoenixDateTime(r.updated_at, false))}</td><td><a href="${escapeHtml(r.href)}" class="btn btn--primary btn--compact">Review &rarr;</a></td></tr>`
         )
         .join('')}
                 </tbody>
@@ -868,9 +872,9 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
             ${pendingReviews
         .map(
           (r) => `<div class="admin-mobile-card">
-                  <div class="admin-mobile-card__top"><span class="admin-mobile-card__title">${escapeHtml(r.title)}</span><span class="badge badge--warn">${escapeHtml(r.type)}</span></div>
-                  <div class="admin-mobile-card__meta">Owner: ${escapeHtml(r.owner)} &middot; ${escapeHtml(formatPhoenixDateTime(r.updated_at, false))}</div>
-                  <div class="admin-mobile-card__actions"><a href="${escapeHtml(r.href)}" class="btn btn--secondary btn--compact">Open Item</a></div>
+                  <div class="admin-mobile-card__top"><span class="admin-mobile-card__title">${escapeHtml(r.title)}</span><span class="badge ${escapeHtml(r.badgeClass || 'badge--warn')}">${escapeHtml(r.stageLabel || r.type)}</span></div>
+                  <div class="admin-mobile-card__meta">${escapeHtml(r.type)} &middot; Editor: ${escapeHtml(r.owner)} &middot; ${escapeHtml(formatPhoenixDateTime(r.updated_at, false))}</div>
+                  <div class="admin-mobile-card__actions"><a href="${escapeHtml(r.href)}" class="btn btn--primary btn--compact">Review &rarr;</a></div>
                 </div>`
         )
         .join('')}
@@ -1045,26 +1049,34 @@ export function renderAdminPagesView({
                       <div class="admin-action-group">
                         ${canEdit
               ? `<button type="button" class="btn btn--secondary" id="btn-save-draft">Save Draft</button>
-                               <button type="button" class="btn btn--secondary" id="btn-submit-review" data-url="/admin/api/pages/${escapeHtml(selectedPage.page_id)}/submit-review">Submit for Review</button>`
+                               <button type="button" class="btn btn--secondary" id="btn-submit-review" data-url="/admin/api/pages/${escapeHtml(selectedPage.page_id)}/submit-review">Submit for Approval</button>`
               : ''
             }
                         <a href="/admin/preview?path=${encodeURIComponent(selectedPage.slug)}&rev=${encodeURIComponent(latest.revision_number)}&viewport=desktop" target="_blank" class="btn btn--secondary">Preview Desktop</a>
                         <a href="/admin/preview?path=${encodeURIComponent(selectedPage.slug)}&rev=${encodeURIComponent(latest.revision_number)}&viewport=mobile" target="_blank" class="btn btn--secondary">Preview Mobile (390px)</a>
-                        ${canPublish
-              ? `<button type="button" class="btn btn--primary" id="btn-publish-page" data-url="/admin/api/pages/${escapeHtml(selectedPage.page_id)}/publish" data-confirm="Approve draft v${escapeHtml(selectedPage.current_revision)} for ${escapeHtml(selectedPage.slug)} and publish it live immediately?">Approve &amp; Publish Live</button>`
+                        ${canApprove
+              ? `<a href="/admin/reviews/item?type=page&id=${encodeURIComponent(selectedPage.page_id)}" class="btn btn--secondary">Open Review Screen &rarr;</a>`
+              : ''
+            }
+                        ${canApprove && selectedPage.editorial_state === 'In review'
+              ? `<button type="button" class="btn btn--secondary js-action-btn" data-url="/admin/api/pages/${escapeHtml(selectedPage.page_id)}/approve" data-confirm-title="Approve Revision (Ready to Publish)?" data-confirm="Approve v${escapeHtml(selectedPage.current_revision)} for ${escapeHtml(selectedPage.slug)}? It moves to Ready to Publish and will not go live until published.">Approve (Ready to Publish)</button>`
+              : ''
+            }
+                        ${canPublish && selectedPage.editorial_state === 'Approved' && (selectedPage.activation_state !== 'Live' || Number(selectedPage.current_revision) !== Number(selectedPage.published_revision))
+              ? `<button type="button" class="btn btn--primary" id="btn-publish-page" data-url="/admin/api/pages/${escapeHtml(selectedPage.page_id)}/publish" data-confirm="Publish approved v${escapeHtml(selectedPage.current_revision)} for ${escapeHtml(selectedPage.slug)} live to the public website now?">Publish Now</button>`
               : ''
             }
                       </div>
                     </form>
 
                     ${canApprove && selectedPage.editorial_state === 'In review'
-              ? `<form method="POST" action="/admin/api/pages/${escapeHtml(selectedPage.page_id)}/return-draft" class="js-ajax-form admin-filter-bar" style="margin-top:1rem;" data-confirm-title="Return Revision to Draft?" data-confirm="Send revision v${escapeHtml(selectedPage.current_revision)} back to Draft with your reviewer comment?">
+              ? `<form method="POST" action="/admin/api/pages/${escapeHtml(selectedPage.page_id)}/return-draft" class="js-ajax-form admin-filter-bar" style="margin-top:1rem;" data-confirm-title="Request Changes?" data-confirm="Send revision v${escapeHtml(selectedPage.current_revision)} back to Draft with your feedback?">
                             <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
                             <div class="field" style="flex:1;min-width:14rem;">
-                              <label for="pg-ret-comment">Return to Draft Review Comment</label>
-                              <input type="text" id="pg-ret-comment" name="review_comment" placeholder="Explain required edits before publishing..." required>
+                              <label for="pg-ret-comment">Request Changes — Required Feedback</label>
+                              <input type="text" id="pg-ret-comment" name="review_comment" placeholder="Explain required edits before approval..." required>
                             </div>
-                            <button type="submit" class="btn btn--secondary">Return to Draft</button>
+                            <button type="submit" class="btn btn--secondary">Request Changes</button>
                           </form>`
               : ''
             }
@@ -1154,20 +1166,27 @@ export function renderAdminPagesView({
                   ${articles.length === 0
         ? `<tr><td colspan="${canEdit || canPublish ? 3 : 2}" class="muted">No articles yet.</td></tr>`
         : articles
-          .map(
-            (a) => `<tr>
-                              <td><a href="/admin/pages?tab=articles&article=${encodeURIComponent(a.article_id)}"><strong>${escapeHtml(a.title)}</strong></a><br><small class="muted"><code>/insights/${escapeHtml(a.slug)}/</code> &middot; ${escapeHtml(a.buyer_target)}</small></td>
-                              <td><span class="badge">${escapeHtml(a.editorial_state)}</span> <span class="badge ${a.activation_state === 'Live' ? 'badge--live' : 'badge--warn'}">${escapeHtml(a.activation_state)}</span></td>
-                              ${canEdit || canPublish
+          .map((a) => {
+            const st = deriveWorkflowStage('article', a);
+            return `<tr>
+                              <td>
+                                <a href="/admin/pages?tab=articles&article=${encodeURIComponent(a.article_id)}"><strong>${escapeHtml(a.title)}</strong></a>
+                                <br><small class="muted"><code>/insights/${escapeHtml(a.slug)}/</code> &middot; ${escapeHtml(a.buyer_target)}</small>
+                                ${a.review_comment && st === 'changes_requested' ? `<div class="cw-inline-comment">${escapeHtml(a.review_comment)}</div>` : ''}
+                              </td>
+                              <td><span class="badge ${workflowBadgeClass(st)}">${escapeHtml(workflowLabel(st))}</span></td>
+                              ${canEdit || canPublish || canApprove
                 ? `<td><div class="admin-action-group">
-                                      ${canEdit && a.editorial_state === 'Draft' ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/articles/${escapeHtml(a.article_id)}/submit-review">Submit Review</button>` : ''}
-                                      ${canPublish && a.activation_state !== 'Live' ? `<button type="button" class="btn btn--primary btn--compact js-action-btn" data-url="/admin/api/articles/${escapeHtml(a.article_id)}/publish" data-confirm-title="Publish Article Live?" data-confirm="Publish &quot;${escapeHtml(a.title)}&quot; to /insights/${escapeHtml(a.slug)}/?">Publish</button>` : ''}
+                                      <a href="/admin/preview?article=${encodeURIComponent(a.article_id)}&viewport=desktop" target="_blank" rel="noopener" class="btn btn--secondary btn--compact">Preview</a>
+                                      ${canEdit && a.editorial_state === 'Draft' ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/articles/${escapeHtml(a.article_id)}/submit-review">Submit for Approval</button>` : ''}
+                                      ${canApprove && a.editorial_state === 'In review' ? `<a href="/admin/reviews/item?type=article&id=${encodeURIComponent(a.article_id)}" class="btn btn--primary btn--compact">Review Content</a>` : ''}
+                                      ${canPublish && a.editorial_state === 'Approved' && a.activation_state !== 'Live' ? `<button type="button" class="btn btn--primary btn--compact js-action-btn" data-url="/admin/api/articles/${escapeHtml(a.article_id)}/publish" data-confirm-title="Publish Article Live?" data-confirm="Publish &quot;${escapeHtml(a.title)}&quot; to /insights/${escapeHtml(a.slug)}/?">Publish Now</button>` : ''}
                                       ${canPublish && a.activation_state === 'Live' ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/articles/${escapeHtml(a.article_id)}/archive" data-confirm-title="Archive Article?" data-confirm="Archive &quot;${escapeHtml(a.title)}&quot; and remove it from public listings?">Archive</button>` : ''}
                                     </div></td>`
                 : ''
               }
-                            </tr>`
-          )
+                            </tr>`;
+          })
           .join('')
       }
                 </tbody>
@@ -1198,6 +1217,7 @@ export function renderAdminPagesView({
           ${canEdit
         ? `<details class="admin-accordion"${selectedArticle ? ' open' : ''}>
                   <summary>${selectedArticle ? `Edit Article: ${escapeHtml(selectedArticle.title)}` : '+ Create New Article Draft'}</summary>
+                  ${selectedArticle?.review_comment && selectedArticle.editorial_state === 'Draft' ? `<div class="status-banner status-banner--warning" role="status"><strong>Changes Requested:</strong> ${escapeHtml(selectedArticle.review_comment)}</div>` : ''}
                   <form method="POST" action="${selectedArticle ? `/admin/api/articles/${escapeHtml(selectedArticle.article_id)}` : '/admin/api/articles'}" class="js-ajax-form">
                     <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
                     <div class="grid-2">
@@ -1525,9 +1545,18 @@ export function renderAdminCampaignsView({
                               <td><span class="badge">${escapeHtml(c.editorial_state)}</span> <span class="badge ${c.activation_state === 'Live' ? 'badge--live' : c.activation_state === 'Archived' ? 'badge--err' : 'badge--warn'}">${escapeHtml(c.activation_state)}</span></td>
                               <td>
                                 <div class="admin-action-group">
+                                  <a href="/admin/preview?campaign=${encodeURIComponent(c.campaign_id)}&viewport=desktop" target="_blank" rel="noopener" class="btn btn--secondary btn--compact">Preview</a>
                                   ${canEdit && c.activation_state !== 'Archived' ? `<a href="/admin/campaigns?edit=${encodeURIComponent(c.campaign_id)}#campaign-editor-panel" class="btn btn--secondary btn--compact">Edit</a>` : ''}
-                                  ${canPublish && c.activation_state !== 'Live' && c.activation_state !== 'Archived'
-                ? `<button type="button" class="btn btn--primary btn--compact js-action-btn" data-url="/admin/api/campaigns/${escapeHtml(c.campaign_id)}/approve-schedule">Approve &amp; Schedule</button>`
+                                  ${canEdit && c.editorial_state === 'Draft' && c.activation_state !== 'Archived'
+                ? `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/campaigns/${escapeHtml(c.campaign_id)}/submit-review">Submit for Approval</button>`
+                : ''
+              }
+                                  ${canPublish && c.editorial_state === 'In review' && c.activation_state !== 'Archived'
+                ? `<a href="/admin/reviews/item?type=campaign&id=${encodeURIComponent(c.campaign_id)}" class="btn btn--primary btn--compact">Review Content</a>`
+                : ''
+              }
+                                  ${canPublish && c.editorial_state === 'Approved' && c.activation_state !== 'Live' && c.activation_state !== 'Archived'
+                ? `<button type="button" class="btn btn--primary btn--compact js-action-btn" data-url="/admin/api/campaigns/${escapeHtml(c.campaign_id)}/approve-schedule">Publish &amp; Schedule</button>`
                 : ''
               }
                                   ${canPublish && c.activation_state === 'Live'
@@ -1584,6 +1613,7 @@ export function renderAdminCampaignsView({
   ${canEdit
       ? `<details id="campaign-editor-panel" class="admin-accordion"${selectedCampaign ? ' open' : ''}>
           <summary>${selectedCampaign ? `Edit Campaign: ${escapeHtml(selectedCampaign.internal_title)}` : '+ Create Seasonal Campaign'}</summary>
+          ${selectedCampaign?.review_comment && selectedCampaign.editorial_state === 'Draft' ? `<div class="status-banner status-banner--warning" role="status"><strong>Changes Requested:</strong> ${escapeHtml(selectedCampaign.review_comment)}</div>` : ''}
           <form method="POST" action="${selectedCampaign ? `/admin/api/campaigns/${escapeHtml(selectedCampaign.campaign_id)}` : '/admin/api/campaigns'}" class="js-ajax-form form-stack">
             <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
             <div class="grid-2">
@@ -2267,6 +2297,11 @@ export function renderAdminProjectsView({
       </div>
     </div>
 
+    ${selectedProject.review_comment && selectedProject.editorial_state === 'Draft'
+      ? `<div class="status-banner status-banner--warning" role="status"><strong>Changes Requested by Reviewer:</strong> ${escapeHtml(selectedProject.review_comment)}</div>`
+      : ''
+    }
+
     ${renderProjectStatusTracker(selectedProject, publishChecks, !canPublish)}
 
     <nav class="admin-tabs" id="project-edit-tabs" aria-label="Edit project sections">
@@ -2519,12 +2554,13 @@ export function renderAdminProjectsView({
           }
 
           ${canPublish && selectedProject.editorial_state === 'In review'
-            ? `<button type="button" class="btn btn--secondary js-action-btn" data-url="/admin/api/projects/${escapeHtml(selectedProject.project_id)}/return-draft" data-confirm-title="Return Project to Draft?" data-confirm="Return &quot;${escapeHtml(selectedProject.title)}&quot; to Draft status for further changes?">Return to Draft</button>`
+            ? `<a href="/admin/reviews/item?type=project&id=${encodeURIComponent(selectedProject.project_id)}" class="btn btn--secondary">Open Review Screen &rarr;</a>
+               <button type="button" class="btn btn--primary js-action-btn" data-url="/admin/api/projects/${escapeHtml(selectedProject.project_id)}/approve" data-confirm-title="Approve Project (Ready to Publish)?" data-confirm="Approve &quot;${escapeHtml(selectedProject.title)}&quot;? It moves to Ready to Publish and will stay unpublished until you click Publish Now.">Approve (Ready to Publish)</button>`
             : ''
           }
 
-          ${canPublish && selectedProject.activation_state !== 'Live'
-            ? `<button type="button" class="btn btn--primary js-action-btn" data-url="/admin/api/projects/${escapeHtml(selectedProject.project_id)}/publish" data-confirm-title="Publish Completed Project?" data-confirm="Publish &quot;${escapeHtml(selectedProject.title)}&quot; and its approved derivatives live to /projects/?"${allChecksPass ? '' : ' disabled aria-disabled="true" title="Resolve all checklist blockers above first"'}>Approve &amp; Publish Project</button>`
+          ${canPublish && selectedProject.editorial_state === 'Approved' && selectedProject.activation_state !== 'Live'
+            ? `<button type="button" class="btn btn--primary js-action-btn" data-url="/admin/api/projects/${escapeHtml(selectedProject.project_id)}/publish" data-confirm-title="Publish Completed Project?" data-confirm="Publish &quot;${escapeHtml(selectedProject.title)}&quot; and its approved derivatives live to /projects/?"${allChecksPass ? '' : ' disabled aria-disabled="true" title="Resolve all checklist blockers above first"'}>Publish Now</button>`
             : ''
           }
 
@@ -2538,6 +2574,17 @@ export function renderAdminProjectsView({
             : ''
           }
         </div>
+        ${canPublish && (selectedProject.editorial_state === 'In review' || (selectedProject.editorial_state === 'Approved' && selectedProject.activation_state !== 'Live'))
+          ? `<form method="POST" action="/admin/api/projects/${escapeHtml(selectedProject.project_id)}/return-draft" class="js-ajax-form admin-filter-bar" style="margin-top:1rem;" data-confirm-title="Request Changes?" data-confirm="Return &quot;${escapeHtml(selectedProject.title)}&quot; to Draft with your feedback?">
+              <input type="hidden" name="csrf_token" value="${escapeHtml(csrfToken)}">
+              <div class="field" style="flex:1;min-width:14rem;">
+                <label for="prj-ret-comment">Request Changes — Required Feedback</label>
+                <input type="text" id="prj-ret-comment" name="review_comment" placeholder="Explain required edits before approval..." required>
+              </div>
+              <button type="submit" class="btn btn--secondary">Request Changes</button>
+            </form>`
+          : ''
+        }
       </div>
     </section>`;
   }

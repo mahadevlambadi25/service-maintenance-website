@@ -13,10 +13,10 @@ export async function getCatalogState(db) {
   const placeholders = CATALOG_PAGE_IDS.map(() => '?').join(', ');
   const rows = await db
     .prepare(
-      `SELECT page_id, slug, editorial_state, activation_state FROM pages WHERE page_id IN (${placeholders})`
+      `SELECT page_id, slug, editorial_state, activation_state, published_revision FROM pages WHERE page_id IN (${placeholders})`
     )
     .all(...CATALOG_PAGE_IDS);
-  const liveRows = rows.filter((r) => r.editorial_state === 'Approved' && r.activation_state === 'Live');
+  const liveRows = rows.filter((r) => r.activation_state === 'Live' && (r.editorial_state === 'Approved' || r.published_revision != null));
   return {
     launched: CATALOG_PAGE_IDS.length > 0 && liveRows.length === CATALOG_PAGE_IDS.length,
     liveCount: liveRows.length,

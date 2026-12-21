@@ -30,6 +30,28 @@ async function getPublishedRevision(db, page) {
     .get(page.page_id, page.published_revision);
 }
 
+function publishedArticleView(row) {
+  if (!row) return null;
+  if (!row.published_snapshot_json) return row;
+  try {
+    const snap = JSON.parse(row.published_snapshot_json);
+    if (!snap || typeof snap !== 'object') return row;
+    return {
+      ...row,
+      title: snap.title ?? row.title,
+      buyer_target: snap.buyer_target ?? row.buyer_target,
+      related_service: snap.related_service !== undefined ? snap.related_service : row.related_service,
+      summary: snap.summary ?? row.summary,
+      body_html: snap.body_html ?? row.body_html,
+      sources_note: snap.sources_note ?? row.sources_note,
+      author_name: snap.author_name ?? row.author_name,
+      reviewer_name: snap.reviewer_name ?? row.reviewer_name,
+    };
+  } catch {
+    return row;
+  }
+}
+
 function sendHtml(res, statusCode, html, headers = {}) {
   res.writeHead(statusCode, {
     'Content-Type': 'text/html; charset=utf-8',
@@ -213,7 +235,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
     const livePages = await db
       .prepare(
         `SELECT slug, updated_at FROM pages
-         WHERE editorial_state = 'Approved' AND activation_state = 'Live' AND indexable = 1`
+         WHERE activation_state = 'Live' AND (editorial_state = 'Approved' OR published_revision IS NOT NULL) AND indexable = 1`
       )
       .all();
     for (const p of livePages) {
@@ -242,7 +264,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
     }
 
     const liveArticles = await db
-      .prepare(`SELECT slug, updated_at FROM articles WHERE editorial_state = 'Approved' AND activation_state = 'Live'`)
+      .prepare(`SELECT slug, updated_at FROM articles WHERE activation_state = 'Live' AND (editorial_state = 'Approved' OR published_snapshot_json IS NOT NULL)`)
       .all();
     if (liveArticles.length > 0) {
       urls.push({ loc: `${ENV.BASE_URL}/insights/`, lastmod: new Date().toISOString().slice(0, 10) });
@@ -284,7 +306,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
   // Common runtime context for public pages
   const activeCampaigns = await resolveActiveCampaigns(db);
   const publishedInsightsRow = await db
-    .prepare(`SELECT COUNT(*) as cnt FROM articles WHERE editorial_state = 'Approved' AND activation_state = 'Live'`)
+    .prepare(`SELECT COUNT(*) as cnt FROM articles WHERE activation_state = 'Live' AND (editorial_state = 'Approved' OR published_snapshot_json IS NOT NULL)`)
     .get();
   const publishedInsightsCount = publishedInsightsRow?.cnt || 0;
   const hasPublishedInsights = publishedInsightsCount > 0;
@@ -308,9 +330,9 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
       ...opts,
     });
 
-  // 5. CMS-Backed Standard Pages
+  // 5. CMS-Backed Standard Pages (serves immutable published_revision even while a newer draft is in progress!)
   const page = await db
-    .prepare(`SELECT * FROM pages WHERE slug = ? AND editorial_state = 'Approved' AND activation_state = 'Live'`)
+    .prepare(`SELECT * FROM pages WHERE slug = ? AND activation_state = 'Live' AND (editorial_state = 'Approved' OR published_revision IS NOT NULL)`)
     .get(pathname);
 
   if (page) {
@@ -612,9 +634,11 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
 
   // 8. Insights Archive & Detail (Conditional: visible only when approved live articles exist)
   if (pathname === '/insights/' && hasPublishedInsights) {
-    const articles = await db
-      .prepare(`SELECT * FROM articles WHERE editorial_state = 'Approved' AND activation_state = 'Live' ORDER BY published_at DESC`)
-      .all();
+    const articles = (
+      await db
+        .prepare(`SELECT * FROM articles WHERE activation_state = 'Live' AND (editorial_state = 'Approved' OR published_snapshot_json IS NOT NULL) ORDER BY published_at DESC`)
+        .all()
+    ).map(publishedArticleView);
     sendHtml(
       res,
       200,
@@ -630,9 +654,10 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
 
   const articleMatch = pathname.match(/^\/insights\/([a-z0-9-]+)\/$/);
   if (articleMatch) {
-    const article = await db
-      .prepare(`SELECT * FROM articles WHERE slug = ? AND editorial_state = 'Approved' AND activation_state = 'Live'`)
+    const rawArticle = await db
+      .prepare(`SELECT * FROM articles WHERE slug = ? AND activation_state = 'Live' AND (editorial_state = 'Approved' OR published_snapshot_json IS NOT NULL)`)
       .get(articleMatch[1]);
+    const article = publishedArticleView(rawArticle);
     if (article) {
       sendHtml(
         res,

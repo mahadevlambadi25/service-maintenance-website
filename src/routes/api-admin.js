@@ -80,6 +80,14 @@ import {
   validateReviewerIds,
 } from '../services/hiring.js';
 import { getMailerStatus, sendEmailViaMicrosoftGraph } from '../services/mailer.js';
+import {
+  contentReviewHref,
+  listActiveApprovers,
+  listActiveUsersWithPermission,
+  markContentNotificationsRead,
+  notifyContent,
+  resolveItemRecipientIds,
+} from '../services/content-workflow.js';
 import { processDeliveryQueues } from '../services/delivery-worker.js';
 import { createObjectStore } from '../services/object-store.js';
 import { approveRetentionPolicy, runRetentionSweep } from '../services/retention-service.js';
@@ -580,8 +588,11 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       session.user_id,
       nowIso
     );
-    await db.prepare(`UPDATE pages SET current_revision = ?, editorial_state = 'Draft', updated_at = ? WHERE page_id = ?`).run(nextRev, nowIso, page.page_id);
-    await recordAudit(db, session, 'content', 'save_page_draft', 'page', page.page_id, { revision: nextRev });
+    await db.prepare(`UPDATE pages SET current_revision = ?, editorial_state = 'Draft', approved_at = NULL, updated_at = ? WHERE page_id = ?`).run(nextRev, nowIso, page.page_id);
+    await recordAudit(db, session, 'content', 'save_page_draft', 'page', page.page_id, {
+      revision: nextRev,
+      reapproval_triggered: page.editorial_state === 'Approved' || page.activation_state === 'Live',
+    });
     sendJson(res, 200, { ok: true, revision_number: nextRev });
     return true;
   }
@@ -597,10 +608,79 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 404, { ok: false, message: 'Page not found.' });
       return true;
     }
-    (await db.prepare(`UPDATE pages SET editorial_state = 'In review', updated_at = ? WHERE page_id = ?`).run(nowIso, page.page_id));
-    await db.prepare(`UPDATE page_revisions SET editorial_state = 'In review' WHERE page_id = ? AND revision_number = ?`).run(page.page_id, page.current_revision);
+    if (page.activation_state === 'Archived') {
+      sendJson(res, 409, { ok: false, message: 'Archived pages cannot be submitted for review.' });
+      return true;
+    }
+    const upd = await db
+      .prepare(`UPDATE pages SET editorial_state = 'In review', submitted_at = ?, submitted_by = ?, approved_at = NULL, updated_at = ? WHERE page_id = ? AND editorial_state = 'Draft' AND activation_state != 'Archived'`)
+      .run(nowIso, session.user_id, nowIso, page.page_id);
+    if (!upd.changes) {
+      sendJson(res, 409, { ok: false, message: page.editorial_state === 'In review' ? 'This page is already submitted and awaiting review.' : 'Save a new Draft revision before submitting for review.' });
+      return true;
+    }
+    await db
+      .prepare(`UPDATE page_revisions SET editorial_state = 'In review' WHERE page_id = ? AND revision_number = ?`)
+      .run(page.page_id, page.current_revision);
     await recordAudit(db, session, 'content', 'submit_page_review', 'page', page.page_id, { revision: page.current_revision });
-    sendJson(res, 200, { ok: true });
+    const approvers = (await listActiveApprovers(db, 'page')).map((u) => u.user_id).filter((id) => id !== session.user_id);
+    await notifyContent(db, approvers, {
+      type: 'submitted',
+      title: `Page submitted for approval: ${page.title}`,
+      body: `Submitted by ${session.full_name} (${page.slug}, v${page.current_revision}).`,
+      link: contentReviewHref('page', page.page_id),
+      dedupeKey: `content:page:submit:${page.page_id}:v${page.current_revision}:${nowIso}`,
+    });
+    sendJson(res, 200, { ok: true, editorial_state: 'In review', message: 'Page submitted for approval. Approvers have been notified.' });
+    return true;
+  }
+
+  const pageApproveMatch = pathname.match(/^\/admin\/api\/pages\/([a-zA-Z0-9-]+)\/approve$/);
+  if (pageApproveMatch) {
+    if (!hasPermission(session, PERMISSIONS.APPROVE_CONTENT)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden: Approver permission required.' });
+      return true;
+    }
+    const page = await db.prepare('SELECT * FROM pages WHERE page_id = ?').get(pageApproveMatch[1]);
+    if (!page) {
+      sendJson(res, 404, { ok: false, message: 'Page not found.' });
+      return true;
+    }
+    const rev = await db.prepare('SELECT * FROM page_revisions WHERE page_id = ? AND revision_number = ?').get(page.page_id, page.current_revision);
+    if (!rev) {
+      sendJson(res, 404, { ok: false, message: 'Current revision not found.' });
+      return true;
+    }
+    // Strict state machine + atomic transition: ONLY items currently in 'In review' can be approved.
+    const upd = await db
+      .prepare(`UPDATE pages SET editorial_state = 'Approved', approved_at = ?, updated_at = ? WHERE page_id = ? AND editorial_state = 'In review' AND activation_state != 'Archived'`)
+      .run(nowIso, nowIso, page.page_id);
+    if (!upd.changes) {
+      sendJson(res, 409, { ok: false, message: 'Only pages currently in "In review" state can be approved.' });
+      return true;
+    }
+    await db
+      .prepare(`UPDATE page_revisions SET editorial_state = 'Approved', approver_id = ? WHERE page_id = ? AND revision_number = ?`)
+      .run(session.user_id, page.page_id, page.current_revision);
+    await recordAudit(db, session, 'content', 'approve_page', 'page', page.page_id, {
+      revision: page.current_revision,
+      self_authored: Boolean((rev.author_id && rev.author_id === session.user_id) || (page.submitted_by && page.submitted_by === session.user_id)),
+    });
+    const recipients = await resolveItemRecipientIds(db, 'page', page, rev);
+    const publishers = (await listActiveUsersWithPermission(db, PERMISSIONS.PUBLISH_CONTENT)).map((u) => u.user_id);
+    await notifyContent(db, [...recipients, ...publishers].filter((id) => id !== session.user_id), {
+      type: 'approved',
+      title: `Page approved & ready to publish: ${page.title}`,
+      body: `Approved by ${session.full_name} (${page.slug}, v${page.current_revision}). Ready for final publishing check.`,
+      link: contentReviewHref('page', page.page_id),
+      dedupeKey: `content:page:approve:${page.page_id}:v${page.current_revision}:${nowIso}`,
+    });
+    sendJson(res, 200, {
+      ok: true,
+      editorial_state: 'Approved',
+      activation_state: page.activation_state,
+      message: 'Revision approved and moved to Ready to Publish. It is not live yet until a Publisher publishes it.',
+    });
     return true;
   }
 
@@ -617,10 +697,17 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     }
     const reviewComment = String(fields.review_comment || '').trim().slice(0, 500);
     if (!reviewComment) {
-      sendJson(res, 422, { ok: false, message: 'Review comment is required when returning a revision to Draft.' });
+      sendJson(res, 422, { ok: false, message: 'Review comment is required when requesting changes.' });
       return true;
     }
-    await db.prepare(`UPDATE pages SET editorial_state = 'Draft', updated_at = ? WHERE page_id = ?`).run(nowIso, page.page_id);
+    const rev = await db.prepare('SELECT * FROM page_revisions WHERE page_id = ? AND revision_number = ?').get(page.page_id, page.current_revision);
+    const upd = await db
+      .prepare(`UPDATE pages SET editorial_state = 'Draft', approved_at = NULL, updated_at = ? WHERE page_id = ? AND editorial_state IN ('In review', 'Approved') AND activation_state != 'Archived'`)
+      .run(nowIso, page.page_id);
+    if (!upd.changes) {
+      sendJson(res, 409, { ok: false, message: 'Only pages in "In review" or "Approved" state can be returned for changes.' });
+      return true;
+    }
     await db
       .prepare(`UPDATE page_revisions SET editorial_state = 'Draft', review_comment = ?, approver_id = ? WHERE page_id = ? AND revision_number = ?`)
       .run(reviewComment, session.user_id, page.page_id, page.current_revision);
@@ -628,7 +715,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       revision: page.current_revision,
       review_comment: reviewComment,
     });
-    sendJson(res, 200, { ok: true, editorial_state: 'Draft', revision_number: page.current_revision, review_comment: reviewComment });
+    const recipients = await resolveItemRecipientIds(db, 'page', page, rev);
+    await notifyContent(db, recipients.filter((id) => id !== session.user_id), {
+      type: 'changes_requested',
+      title: `Changes requested on page: ${page.title}`,
+      body: `${session.full_name}: ${reviewComment}`,
+      link: `/admin/pages?tab=pages&id=${encodeURIComponent(page.page_id)}#page-editor-section`,
+      dedupeKey: `content:page:changes:${page.page_id}:v${page.current_revision}:${nowIso.slice(0, 16)}`,
+    });
+    sendJson(res, 200, { ok: true, editorial_state: 'Draft', revision_number: page.current_revision, review_comment: reviewComment, message: 'Changes requested and editor notified.' });
     return true;
   }
 
@@ -643,15 +738,38 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 404, { ok: false, message: 'Page not found.' });
       return true;
     }
-    (await db.prepare(
-      `UPDATE pages SET editorial_state = 'Approved', activation_state = 'Live', published_revision = current_revision, updated_at = ? WHERE page_id = ?`
-    ).run(nowIso, page.page_id));
-    await db.prepare(
-      `UPDATE page_revisions SET editorial_state = 'Approved', approver_id = ? WHERE page_id = ? AND revision_number = ?`
-    ).run(session.user_id, page.page_id, page.current_revision);
+    if (page.editorial_state !== 'Approved') {
+      sendJson(res, 409, { ok: false, message: 'This revision must be approved before it can be published.' });
+      return true;
+    }
+    const rev = await db.prepare('SELECT * FROM page_revisions WHERE page_id = ? AND revision_number = ?').get(page.page_id, page.current_revision);
+    const upd = await db
+      .prepare(
+        `UPDATE pages SET editorial_state = 'Approved', activation_state = 'Live', published_revision = current_revision, approved_at = COALESCE(approved_at, ?), updated_at = ?
+         WHERE page_id = ? AND editorial_state = 'Approved' AND (activation_state != 'Live' OR published_revision IS NULL OR published_revision != current_revision)`
+      )
+      .run(nowIso, nowIso, page.page_id);
+    if (!upd.changes) {
+      sendJson(res, 409, { ok: false, message: 'This approved revision is already published live.' });
+      return true;
+    }
+    await db
+      .prepare(`UPDATE page_revisions SET editorial_state = 'Approved', approver_id = COALESCE(approver_id, ?) WHERE page_id = ? AND revision_number = ?`)
+      .run(session.user_id, page.page_id, page.current_revision);
     await bumpPublicCache(db);
-    await recordAudit(db, session, 'content', 'publish_page', 'page', page.page_id, { revision: page.current_revision });
-    sendJson(res, 200, { ok: true, public_url: page.slug });
+    await recordAudit(db, session, 'content', 'publish_page', 'page', page.page_id, {
+      revision: page.current_revision,
+      approved_prior: true,
+    });
+    const recipients = await resolveItemRecipientIds(db, 'page', page, rev);
+    await notifyContent(db, recipients.filter((id) => id !== session.user_id), {
+      type: 'published',
+      title: `Page published live: ${page.title}`,
+      body: `Published by ${session.full_name} at ${page.slug} (v${page.current_revision}).`,
+      link: contentReviewHref('page', page.page_id),
+      dedupeKey: `content:page:publish:${page.page_id}:v${page.current_revision}`,
+    });
+    sendJson(res, 200, { ok: true, public_url: page.slug, message: `Published live to ${page.slug}.` });
     return true;
   }
 
@@ -761,10 +879,15 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     return true;
   }
 
-  const articleLifecycleMatch = pathname.match(/^\/admin\/api\/articles\/([a-zA-Z0-9-]+)\/(submit-review|publish|archive)$/);
+  const articleLifecycleMatch = pathname.match(/^\/admin\/api\/articles\/([a-zA-Z0-9-]+)\/(submit-review|approve|return-draft|publish|archive)$/);
   if (articleLifecycleMatch) {
     const [, articleId, action] = articleLifecycleMatch;
-    const neededPerm = action === 'submit-review' ? PERMISSIONS.EDIT_CONTENT : PERMISSIONS.PUBLISH_CONTENT;
+    const neededPerm =
+      action === 'submit-review'
+        ? PERMISSIONS.EDIT_CONTENT
+        : action === 'approve' || action === 'return-draft'
+          ? PERMISSIONS.APPROVE_CONTENT
+          : PERMISSIONS.PUBLISH_CONTENT;
     if (!hasPermission(session, neededPerm)) {
       sendJson(res, 403, { ok: false, message: 'Forbidden' });
       return true;
@@ -775,19 +898,133 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
     if (action === 'submit-review') {
-      (await db.prepare(`UPDATE articles SET editorial_state = 'In review', updated_at = ? WHERE article_id = ?`).run(nowIso, articleId));
-    } else if (action === 'publish') {
-      (await db.prepare(
-        `UPDATE articles SET editorial_state = 'Approved', activation_state = 'Live', reviewer_name = ?, published_at = COALESCE(published_at, ?), updated_at = ? WHERE article_id = ?`
-      ).run(session.full_name, nowIso, nowIso, articleId));
-      await bumpPublicCache(db);
-    } else if (action === 'archive') {
-      (await db.prepare(`UPDATE articles SET activation_state = 'Archived', updated_at = ? WHERE article_id = ?`).run(nowIso, articleId));
-      await bumpPublicCache(db);
+      if (article.activation_state === 'Archived') {
+        sendJson(res, 409, { ok: false, message: 'Archived articles cannot be submitted for review.' });
+        return true;
+      }
+      const upd = await db
+        .prepare(`UPDATE articles SET editorial_state = 'In review', submitted_at = ?, submitted_by = ?, approved_at = NULL, updated_at = ? WHERE article_id = ? AND editorial_state = 'Draft' AND activation_state != 'Archived'`)
+        .run(nowIso, session.user_id, nowIso, articleId);
+      if (!upd.changes) {
+        sendJson(res, 409, { ok: false, message: article.editorial_state === 'In review' ? 'This article is already submitted and awaiting review.' : 'Save a Draft update before submitting for review.' });
+        return true;
+      }
+      const approvers = (await listActiveApprovers(db, 'article')).map((u) => u.user_id).filter((id) => id !== session.user_id);
+      await notifyContent(db, approvers, {
+        type: 'submitted',
+        title: `Article submitted for approval: ${article.title}`,
+        body: `Submitted by ${session.full_name} (/insights/${article.slug}/).`,
+        link: contentReviewHref('article', articleId),
+        dedupeKey: `content:article:submit:${articleId}:${nowIso}`,
+      });
+      await recordAudit(db, session, 'content', 'article_submit_review', 'article', articleId);
+      sendJson(res, 200, { ok: true, editorial_state: 'In review', message: 'Article submitted for approval.' });
+      return true;
     }
-    await recordAudit(db, session, 'content', `article_${action}`, 'article', articleId);
-    sendJson(res, 200, { ok: true });
-    return true;
+    if (action === 'return-draft') {
+      const reviewComment = String(fields.review_comment || '').trim().slice(0, 500);
+      if (!reviewComment) {
+        sendJson(res, 422, { ok: false, message: 'Review comment is required when requesting changes.' });
+        return true;
+      }
+      const upd = await db
+        .prepare(`UPDATE articles SET editorial_state = 'Draft', review_comment = ?, reviewer_name = ?, approved_at = NULL, updated_at = ? WHERE article_id = ? AND editorial_state IN ('In review', 'Approved') AND activation_state != 'Archived'`)
+        .run(reviewComment, session.full_name, nowIso, articleId);
+      if (!upd.changes) {
+        sendJson(res, 409, { ok: false, message: 'Only articles in "In review" or "Approved" state can be returned for changes.' });
+        return true;
+      }
+      const recipients = await resolveItemRecipientIds(db, 'article', article);
+      await notifyContent(db, recipients.filter((id) => id !== session.user_id), {
+        type: 'changes_requested',
+        title: `Changes requested on article: ${article.title}`,
+        body: `${session.full_name}: ${reviewComment}`,
+        link: `/admin/pages?tab=articles&article=${encodeURIComponent(articleId)}`,
+        dedupeKey: `content:article:changes:${articleId}:${nowIso}`,
+      });
+      await recordAudit(db, session, 'content', 'article_return_draft', 'article', articleId, { review_comment: reviewComment });
+      sendJson(res, 200, { ok: true, editorial_state: 'Draft', review_comment: reviewComment, message: 'Changes requested and editor notified.' });
+      return true;
+    }
+    if (action === 'approve') {
+      // Strict state machine + atomic transition: ONLY items currently in 'In review' can be approved.
+      // Approve does NOT auto-publish: leaves activation_state unchanged (Ready to Publish if Unpublished).
+      const upd = await db
+        .prepare(`UPDATE articles SET editorial_state = 'Approved', reviewer_name = ?, approved_at = ?, review_comment = NULL, updated_at = ? WHERE article_id = ? AND editorial_state = 'In review' AND activation_state != 'Archived'`)
+        .run(session.full_name, nowIso, nowIso, articleId);
+      if (!upd.changes) {
+        sendJson(res, 409, { ok: false, message: 'Only articles currently in "In review" state can be approved.' });
+        return true;
+      }
+      const recipients = await resolveItemRecipientIds(db, 'article', article);
+      const publishers = (await listActiveUsersWithPermission(db, PERMISSIONS.PUBLISH_CONTENT)).map((u) => u.user_id);
+      await notifyContent(db, [...recipients, ...publishers].filter((id) => id !== session.user_id), {
+        type: 'approved',
+        title: `Article approved & ready to publish: ${article.title}`,
+        body: `Approved by ${session.full_name}. Review readiness checklist and publish when ready.`,
+        link: contentReviewHref('article', articleId),
+        dedupeKey: `content:article:approve:${articleId}:${nowIso}`,
+      });
+      await recordAudit(db, session, 'content', 'article_approve', 'article', articleId, {
+        self_authored: Boolean(
+          (article.submitted_by && article.submitted_by === session.user_id) ||
+          (article.author_name && article.author_name === session.full_name)
+        ),
+      });
+      sendJson(res, 200, {
+        ok: true,
+        editorial_state: 'Approved',
+        activation_state: article.activation_state,
+        message: 'Article approved and moved to Ready to Publish. It is not live yet until published.',
+      });
+      return true;
+    }
+    if (action === 'publish') {
+      if (article.editorial_state !== 'Approved') {
+        sendJson(res, 409, { ok: false, message: 'This article must be approved before publishing.' });
+        return true;
+      }
+      const publishedSnapshotJson = JSON.stringify({
+        slug: article.slug,
+        title: article.title,
+        buyer_target: article.buyer_target,
+        related_service: article.related_service || null,
+        summary: article.summary,
+        body_html: article.body_html,
+        sources_note: article.sources_note,
+        author_name: article.author_name,
+        reviewer_name: article.reviewer_name || session.full_name,
+      });
+      const upd = await db
+        .prepare(
+          `UPDATE articles SET editorial_state = 'Approved', activation_state = 'Live', published_snapshot_json = ?, reviewer_name = COALESCE(reviewer_name, ?), approved_at = COALESCE(approved_at, ?), review_comment = NULL, published_at = COALESCE(published_at, ?), updated_at = ?
+           WHERE article_id = ? AND editorial_state = 'Approved' AND activation_state != 'Archived' AND (activation_state != 'Live' OR published_snapshot_json IS NULL OR published_snapshot_json != ?)`
+        )
+        .run(publishedSnapshotJson, session.full_name, nowIso, nowIso, nowIso, articleId, publishedSnapshotJson);
+      if (!upd.changes) {
+        sendJson(res, 409, { ok: false, message: 'This approved article revision is already published live.' });
+        return true;
+      }
+      await bumpPublicCache(db);
+      const recipients = await resolveItemRecipientIds(db, 'article', article);
+      await notifyContent(db, recipients.filter((id) => id !== session.user_id), {
+        type: 'published',
+        title: `Article published live: ${article.title}`,
+        body: `Published by ${session.full_name} at /insights/${article.slug}/`,
+        link: contentReviewHref('article', articleId),
+        dedupeKey: `content:article:publish:${articleId}:${nowIso}`,
+      });
+      await recordAudit(db, session, 'content', 'article_publish', 'article', articleId);
+      sendJson(res, 200, { ok: true, activation_state: 'Live', message: 'Article published live.' });
+      return true;
+    }
+    if (action === 'archive') {
+      await db.prepare(`UPDATE articles SET activation_state = 'Archived', updated_at = ? WHERE article_id = ?`).run(nowIso, articleId);
+      await bumpPublicCache(db);
+      await recordAudit(db, session, 'content', 'article_archive', 'article', articleId);
+      sendJson(res, 200, { ok: true, activation_state: 'Archived', message: 'Article archived and removed from public listings.' });
+      return true;
+    }
   }
 
   const articleEditMatch = pathname.match(/^\/admin\/api\/articles\/([a-zA-Z0-9-]+)$/);
@@ -801,23 +1038,54 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 404, { ok: false, message: 'Article not found.' });
       return true;
     }
-    (await db.prepare(
-      `UPDATE articles SET
-        title = ?, buyer_target = ?, related_service = ?, summary = ?, body_html = ?, sources_note = ?,
-        editorial_state = 'Draft', updated_at = ?
-       WHERE article_id = ?`
-    ).run(
-      String(fields.title ?? article.title).trim(),
-      String(fields.buyer_target ?? article.buyer_target).trim(),
-      fields.related_service !== undefined ? sanitizeSingleServiceId(fields.related_service, article.related_service) : article.related_service,
-      String(fields.summary ?? article.summary).trim(),
-      fields.body_html !== undefined ? sanitizeRichHtml(fields.body_html) : article.body_html,
-      String(fields.sources_note ?? article.sources_note).trim(),
-      nowIso,
-      article.article_id
-    ));
-    await recordAudit(db, session, 'content', 'edit_article_draft', 'article', article.article_id);
-    sendJson(res, 200, { ok: true });
+    const needsReapproval = article.editorial_state === 'Approved' || article.activation_state === 'Live';
+    // Preserve the existing published snapshot whenever a Live article is edited so /insights/<slug>/ stays online!
+    const preservedSnapshot =
+      article.activation_state === 'Live'
+        ? article.published_snapshot_json ||
+          (article.editorial_state === 'Approved'
+            ? JSON.stringify({
+                slug: article.slug,
+                title: article.title,
+                buyer_target: article.buyer_target,
+                related_service: article.related_service || null,
+                summary: article.summary,
+                body_html: article.body_html,
+                sources_note: article.sources_note,
+                author_name: article.author_name,
+                reviewer_name: article.reviewer_name || null,
+              })
+            : null)
+        : article.published_snapshot_json || null;
+    await db
+      .prepare(
+        `UPDATE articles SET
+          title = ?, buyer_target = ?, related_service = ?, summary = ?, body_html = ?, sources_note = ?,
+          editorial_state = 'Draft', approved_at = NULL, published_snapshot_json = ?, updated_at = ?
+         WHERE article_id = ?`
+      )
+      .run(
+        String(fields.title ?? article.title).trim(),
+        String(fields.buyer_target ?? article.buyer_target).trim(),
+        fields.related_service !== undefined ? sanitizeSingleServiceId(fields.related_service, article.related_service) : article.related_service,
+        String(fields.summary ?? article.summary).trim(),
+        fields.body_html !== undefined ? sanitizeRichHtml(fields.body_html) : article.body_html,
+        String(fields.sources_note ?? article.sources_note).trim(),
+        preservedSnapshot,
+        nowIso,
+        article.article_id
+      );
+    await recordAudit(db, session, 'content', 'edit_article_draft', 'article', article.article_id, {
+      reapproval_triggered: needsReapproval,
+    });
+    if (needsReapproval) await bumpPublicCache(db);
+    sendJson(res, 200, {
+      ok: true,
+      reapproval_triggered: needsReapproval,
+      message: needsReapproval
+        ? 'Changes saved as Draft. Submit for re-approval before publishing the updated article.'
+        : 'Article draft saved.',
+    });
     return true;
   }
 
@@ -865,7 +1133,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     return true;
   }
 
-  const claimActionMatch = pathname.match(/^\/admin\/api\/claims\/([a-zA-Z0-9-]+)\/(approve|withdraw)$/);
+  const claimActionMatch = pathname.match(/^\/admin\/api\/claims\/([a-zA-Z0-9-]+)\/(approve|return-draft|withdraw)$/);
   if (claimActionMatch) {
     const [, claimId, action] = claimActionMatch;
     const neededClaimPerm = action === 'withdraw' ? PERMISSIONS.PUBLISH_CONTENT : PERMISSIONS.APPROVE_CONTENT;
@@ -878,16 +1146,47 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       sendJson(res, 404, { ok: false, message: 'Claim or testimonial not found.' });
       return true;
     }
+    if (action === 'return-draft') {
+      const reviewComment = String(fields.review_comment || '').trim().slice(0, 500);
+      if (!reviewComment) {
+        sendJson(res, 422, { ok: false, message: 'Review comment is required when requesting changes.' });
+        return true;
+      }
+      await db
+        .prepare(`UPDATE testimonials_claims SET status = 'proposed wording', review_comment = ?, approved_at = NULL, updated_at = ? WHERE claim_id = ?`)
+        .run(reviewComment, nowIso, claimId);
+      const recipients = await resolveItemRecipientIds(db, 'claim', claim);
+      await notifyContent(db, recipients.filter((id) => id !== session.user_id), {
+        type: 'changes_requested',
+        title: `Changes requested on claim: ${claim.title}`,
+        body: `${session.full_name}: ${reviewComment}`,
+        link: `/admin/pages?tab=claims&claim=${encodeURIComponent(claimId)}`,
+        dedupeKey: `content:claim:changes:${claimId}:${nowIso.slice(0, 16)}`,
+      });
+      await recordAudit(db, session, 'content', 'return_claim_draft', 'claim', claimId, { review_comment: reviewComment });
+      sendJson(res, 200, { ok: true, status: 'proposed wording', review_comment: reviewComment, message: 'Changes requested and editor notified.' });
+      return true;
+    }
     const nextStatus =
       action === 'withdraw'
         ? 'withdrawn'
         : fields.status === 'established company fact'
           ? 'established company fact'
           : 'approved for publication';
-    await db.prepare(`UPDATE testimonials_claims SET status = ?, updated_at = ? WHERE claim_id = ?`).run(nextStatus, nowIso, claimId);
+    await db
+      .prepare(`UPDATE testimonials_claims SET status = ?, review_comment = NULL, approved_at = ?, updated_at = ? WHERE claim_id = ?`)
+      .run(nextStatus, action === 'approve' ? nowIso : claim.approved_at || null, nowIso, claimId);
     await bumpPublicCache(db);
     await recordAudit(db, session, 'content', `${action}_claim`, 'claim', claimId, { status: nextStatus });
-    sendJson(res, 200, { ok: true, status: nextStatus });
+    const recipients = await resolveItemRecipientIds(db, 'claim', claim);
+    await notifyContent(db, recipients.filter((id) => id !== session.user_id), {
+      type: action === 'withdraw' ? 'changes_requested' : 'approved',
+      title: `Claim ${action === 'withdraw' ? 'withdrawn' : 'approved'}: ${claim.title}`,
+      body: `Updated to "${nextStatus}" by ${session.full_name}.`,
+      link: contentReviewHref('claim', claimId),
+      dedupeKey: `content:claim:${action}:${claimId}:${nowIso.slice(0, 16)}`,
+    });
+    sendJson(res, 200, { ok: true, status: nextStatus, message: action === 'withdraw' ? 'Claim withdrawn from publication.' : 'Claim approved for publication.' });
     return true;
   }
 
@@ -905,7 +1204,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     (await db.prepare(
       `UPDATE testimonials_claims SET
         title = ?, exact_text = ?, attribution = ?, evidence_source = ?,
-        review_date = ?, expiry_date = ?, status = 'proposed wording', updated_at = ?
+        review_date = ?, expiry_date = ?, status = 'proposed wording', approved_at = NULL, updated_at = ?
        WHERE claim_id = ?`
     ).run(
       String(fields.title ?? claim.title).trim(),
@@ -985,6 +1284,98 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     return true;
   }
 
+  const campWorkflowMatch = pathname.match(/^\/admin\/api\/campaigns\/([a-zA-Z0-9-]+)\/(submit-review|approve|return-draft)$/);
+  if (campWorkflowMatch) {
+    const [, campId, action] = campWorkflowMatch;
+    const neededPerm = action === 'submit-review' ? PERMISSIONS.MANAGE_CAMPAIGNS : PERMISSIONS.PUBLISH_CAMPAIGNS;
+    if (!hasPermission(session, neededPerm) && !(action !== 'submit-review' && hasPermission(session, PERMISSIONS.APPROVE_CONTENT))) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden' });
+      return true;
+    }
+    const camp = await db.prepare('SELECT * FROM campaigns WHERE campaign_id = ?').get(campId);
+    if (!camp) {
+      sendJson(res, 404, { ok: false, message: 'Campaign not found.' });
+      return true;
+    }
+    if (camp.activation_state === 'Archived') {
+      sendJson(res, 409, { ok: false, message: 'Archived campaigns cannot be submitted or modified.' });
+      return true;
+    }
+    if (action === 'submit-review') {
+      const upd = await db
+        .prepare(`UPDATE campaigns SET editorial_state = 'In review', submitted_at = ?, submitted_by = ?, approved_at = NULL, updated_at = ? WHERE campaign_id = ? AND editorial_state = 'Draft' AND activation_state != 'Archived'`)
+        .run(nowIso, session.user_id, nowIso, camp.campaign_id);
+      if (!upd.changes) {
+        sendJson(res, 409, { ok: false, message: camp.editorial_state === 'In review' ? 'This campaign is already submitted and awaiting review.' : 'Save a Draft update before submitting for review.' });
+        return true;
+      }
+      const approvers = (await listActiveApprovers(db, 'campaign')).map((u) => u.user_id).filter((id) => id !== session.user_id);
+      await notifyContent(db, approvers, {
+        type: 'submitted',
+        title: `Campaign submitted for approval: ${camp.internal_title}`,
+        body: `Submitted by ${session.full_name} (slot: ${camp.placement_slot}).`,
+        link: contentReviewHref('campaign', camp.campaign_id),
+        dedupeKey: `content:campaign:submit:${camp.campaign_id}:${nowIso}`,
+      });
+      await recordAudit(db, session, 'campaigns', 'submit_campaign_review', 'campaign', camp.campaign_id);
+      sendJson(res, 200, { ok: true, editorial_state: 'In review', message: 'Campaign submitted for approval.' });
+      return true;
+    }
+    if (action === 'return-draft') {
+      const reviewComment = String(fields.review_comment || '').trim().slice(0, 500);
+      if (!reviewComment) {
+        sendJson(res, 422, { ok: false, message: 'Review comment is required when requesting changes.' });
+        return true;
+      }
+      const upd = await db
+        .prepare(`UPDATE campaigns SET editorial_state = 'Draft', review_comment = ?, approved_at = NULL, updated_at = ? WHERE campaign_id = ? AND editorial_state IN ('In review', 'Approved') AND activation_state != 'Archived'`)
+        .run(reviewComment, nowIso, camp.campaign_id);
+      if (!upd.changes) {
+        sendJson(res, 409, { ok: false, message: 'Only campaigns in "In review" or "Approved" state can be returned for changes.' });
+        return true;
+      }
+      const recipients = await resolveItemRecipientIds(db, 'campaign', camp);
+      await notifyContent(db, recipients.filter((id) => id !== session.user_id), {
+        type: 'changes_requested',
+        title: `Changes requested on campaign: ${camp.internal_title}`,
+        body: `${session.full_name}: ${reviewComment}`,
+        link: `/admin/campaigns?edit=${encodeURIComponent(camp.campaign_id)}#campaign-editor-panel`,
+        dedupeKey: `content:campaign:changes:${camp.campaign_id}:${nowIso}`,
+      });
+      await recordAudit(db, session, 'campaigns', 'return_campaign_draft', 'campaign', camp.campaign_id, { review_comment: reviewComment });
+      sendJson(res, 200, { ok: true, editorial_state: 'Draft', review_comment: reviewComment, message: 'Changes requested and editor notified.' });
+      return true;
+    }
+    // Strict state machine + atomic transition: ONLY items currently in 'In review' can be approved.
+    // Approve does NOT auto-publish/schedule: keeps activation_state = 'Unpublished' (Ready to Publish).
+    const upd = await db
+      .prepare(`UPDATE campaigns SET editorial_state = 'Approved', approver_id = ?, approved_at = ?, review_comment = NULL, updated_at = ? WHERE campaign_id = ? AND editorial_state = 'In review' AND activation_state != 'Archived'`)
+      .run(session.user_id, nowIso, nowIso, camp.campaign_id);
+    if (!upd.changes) {
+      sendJson(res, 409, { ok: false, message: 'Only campaigns currently in "In review" state can be approved.' });
+      return true;
+    }
+    const recipients = await resolveItemRecipientIds(db, 'campaign', camp);
+    const publishers = (await listActiveUsersWithPermission(db, PERMISSIONS.PUBLISH_CAMPAIGNS)).map((u) => u.user_id);
+    await notifyContent(db, [...recipients, ...publishers].filter((id) => id !== session.user_id), {
+      type: 'approved',
+      title: `Campaign approved & ready to publish: ${camp.internal_title}`,
+      body: `Approved by ${session.full_name}. Ready to schedule or publish.`,
+      link: contentReviewHref('campaign', camp.campaign_id),
+      dedupeKey: `content:campaign:approve:${camp.campaign_id}:${nowIso}`,
+    });
+    await recordAudit(db, session, 'campaigns', 'approve_campaign', 'campaign', camp.campaign_id, {
+      self_authored: Boolean(camp.submitted_by && camp.submitted_by === session.user_id),
+    });
+    sendJson(res, 200, {
+      ok: true,
+      editorial_state: 'Approved',
+      activation_state: camp.activation_state,
+      message: 'Campaign approved and moved to Ready to Publish. Publish & Schedule when ready.',
+    });
+    return true;
+  }
+
   const campApproveMatch = pathname.match(/^\/admin\/api\/campaigns\/([a-zA-Z0-9-]+)\/approve-schedule$/);
   if (campApproveMatch) {
     if (!hasPermission(session, PERMISSIONS.PUBLISH_CAMPAIGNS)) {
@@ -994,6 +1385,10 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     const camp = await db.prepare('SELECT * FROM campaigns WHERE campaign_id = ?').get(campApproveMatch[1]);
     if (!camp) {
       sendJson(res, 404, { ok: false, message: 'Campaign not found.' });
+      return true;
+    }
+    if (camp.editorial_state !== 'Approved') {
+      sendJson(res, 409, { ok: false, message: 'Campaign must be approved before publishing.' });
       return true;
     }
     if (camp.asset_id) {
@@ -1022,15 +1417,30 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
     const nextActivation = nowMs >= startMs ? 'Live' : 'Scheduled';
-    await db.prepare(
-      `UPDATE campaigns SET editorial_state = 'Approved', activation_state = ?, approver_id = ?, updated_at = ? WHERE campaign_id = ?`
-    ).run(nextActivation, session.user_id, nowIso, camp.campaign_id);
+    const updCamp = await db
+      .prepare(
+        `UPDATE campaigns SET editorial_state = 'Approved', activation_state = ?, approver_id = COALESCE(approver_id, ?), approved_at = COALESCE(approved_at, ?), review_comment = NULL, updated_at = ?
+         WHERE campaign_id = ? AND editorial_state = 'Approved' AND activation_state NOT IN ('Live', 'Scheduled', 'Archived')`
+      )
+      .run(nextActivation, session.user_id, nowIso, nowIso, camp.campaign_id);
+    if (!updCamp.changes) {
+      sendJson(res, 409, { ok: false, message: 'This approved campaign is already live, scheduled, or archived.' });
+      return true;
+    }
     if (camp.asset_id) {
-      (await db.prepare('UPDATE media_assets SET is_public_published = 1 WHERE asset_id = ?').run(camp.asset_id));
+      await db.prepare('UPDATE media_assets SET is_public_published = 1 WHERE asset_id = ?').run(camp.asset_id);
     }
     await bumpPublicCache(db);
     await recordAudit(db, session, 'campaigns', 'approve_schedule_campaign', 'campaign', camp.campaign_id, { activation_state: nextActivation });
-    sendJson(res, 200, { ok: true, activation_state: nextActivation });
+    const recipients = await resolveItemRecipientIds(db, 'campaign', camp);
+    await notifyContent(db, recipients.filter((id) => id !== session.user_id), {
+      type: 'published',
+      title: `Campaign ${nextActivation === 'Live' ? 'published live' : 'scheduled'}: ${camp.internal_title}`,
+      body: `Status set to ${nextActivation} by ${session.full_name}.`,
+      link: contentReviewHref('campaign', camp.campaign_id),
+      dedupeKey: `content:campaign:publish:${camp.campaign_id}:r${camp.content_revision}`,
+    });
+    sendJson(res, 200, { ok: true, activation_state: nextActivation, message: `Campaign is now ${nextActivation}.` });
     return true;
   }
 
@@ -1103,7 +1513,7 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       `UPDATE campaigns SET
         internal_title = ?, placement_slot = ?, target_service_slugs_json = ?, heading = ?, summary = ?,
         cta_label = ?, cta_destination = ?, asset_id = ?, priority = ?, start_at = ?, end_at = ?, is_evergreen = ?,
-        landing_expiry_policy = ?, content_revision = ?, editorial_state = 'Draft', activation_state = 'Unpublished', updated_at = ?
+        landing_expiry_policy = ?, content_revision = ?, editorial_state = 'Draft', activation_state = 'Unpublished', approved_at = NULL, updated_at = ?
        WHERE campaign_id = ?`
     ).run(
       String(fields.internal_title ?? camp.internal_title).trim(),
@@ -1456,6 +1866,16 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       nextCoverId = cover.coverAssetId;
     }
 
+    const substantiveChanged =
+      (fields.title !== undefined && String(fields.title).trim() !== String(proj.title || '').trim()) ||
+      (fields.challenge !== undefined && String(fields.challenge).trim() !== String(proj.challenge || '').trim()) ||
+      (fields.agreed_scope !== undefined && String(fields.agreed_scope).trim() !== String(proj.agreed_scope || '').trim()) ||
+      (fields.completed_work !== undefined && String(fields.completed_work).trim() !== String(proj.completed_work || '').trim()) ||
+      (fields.verified_result !== undefined && String(fields.verified_result).trim() !== String(proj.verified_result || '').trim());
+    // Editing substantive copy on an Approved-but-Unpublished project resets it to Draft for re-approval.
+    // Live projects keep their existing cover/metadata update behavior (tested in project-cover.test.js).
+    const resetApproval = proj.editorial_state === 'Approved' && proj.activation_state !== 'Live' && substantiveChanged;
+
     await db.prepare(
       `UPDATE projects SET
         title = ?, property_type = ?, city_region = ?, completion_date = ?,
@@ -1463,7 +1883,8 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         coordinated_notes = ?, operating_constraints = ?, completed_work = ?, verified_result = ?,
         related_services_json = ?, meta_title = ?, meta_description = ?, featured_order = ?,
         naming_decision = ?, cover_asset_id = ?, completion_documented = ?,
-        client_permission_verified = ?, featured_on_home = ?, is_private_test = ?, updated_at = ?
+        client_permission_verified = ?, featured_on_home = ?, is_private_test = ?,
+        editorial_state = ?, approved_at = ?, updated_at = ?
        WHERE project_id = ?`
     ).run(
       String(fields.title ?? proj.title).trim(),
@@ -1488,13 +1909,23 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       fields.client_permission_verified !== undefined ? (fields.client_permission_verified ? 1 : 0) : proj.client_permission_verified,
       fields.featured_on_home !== undefined ? (fields.featured_on_home ? 1 : 0) : proj.featured_on_home,
       fields.is_private_test !== undefined ? (fields.is_private_test ? 1 : 0) : proj.is_private_test,
+      resetApproval ? 'Draft' : proj.editorial_state,
+      resetApproval ? null : (proj.approved_at || null),
       nowIso,
       proj.project_id
     );
     await bumpPublicCache(db);
-    await recordAudit(db, session, 'projects', 'update_project', 'project', proj.project_id,
-      nextCoverId !== proj.cover_asset_id ? { cover_from: proj.cover_asset_id || null, cover_to: nextCoverId || null } : undefined);
-    sendJson(res, 200, { ok: true });
+    await recordAudit(db, session, 'projects', 'update_project', 'project', proj.project_id, {
+      ...(nextCoverId !== proj.cover_asset_id ? { cover_from: proj.cover_asset_id || null, cover_to: nextCoverId || null } : {}),
+      ...(resetApproval ? { reapproval_triggered: true } : {}),
+    });
+    sendJson(res, 200, {
+      ok: true,
+      reapproval_triggered: resetApproval,
+      message: resetApproval
+        ? 'Changes saved. This project was reset to Draft and must be re-approved before publishing.'
+        : 'Changes saved successfully.',
+    });
     return true;
   }
 
@@ -1587,9 +2018,21 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
     return true;
   }
 
-  const projPublishMatch = pathname.match(/^\/admin\/api\/projects\/([a-zA-Z0-9-]+)\/(publish|archive|submit-review|return-draft)$/);
+  const projPublishMatch = pathname.match(/^\/admin\/api\/projects\/([a-zA-Z0-9-]+)\/(publish|archive|submit-review|approve|return-draft)$/);
   if (projPublishMatch) {
     const [, projId, action] = projPublishMatch;
+    if (action === 'submit-review' && !hasPermission(session, PERMISSIONS.EDIT_PROJECTS)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden: Edit projects permission required to submit for review.' });
+      return true;
+    }
+    if ((action === 'approve' || action === 'return-draft') && !hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS) && !hasPermission(session, PERMISSIONS.APPROVE_CONTENT)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden: Approver and Publisher permission required.' });
+      return true;
+    }
+    if ((action === 'publish' || action === 'archive') && !hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS)) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden: Approver and Publisher permission required.' });
+      return true;
+    }
     const proj = await db.prepare('SELECT * FROM projects WHERE project_id = ?').get(projId);
     if (!proj) {
       sendJson(res, 404, { ok: false, message: 'Project not found.' });
@@ -1601,22 +2044,97 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         sendJson(res, 403, { ok: false, message: 'Forbidden: Edit projects permission required to submit for review.' });
         return true;
       }
-      await db.prepare(`UPDATE projects SET editorial_state = 'In review', updated_at = ? WHERE project_id = ?`).run(nowIso, proj.project_id);
+      if (proj.activation_state === 'Archived') {
+        sendJson(res, 409, { ok: false, message: 'Archived projects cannot be submitted for review.' });
+        return true;
+      }
+      const upd = await db
+        .prepare(`UPDATE projects SET editorial_state = 'In review', submitted_at = ?, submitted_by = ?, approved_at = NULL, updated_at = ? WHERE project_id = ? AND editorial_state = 'Draft' AND activation_state != 'Archived'`)
+        .run(nowIso, session.user_id, nowIso, proj.project_id);
+      if (!upd.changes) {
+        sendJson(res, 409, { ok: false, message: proj.editorial_state === 'In review' ? 'This project is already submitted and awaiting review.' : 'Save a Draft update before submitting for review.' });
+        return true;
+      }
       await bumpPublicCache(db);
       await recordAudit(db, session, 'projects', 'submit_project_review', 'project', proj.project_id);
-      sendJson(res, 200, { ok: true, message: 'Project submitted for publisher review.' });
+      const approvers = (await listActiveApprovers(db, 'project')).map((u) => u.user_id).filter((id) => id !== session.user_id);
+      await notifyContent(db, approvers, {
+        type: 'submitted',
+        title: `Project submitted for approval: ${proj.title}`,
+        body: `Submitted by ${session.full_name} (${proj.property_type}, ${proj.city_region}).`,
+        link: contentReviewHref('project', proj.project_id),
+        dedupeKey: `content:project:submit:${proj.project_id}:${nowIso}`,
+      });
+      sendJson(res, 200, { ok: true, editorial_state: 'In review', message: 'Project submitted for approval. Approvers have been notified.' });
+      return true;
+    }
+
+    if (action === 'approve') {
+      if (!hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS) && !hasPermission(session, PERMISSIONS.APPROVE_CONTENT)) {
+        sendJson(res, 403, { ok: false, message: 'Forbidden: Approver and Publisher permission required to approve projects.' });
+        return true;
+      }
+      // Strict state machine + atomic transition: ONLY items currently in 'In review' can be approved.
+      // Approve does NOT auto-publish: keeps activation_state = 'Unpublished' (Ready to Publish).
+      const upd = await db
+        .prepare(`UPDATE projects SET editorial_state = 'Approved', approver_id = ?, approved_at = ?, review_comment = NULL, updated_at = ? WHERE project_id = ? AND editorial_state = 'In review' AND activation_state != 'Archived'`)
+        .run(session.user_id, nowIso, nowIso, proj.project_id);
+      if (!upd.changes) {
+        sendJson(res, 409, { ok: false, message: 'Only projects currently in "In review" state can be approved.' });
+        return true;
+      }
+      await recordAudit(db, session, 'projects', 'approve_project', 'project', proj.project_id, {
+        self_authored: Boolean(
+          (proj.owner_id && proj.owner_id === session.user_id) ||
+          (proj.submitted_by && proj.submitted_by === session.user_id)
+        ),
+      });
+      const recipients = await resolveItemRecipientIds(db, 'project', proj, null, { fallbackRolePerm: PERMISSIONS.EDIT_PROJECTS });
+      const publishers = (await listActiveUsersWithPermission(db, PERMISSIONS.PUBLISH_PROJECTS)).map((u) => u.user_id);
+      await notifyContent(db, [...recipients, ...publishers].filter((id) => id !== session.user_id), {
+        type: 'approved',
+        title: `Project approved & ready to publish: ${proj.title}`,
+        body: `Approved by ${session.full_name}. Verify photo rights & checklist before publishing live.`,
+        link: contentReviewHref('project', proj.project_id),
+        dedupeKey: `content:project:approve:${proj.project_id}:${nowIso}`,
+      });
+      sendJson(res, 200, {
+        ok: true,
+        editorial_state: 'Approved',
+        activation_state: proj.activation_state,
+        message: 'Project approved and moved to Ready to Publish. It is not live yet until published.',
+      });
       return true;
     }
 
     if (action === 'return-draft') {
-      if (!hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS)) {
-        sendJson(res, 403, { ok: false, message: 'Forbidden: Approver and Publisher permission required to return projects.' });
+      if (!hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS) && !hasPermission(session, PERMISSIONS.APPROVE_CONTENT)) {
+        sendJson(res, 403, { ok: false, message: 'Forbidden: Approver and Publisher permission required to request changes.' });
         return true;
       }
-      await db.prepare(`UPDATE projects SET editorial_state = 'Draft', activation_state = 'Unpublished', updated_at = ? WHERE project_id = ?`).run(nowIso, proj.project_id);
+      const reviewComment = String(fields.review_comment || '').trim().slice(0, 500);
+      if (!reviewComment) {
+        sendJson(res, 422, { ok: false, message: 'Please explain what changes are required before returning this project.' });
+        return true;
+      }
+      const upd = await db
+        .prepare(`UPDATE projects SET editorial_state = 'Draft', activation_state = CASE WHEN activation_state = 'Live' THEN 'Unpublished' ELSE activation_state END, review_comment = ?, approved_at = NULL, updated_at = ? WHERE project_id = ? AND editorial_state IN ('In review', 'Approved') AND activation_state != 'Archived'`)
+        .run(reviewComment, nowIso, proj.project_id);
+      if (!upd.changes) {
+        sendJson(res, 409, { ok: false, message: 'Only projects in "In review" or "Approved" state can be returned for changes.' });
+        return true;
+      }
       await bumpPublicCache(db);
-      await recordAudit(db, session, 'projects', 'return_project_draft', 'project', proj.project_id);
-      sendJson(res, 200, { ok: true, message: 'Project returned to Draft status.' });
+      await recordAudit(db, session, 'projects', 'return_project_draft', 'project', proj.project_id, { review_comment: reviewComment });
+      const recipients = await resolveItemRecipientIds(db, 'project', proj, null, { fallbackRolePerm: PERMISSIONS.EDIT_PROJECTS });
+      await notifyContent(db, recipients.filter((id) => id !== session.user_id), {
+        type: 'changes_requested',
+        title: `Changes requested on project: ${proj.title}`,
+        body: `${session.full_name}: ${reviewComment}`,
+        link: `/admin/projects?view=edit&id=${encodeURIComponent(proj.project_id)}`,
+        dedupeKey: `content:project:changes:${proj.project_id}:${nowIso}`,
+      });
+      sendJson(res, 200, { ok: true, editorial_state: 'Draft', review_comment: reviewComment, message: 'Changes requested and editor notified.' });
       return true;
     }
 
@@ -1625,10 +2143,19 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       return true;
     }
     if (action === 'archive') {
-      (await db.prepare(`UPDATE projects SET activation_state = 'Archived', updated_at = ? WHERE project_id = ?`).run(nowIso, proj.project_id));
+      await db.prepare(`UPDATE projects SET activation_state = 'Archived', updated_at = ? WHERE project_id = ?`).run(nowIso, proj.project_id);
       await bumpPublicCache(db);
       await recordAudit(db, session, 'projects', 'archive_project', 'project', proj.project_id);
-      sendJson(res, 200, { ok: true });
+      sendJson(res, 200, { ok: true, activation_state: 'Archived', message: 'Project archived and removed from public listings.' });
+      return true;
+    }
+    // Strict workflow: project MUST be Approved before publishing (no bypass for any role).
+    if (proj.editorial_state !== 'Approved') {
+      sendJson(res, 409, { ok: false, message: 'This project must be approved before it can be published.' });
+      return true;
+    }
+    if (!proj.slug || !/^[a-z0-9-]+$/.test(String(proj.slug))) {
+      sendJson(res, 422, { ok: false, message: 'Cannot publish: a valid project URL slug (lowercase letters, numbers, and hyphens) is required.' });
       return true;
     }
     // Publish requires completion evidence + client permission verification + non-test flag (PROJ-02)
@@ -1656,17 +2183,30 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
         return true;
       }
     }
-    for (const aid of assetIdsToPublish) {
-      (await db.prepare('UPDATE media_assets SET is_public_published = 1 WHERE asset_id = ?').run(aid));
+    const updProj = await db
+      .prepare(
+        `UPDATE projects SET editorial_state = 'Approved', activation_state = 'Live', approver_id = COALESCE(approver_id, ?), approved_at = COALESCE(approved_at, ?), review_comment = NULL, updated_at = ?
+         WHERE project_id = ? AND editorial_state = 'Approved' AND activation_state != 'Live' AND activation_state != 'Archived'`
+      )
+      .run(session.user_id, nowIso, nowIso, proj.project_id);
+    if (!updProj.changes) {
+      sendJson(res, 409, { ok: false, message: 'This approved project is already published live or archived.' });
+      return true;
     }
-    (await db.prepare(`UPDATE projects SET editorial_state = 'Approved', activation_state = 'Live', approver_id = ?, updated_at = ? WHERE project_id = ?`).run(
-      session.user_id,
-      nowIso,
-      proj.project_id
-    ));
+    for (const aid of assetIdsToPublish) {
+      await db.prepare('UPDATE media_assets SET is_public_published = 1 WHERE asset_id = ?').run(aid);
+    }
     await bumpPublicCache(db);
     await recordAudit(db, session, 'projects', 'publish_project', 'project', proj.project_id);
-    sendJson(res, 200, { ok: true });
+    const recipients = await resolveItemRecipientIds(db, 'project', proj, null, { fallbackRolePerm: PERMISSIONS.EDIT_PROJECTS });
+    await notifyContent(db, recipients.filter((id) => id !== session.user_id), {
+      type: 'published',
+      title: `Project published live: ${proj.title}`,
+      body: `Published by ${session.full_name} at /projects/${proj.slug}/`,
+      link: contentReviewHref('project', proj.project_id),
+      dedupeKey: `content:project:publish:${proj.project_id}:${nowIso.slice(0, 10)}`,
+    });
+    sendJson(res, 200, { ok: true, activation_state: 'Live', message: `Project published live to /projects/${proj.slug}/.` });
     return true;
   }
 
@@ -2260,6 +2800,24 @@ export async function handleAdminApi(req, res, db, urlObj, storagePaths = STORAG
       link: `/admin/jobs?app=${encodeURIComponent(app.application_id)}#app-detail-panel`,
     });
     sendJson(res, 200, { ok: true, message: 'Review submitted. The Hiring Owner has been notified.' });
+    return true;
+  }
+
+  // Content workflow in-app notifications: mark all read (own notifications only).
+  if (pathname === '/admin/api/content/notifications/read-all') {
+    if (
+      !hasPermission(session, PERMISSIONS.EDIT_CONTENT) &&
+      !hasPermission(session, PERMISSIONS.APPROVE_CONTENT) &&
+      !hasPermission(session, PERMISSIONS.PUBLISH_CONTENT) &&
+      !hasPermission(session, PERMISSIONS.EDIT_PROJECTS) &&
+      !hasPermission(session, PERMISSIONS.PUBLISH_PROJECTS) &&
+      !hasPermission(session, PERMISSIONS.MANAGE_CAMPAIGNS)
+    ) {
+      sendJson(res, 403, { ok: false, message: 'Forbidden' });
+      return true;
+    }
+    await markContentNotificationsRead(db, session.user_id);
+    sendJson(res, 200, { ok: true, message: 'All content notifications marked as read.' });
     return true;
   }
 

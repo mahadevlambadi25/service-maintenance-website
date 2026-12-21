@@ -1585,8 +1585,8 @@ export async function saveProperty(db, actor, propertyId, fields) {
 // ------------------------------------------------------------------
 // Notifications
 // ------------------------------------------------------------------
-// Hiring notifications share this table (type prefix "hiring_") but are listed only in the hiring workspace.
-const NOT_HIRING = " AND notification_type NOT LIKE 'hiring_%'";
+// Hiring ("hiring_") and content-workflow ("content_") notifications share this table but stay in their own workspaces.
+const NOT_HIRING = " AND notification_type NOT LIKE 'hiring_%' AND notification_type NOT LIKE 'content_%'";
 
 export async function countUnreadNotifications(db, userId) {
   return Number((await db.prepare(`SELECT COUNT(*) AS c FROM crm_notifications WHERE user_id = ? AND read_at IS NULL${NOT_HIRING}`).get(userId))?.c || 0);

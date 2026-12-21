@@ -257,7 +257,7 @@ export async function detectPgNeedsMigration(runtimePool) {
     await runtimePool.query('SELECT note_kind, recommendation FROM application_notes LIMIT 1');
     // Content workflow review metadata (additive columns).
     await runtimePool.query('SELECT submitted_at, submitted_by, approved_at FROM pages LIMIT 1');
-    await runtimePool.query('SELECT review_comment, submitted_at, submitted_by, approved_at FROM articles LIMIT 1');
+    await runtimePool.query('SELECT review_comment, submitted_at, submitted_by, approved_at, published_snapshot_json FROM articles LIMIT 1');
     await runtimePool.query('SELECT review_comment, submitted_at, submitted_by, approved_at FROM projects LIMIT 1');
     await runtimePool.query('SELECT review_comment, submitted_at, submitted_by, approved_at FROM campaigns LIMIT 1');
     await runtimePool.query('SELECT review_comment, submitted_at, submitted_by, approved_at FROM testimonials_claims LIMIT 1');
@@ -1091,6 +1091,7 @@ export async function migrateSchema(db) {
     ['articles', 'submitted_at', 'TEXT'],
     ['articles', 'submitted_by', 'TEXT'],
     ['articles', 'approved_at', 'TEXT'],
+    ['articles', 'published_snapshot_json', 'TEXT'],
     ['projects', 'review_comment', 'TEXT'],
     ['projects', 'submitted_at', 'TEXT'],
     ['projects', 'submitted_by', 'TEXT'],

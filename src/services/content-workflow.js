@@ -89,6 +89,19 @@ export function deriveWorkflowStage(type, item, latestRev = null) {
   // article & project
   if (ed === 'In review') return 'in_review';
   if (ed === 'Draft') return comment ? 'changes_requested' : 'draft';
+  if (type === 'article' && ed === 'Approved' && act === 'Live' && item.published_snapshot_json) {
+    try {
+      const snap = JSON.parse(item.published_snapshot_json);
+      const dirty =
+        snap.title !== item.title ||
+        snap.buyer_target !== item.buyer_target ||
+        (snap.related_service || null) !== (item.related_service || null) ||
+        snap.summary !== item.summary ||
+        snap.body_html !== item.body_html ||
+        snap.sources_note !== item.sources_note;
+      if (dirty) return 'approved';
+    } catch {}
+  }
   if (ed === 'Approved' && act === 'Live') return 'published';
   if (ed === 'Approved') return 'approved';
   if (act === 'Live') return 'published';
@@ -99,6 +112,20 @@ export function isLiveWithPendingChanges(type, item) {
   if (!item) return false;
   if (type === 'page') {
     return item.activation_state === 'Live' && item.published_revision != null && Number(item.current_revision) !== Number(item.published_revision);
+  }
+  if (type === 'article' && item.activation_state === 'Live' && item.published_snapshot_json) {
+    if (item.editorial_state !== 'Approved') return true;
+    try {
+      const snap = JSON.parse(item.published_snapshot_json);
+      return (
+        snap.title !== item.title ||
+        snap.buyer_target !== item.buyer_target ||
+        (snap.related_service || null) !== (item.related_service || null) ||
+        snap.summary !== item.summary ||
+        snap.body_html !== item.body_html ||
+        snap.sources_note !== item.sources_note
+      );
+    } catch {}
   }
   return item.activation_state === 'Live' && item.editorial_state !== 'Approved';
 }

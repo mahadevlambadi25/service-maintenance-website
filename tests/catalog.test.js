@@ -275,7 +275,12 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
   });
 
   await t.test('PARTIAL PUBLISH: individually published catalog pages are reachable but the site stays pre-catalog', async () => {
+    const editor = await loginAs(baseUrl, 'editor@smiaz.local');
     const publisher = await loginAs(baseUrl, 'publisher@smiaz.local');
+    // Strict workflow: unapproved Draft cannot be published directly (409)
+    assert.equal((await postJson(baseUrl, `/admin/api/pages/${CATALOG_PAGE_IDS[5]}/publish`, publisher)).status, 409);
+    assert.equal((await postJson(baseUrl, `/admin/api/pages/${CATALOG_PAGE_IDS[5]}/submit-review`, editor)).status, 200);
+    assert.equal((await postJson(baseUrl, `/admin/api/pages/${CATALOG_PAGE_IDS[5]}/approve`, publisher)).status, 200);
     assert.equal((await postJson(baseUrl, `/admin/api/pages/${CATALOG_PAGE_IDS[5]}/publish`, publisher)).status, 200);
     assert.equal((await get('/services/electrical-lighting/')).status, 200);
     const home = await text('/');
@@ -284,8 +289,17 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
   });
 
   await t.test('LAUNCH: all 15 published -> catalog navigation, redirects, sitemap, associations', async () => {
+    const editor = await loginAs(baseUrl, 'editor@smiaz.local');
     const publisher = await loginAs(baseUrl, 'publisher@smiaz.local');
     for (const pageId of CATALOG_PAGE_IDS) {
+      const row = await db.prepare('SELECT editorial_state, activation_state FROM pages WHERE page_id = ?').get(pageId);
+      if (row.activation_state === 'Live' && row.editorial_state === 'Approved') continue;
+      if (row.editorial_state === 'Draft') {
+        assert.equal((await postJson(baseUrl, `/admin/api/pages/${pageId}/submit-review`, editor)).status, 200);
+      }
+      if (row.editorial_state !== 'Approved') {
+        assert.equal((await postJson(baseUrl, `/admin/api/pages/${pageId}/approve`, publisher)).status, 200);
+      }
       assert.equal((await postJson(baseUrl, `/admin/api/pages/${pageId}/publish`, publisher)).status, 200);
     }
 

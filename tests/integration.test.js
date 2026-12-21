@@ -426,6 +426,27 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     });
     const j2 = await c2.json();
 
+    // Strict workflow: Draft campaign cannot jump straight to publish/schedule (409)
+    const directPub = await fetch(`${baseUrl}/admin/api/campaigns/${j1.campaign_id}/approve-schedule`, {
+      method: 'POST',
+      headers: { Cookie: publisher.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': publisher.csrf },
+      body: JSON.stringify({ csrf_token: publisher.csrf }),
+    });
+    assert.equal(directPub.status, 409);
+
+    for (const cid of [j1.campaign_id, j2.campaign_id]) {
+      await fetch(`${baseUrl}/admin/api/campaigns/${cid}/submit-review`, {
+        method: 'POST',
+        headers: { Cookie: editor.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': editor.csrf },
+        body: JSON.stringify({ csrf_token: editor.csrf }),
+      });
+      await fetch(`${baseUrl}/admin/api/campaigns/${cid}/approve`, {
+        method: 'POST',
+        headers: { Cookie: publisher.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': publisher.csrf },
+        body: JSON.stringify({ csrf_token: publisher.csrf }),
+      });
+    }
+
     const pub1 = await fetch(`${baseUrl}/admin/api/campaigns/${j1.campaign_id}/approve-schedule`, {
       method: 'POST',
       headers: { Cookie: publisher.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': publisher.csrf },
@@ -516,6 +537,25 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
         featured_on_home: true,
         is_private_test: false,
       }),
+    });
+
+    // Strict workflow: Draft project must be submitted & approved before publishing (409)
+    const pubUnapproved = await fetch(`${baseUrl}/admin/api/projects/${prId}/publish`, {
+      method: 'POST',
+      headers: { Cookie: publisher.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': publisher.csrf },
+      body: JSON.stringify({ csrf_token: publisher.csrf }),
+    });
+    assert.equal(pubUnapproved.status, 409);
+
+    await fetch(`${baseUrl}/admin/api/projects/${prId}/submit-review`, {
+      method: 'POST',
+      headers: { Cookie: contributor.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': contributor.csrf },
+      body: JSON.stringify({ csrf_token: contributor.csrf }),
+    });
+    await fetch(`${baseUrl}/admin/api/projects/${prId}/approve`, {
+      method: 'POST',
+      headers: { Cookie: publisher.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': publisher.csrf },
+      body: JSON.stringify({ csrf_token: publisher.csrf }),
     });
 
     // Cannot publish before rights approved on assets
@@ -1397,6 +1437,16 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
       }),
     })).json();
     assert.ok(artRes.article_id);
+    await fetch(`${baseUrl}/admin/api/articles/${artRes.article_id}/submit-review`, {
+      method: 'POST',
+      headers: { Cookie: editor.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': editor.csrf },
+      body: JSON.stringify({ csrf_token: editor.csrf }),
+    });
+    await fetch(`${baseUrl}/admin/api/articles/${artRes.article_id}/approve`, {
+      method: 'POST',
+      headers: { Cookie: publisher.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': publisher.csrf },
+      body: JSON.stringify({ csrf_token: publisher.csrf }),
+    });
     await fetch(`${baseUrl}/admin/api/articles/${artRes.article_id}/publish`, {
       method: 'POST',
       headers: { Cookie: publisher.cookie, 'Content-Type': 'application/json', 'X-CSRF-Token': publisher.csrf },

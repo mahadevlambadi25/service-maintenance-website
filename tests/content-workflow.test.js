@@ -132,9 +132,9 @@ test('Content Editor, Approver & Publisher end-to-end workflow', async (t) => {
     });
     assert.equal(editRes.status, 200);
 
-    // Editor submits for approval (repeat click within same minute must dedupe notification!)
+    // Editor submits for approval (repeat click must return 409 and NOT create duplicate notifications!)
     assert.equal((await post(`/admin/api/articles/${articleId}/submit-review`, editor)).status, 200);
-    assert.equal((await post(`/admin/api/articles/${articleId}/submit-review`, editor)).status, 200);
+    assert.equal((await post(`/admin/api/articles/${articleId}/submit-review`, editor)).status, 409);
     const pubNotifs = await db
       .prepare(`SELECT COUNT(*) AS c FROM crm_notifications WHERE user_id = 'usr-publisher-01' AND notification_type = 'content_submitted' AND link LIKE ?`)
       .get(`%${articleId}%`);
@@ -335,5 +335,127 @@ test('Content Editor, Approver & Publisher end-to-end workflow', async (t) => {
       .prepare(`SELECT COUNT(*) AS c FROM crm_notifications WHERE user_id = 'usr-editor-01' AND notification_type LIKE 'content_%' AND read_at IS NULL`)
       .get();
     assert.equal(Number(unreadAfter.c), 0);
+  });
+
+  await t.test('5. STRICT STATE MACHINE, ATOMIC CONCURRENCY, IMMUTABLE LIVE ARTICLES, SELF-AUTHORED & SLUG VALIDATION', async () => {
+    // A. Pages: duplicate submit -> 409 (1 notification only); approve Draft -> 409; publish unapproved -> 409
+    const pageId = 'pg-svc-hvac-mechanical';
+    const pg = await db.prepare('SELECT * FROM pages WHERE page_id = ?').get(pageId);
+    assert.equal((await post(`/admin/api/pages/${pageId}/draft`, editor, { expected_revision: pg.current_revision, hero_summary: 'Strict workflow test summary.' })).status, 200);
+    assert.equal((await post(`/admin/api/pages/${pageId}/approve`, publisher)).status, 409, 'cannot approve unsubmitted Draft page');
+    assert.equal((await post(`/admin/api/pages/${pageId}/publish`, publisher)).status, 409, 'cannot publish unapproved Draft page');
+    await db.prepare(`DELETE FROM crm_notifications WHERE notification_type LIKE 'content_%'`).run();
+    const [ps1, ps2] = await Promise.all([
+      post(`/admin/api/pages/${pageId}/submit-review`, editor),
+      post(`/admin/api/pages/${pageId}/submit-review`, editor),
+    ]);
+    assert.deepEqual([ps1.status, ps2.status].sort(), [200, 409], 'concurrent page submit allows exactly 1 winner');
+    const pageSubNotifs = await db.prepare(`SELECT COUNT(*) AS c FROM crm_notifications WHERE notification_type = 'content_submitted' AND link LIKE ?`).get(`%${pageId}%`);
+    assert.equal(Number(pageSubNotifs.c), 1, 'duplicate page submit creates exactly 1 notification');
+    // Concurrent approve -> [200, 409] & exactly 1 audit entry
+    const [pa1, pa2] = await Promise.all([
+      post(`/admin/api/pages/${pageId}/approve`, publisher),
+      post(`/admin/api/pages/${pageId}/approve`, publisher),
+    ]);
+    assert.deepEqual([pa1.status, pa2.status].sort(), [200, 409]);
+    const pageApproveAudits = await db.prepare(`SELECT details_json FROM audit_log WHERE action = 'approve_page' AND object_id = ?`).all(pageId);
+    assert.equal(pageApproveAudits.length, 1, 'concurrent page approve writes exactly 1 audit entry');
+    assert.equal(JSON.parse(pageApproveAudits[0].details_json).self_authored, false);
+    // Concurrent publish -> [200, 409] & exactly 1 audit entry
+    const [pp1, pp2] = await Promise.all([
+      post(`/admin/api/pages/${pageId}/publish`, publisher),
+      post(`/admin/api/pages/${pageId}/publish`, publisher),
+    ]);
+    assert.deepEqual([pp1.status, pp2.status].sort(), [200, 409]);
+
+    // B. Articles: Draft cannot publish/approve; editing a LIVE article preserves live copy online!
+    const artRes = await post('/admin/api/articles', editor, {
+      title: 'Immutable Live Article V1',
+      slug: 'immutable-live-article-test',
+      buyer_target: 'Property managers',
+      summary: 'V1 summary.',
+      body_html: '<p>Published V1 body stays online.</p>',
+      sources_note: 'QA test',
+    });
+    assert.equal(artRes.status, 201);
+    const { article_id: artId } = await artRes.json();
+    assert.equal((await post(`/admin/api/articles/${artId}/approve`, publisher)).status, 409, 'cannot approve Draft article');
+    assert.equal((await post(`/admin/api/articles/${artId}/publish`, publisher)).status, 409, 'cannot publish Draft article');
+    assert.equal((await post(`/admin/api/articles/${artId}/submit-review`, editor)).status, 200);
+    assert.equal((await post(`/admin/api/articles/${artId}/approve`, publisher)).status, 200);
+    const artAppAudit = await db.prepare(`SELECT details_json FROM audit_log WHERE action = 'article_approve' AND object_id = ?`).get(artId);
+    assert.equal(JSON.parse(artAppAudit.details_json).self_authored, false);
+    assert.equal((await post(`/admin/api/articles/${artId}/publish`, publisher)).status, 200);
+
+    // Public V1 is live
+    const v1Html = await text('/insights/immutable-live-article-test/');
+    assert.ok(v1Html.includes('Published V1 body stays online.'));
+
+    // Editor edits LIVE article -> V1 MUST STILL BE 200 ONLINE (never 404!)
+    const editLive = await post(`/admin/api/articles/${artId}`, editor, {
+      title: 'Immutable Live Article V2 Draft',
+      body_html: '<p>Revised V2 body awaiting approval.</p>',
+    });
+    assert.equal(editLive.status, 200);
+    const stillV1 = await get('/insights/immutable-live-article-test/');
+    assert.equal(stillV1.status, 200, 'editing a Live article must NOT take it offline (404)');
+    const stillV1Body = await stillV1.text();
+    assert.ok(stillV1Body.includes('Published V1 body stays online.'));
+    assert.equal(stillV1Body.includes('Revised V2 body'), false, 'unapproved V2 must NOT leak publicly');
+    assert.ok((await text('/sitemap.xml')).includes('/insights/immutable-live-article-test/'));
+
+    // Resubmit -> Approve -> Republish swaps V2 live atomically
+    assert.equal((await post(`/admin/api/articles/${artId}/submit-review`, editor)).status, 200);
+    assert.equal((await post(`/admin/api/articles/${artId}/approve`, publisher)).status, 200);
+    const [ap1, ap2] = await Promise.all([
+      post(`/admin/api/articles/${artId}/publish`, publisher),
+      post(`/admin/api/articles/${artId}/publish`, publisher),
+    ]);
+    assert.deepEqual([ap1.status, ap2.status].sort(), [200, 409]);
+    const v2Html = await text('/insights/immutable-live-article-test/');
+    assert.ok(v2Html.includes('Revised V2 body awaiting approval.'));
+
+    // C. Projects: invalid/missing slug blocked (422); self_authored logged on self-submitted project
+    const badSlugProj = await post('/admin/api/projects', publisher, {
+      title: 'No Slug Project',
+      property_type: 'Retail',
+      city_region: 'Phoenix',
+      completion_date: '2026-10-01',
+      challenge: 'c',
+      agreed_scope: 's',
+      completed_work: 'w',
+      verified_result: 'r',
+    });
+    assert.equal(badSlugProj.status, 201);
+    const { project_id: badProjId } = await badSlugProj.json();
+    await db.prepare(`UPDATE projects SET slug = '', completion_documented = 1, client_permission_verified = 1, is_private_test = 0 WHERE project_id = ?`).run(badProjId);
+    assert.equal((await post(`/admin/api/projects/${badProjId}/publish`, publisher)).status, 409, 'cannot publish unapproved project');
+    assert.equal((await post(`/admin/api/projects/${badProjId}/submit-review`, publisher)).status, 200);
+    assert.equal((await post(`/admin/api/projects/${badProjId}/approve`, publisher)).status, 200);
+    const projAppAudit = await db.prepare(`SELECT details_json FROM audit_log WHERE action = 'approve_project' AND object_id = ?`).get(badProjId);
+    assert.equal(JSON.parse(projAppAudit.details_json).self_authored, true, 'self_authored audit flag must be true when approver submitted it');
+    assert.equal((await post(`/admin/api/projects/${badProjId}/publish`, publisher)).status, 422, 'invalid/empty project slug must be rejected with 422');
+
+    // D. Campaigns: Draft cannot approve/publish; self_authored logged
+    const campRes = await post('/admin/api/campaigns', publisher, {
+      internal_title: 'Self-Authored Strict Campaign',
+      slug: 'self-authored-strict-camp',
+      placement_slot: 'homepage_strip',
+      priority: 99,
+      start_phoenix: '2026-01-01T00:00',
+      end_phoenix: '2028-01-01T00:00',
+      heading: 'Strict Camp',
+      summary: 'Summary',
+      cta_label: 'Contact',
+      cta_destination: '/contact/',
+    });
+    assert.equal(campRes.status, 201);
+    const { campaign_id: scId } = await campRes.json();
+    assert.equal((await post(`/admin/api/campaigns/${scId}/approve`, publisher)).status, 409);
+    assert.equal((await post(`/admin/api/campaigns/${scId}/approve-schedule`, publisher)).status, 409);
+    assert.equal((await post(`/admin/api/campaigns/${scId}/submit-review`, publisher)).status, 200);
+    assert.equal((await post(`/admin/api/campaigns/${scId}/approve`, publisher)).status, 200);
+    const campAppAudit = await db.prepare(`SELECT details_json FROM audit_log WHERE action = 'approve_campaign' AND object_id = ?`).get(scId);
+    assert.equal(JSON.parse(campAppAudit.details_json).self_authored, true);
   });
 });

@@ -277,15 +277,16 @@ test('QA: full platform walkthrough (isolated database)', async (t) => {
         else assert.ok([302, 403].includes(res.status), `${role} must be denied ${route} (got ${res.status})`);
       }
       const pub = await post(`/admin/api/pages/${CATALOG_PAGE_IDS[0]}/publish`, auth);
-      assert.equal(pub.status === 200, perms.has(P.PUBLISH_CONTENT), `${role} catalog publish permission`);
-      if (pub.status === 200) {
-        // undo for later workflow tests
-        await db.prepare(`UPDATE pages SET editorial_state = 'Draft', activation_state = 'Unpublished', published_revision = NULL WHERE page_id = ?`).run(CATALOG_PAGE_IDS[0]);
+      if (!perms.has(P.PUBLISH_CONTENT)) {
+        assert.equal(pub.status, 403, `${role} denied catalog publish`);
+      } else {
+        // Strict workflow: unapproved Draft cannot be published even with PUBLISH_CONTENT (409)
+        assert.equal(pub.status, 409, `${role} must approve before publishing Draft`);
       }
     }
   });
 
-  await t.test('CMS WORKFLOW: editor draft -> review -> approver return -> resubmit -> publisher publish', async () => {
+  await t.test('CMS WORKFLOW: editor draft -> review -> approver return -> resubmit -> approve -> publisher publish', async () => {
     const pageId = 'pg-svc-hvac-mechanical';
     const page = await db.prepare('SELECT * FROM pages WHERE page_id = ?').get(pageId);
     const draft = await post(`/admin/api/pages/${pageId}/draft`, editor, {
@@ -300,6 +301,7 @@ test('QA: full platform walkthrough (isolated database)', async (t) => {
     assert.equal((await post(`/admin/api/pages/${pageId}/return-draft`, publisher, { review_comment: 'Tighten wording.' })).status, 200);
     assert.equal((await db.prepare('SELECT editorial_state FROM pages WHERE page_id = ?').get(pageId)).editorial_state, 'Draft');
     assert.equal((await post(`/admin/api/pages/${pageId}/submit-review`, editor)).status, 200);
+    assert.equal((await post(`/admin/api/pages/${pageId}/approve`, publisher)).status, 200);
     assert.equal((await post(`/admin/api/pages/${pageId}/publish`, publisher)).status, 200);
     const live = await text('/services/hvac-mechanical/');
     assert.ok(live.includes('QA edited summary for HVAC &amp; Mechanical.'));
@@ -318,6 +320,9 @@ test('QA: full platform walkthrough (isolated database)', async (t) => {
     const row = await db.prepare('SELECT related_services_json FROM projects WHERE project_id = ?').get(projectId);
     assert.deepEqual(JSON.parse(row.related_services_json), ['electrical-lighting']);
     assert.equal((await post(`/admin/api/projects/${projectId}`, editor, { related_services: ['electrical-lighting', 'day-porter'], verified_result: 'Brighter walkways.' })).status, 200);
+    assert.equal((await post(`/admin/api/projects/${projectId}/publish`, publisher)).status, 409); // approval gate first
+    assert.equal((await post(`/admin/api/projects/${projectId}/submit-review`, editor)).status, 200);
+    assert.equal((await post(`/admin/api/projects/${projectId}/approve`, publisher)).status, 200);
     assert.equal((await post(`/admin/api/projects/${projectId}/publish`, publisher)).status, 422); // evidence gate
     await post(`/admin/api/projects/${projectId}`, editor, { completion_documented: true, client_permission_verified: true });
     assert.equal((await post(`/admin/api/projects/${projectId}/publish`, editor)).status, 403);
@@ -339,6 +344,9 @@ test('QA: full platform walkthrough (isolated database)', async (t) => {
     const camp = await db.prepare('SELECT target_service_slugs_json FROM campaigns WHERE campaign_id = ?').get(campaignId);
     assert.deepEqual(JSON.parse(camp.target_service_slugs_json), ['/services/day-porter/']);
     assert.equal((await post(`/admin/api/campaigns/${campaignId}/approve-schedule`, editor)).status, 403);
+    assert.equal((await post(`/admin/api/campaigns/${campaignId}/approve-schedule`, publisher)).status, 409);
+    assert.equal((await post(`/admin/api/campaigns/${campaignId}/submit-review`, editor)).status, 200);
+    assert.equal((await post(`/admin/api/campaigns/${campaignId}/approve`, publisher)).status, 200);
     assert.equal((await post(`/admin/api/campaigns/${campaignId}/approve-schedule`, publisher)).status, 200);
     await runScheduleEvaluation(db, new Date());
     assert.ok((await text('/services/day-porter/')).includes('QA Porter Seasonal Note'));
@@ -353,6 +361,8 @@ test('QA: full platform walkthrough (isolated database)', async (t) => {
     const bad = await post(`/admin/api/articles/${articleId}`, editor, { related_service: 'landscaping' });
     assert.equal(bad.status, 200);
     assert.equal((await db.prepare('SELECT related_service FROM articles WHERE article_id = ?').get(articleId)).related_service, null);
+    assert.equal((await post(`/admin/api/articles/${articleId}/submit-review`, editor)).status, 200);
+    assert.equal((await post(`/admin/api/articles/${articleId}/approve`, publisher)).status, 200);
     assert.equal((await post(`/admin/api/articles/${articleId}/publish`, publisher)).status, 200);
     assert.equal((await get('/insights/qa-hvac-checklist/')).status, 200);
   });
@@ -446,7 +456,13 @@ test('QA: full platform walkthrough (isolated database)', async (t) => {
   });
 
   await t.test('LAUNCH: 15 service pages (content, quote CTA, SEO), redirects, crawl', async () => {
-    for (const pageId of CATALOG_PAGE_IDS) assert.equal((await post(`/admin/api/pages/${pageId}/publish`, publisher)).status, 200);
+    for (const pageId of CATALOG_PAGE_IDS) {
+      const row = await db.prepare('SELECT editorial_state, activation_state FROM pages WHERE page_id = ?').get(pageId);
+      if (row.activation_state === 'Live' && row.editorial_state === 'Approved') continue;
+      if (row.editorial_state === 'Draft') assert.equal((await post(`/admin/api/pages/${pageId}/submit-review`, editor)).status, 200);
+      if (row.editorial_state !== 'Approved') assert.equal((await post(`/admin/api/pages/${pageId}/approve`, publisher)).status, 200);
+      assert.equal((await post(`/admin/api/pages/${pageId}/publish`, publisher)).status, 200);
+    }
     for (const c of SERVICE_CATEGORIES) {
       const html = await text(c.slug);
       assert.equal((html.match(/<h1[\s>]/g) || []).length, 1, `${c.slug} single h1`);
@@ -474,7 +490,7 @@ test('QA: full platform walkthrough (isolated database)', async (t) => {
   });
 
   await t.test('ROLLBACK: unpublish one catalog page reverts structure; republish restores', async () => {
-    await db.prepare(`UPDATE pages SET activation_state = 'Unpublished' WHERE page_id = ?`).run(CATALOG_PAGE_IDS[3]);
+    await db.prepare(`UPDATE pages SET activation_state = 'Unpublished', published_revision = NULL WHERE page_id = ?`).run(CATALOG_PAGE_IDS[3]);
     assert.ok((await text('/')).includes('Three core pillars'));
     assert.equal((await get('/services/day-porter/')).status, 200);
     assert.equal((await post(`/admin/api/pages/${CATALOG_PAGE_IDS[3]}/publish`, publisher)).status, 200);

@@ -2330,3 +2330,44 @@ a.kpi-card--saas:hover {
 .cw-meta-dl dd { margin: 0; text-align: right; }
 .cw-control-block { margin-top: 0.95rem; padding-top: 0.9rem; border-top: 1px solid var(--border-subtle); }
 .cw-control-block--danger { background: var(--color-limestone); padding: 0.85rem; border-radius: var(--radius); border: 1px solid var(--border-subtle); margin-top: 1rem; }
+
+/* ---- Dual-timezone timestamp display (Admin Display TZ + Phoenix Business TZ) ---- */
+.dt-dual {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+.dt-dual__primary {
+  color: inherit;
+  font-weight: 500;
+}
+.dt-dual__secondary {
+  color: var(--color-muted-stone);
+  font-size: 0.78em;
+  font-weight: 400;
+}
+.dt-dual--inline {
+  display: inline;
+  white-space: normal;
+}
+.dt-dual--inline .dt-dual__secondary::before {
+  content: ' · ';
+  color: var(--color-muted-stone);
+}
+.admin-meta-pill--tz {
+  font-variant-numeric: tabular-nums;
+  white-space: normal;
+  max-width: 100%;
+  line-height: 1.35;
+}
+@media (max-width: 700px) {
+  .dt-dual {
+    white-space: normal;
+  }
+  .admin-meta-pill--tz {
+    font-size: 0.78rem;
+  }
+}

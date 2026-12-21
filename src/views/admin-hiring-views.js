@@ -1,7 +1,7 @@
 // Careers & Applications workspace: separate views for the Hiring Owner (manages jobs, assigns reviewers, decides)
 // and the Hiring Reviewer (evaluates the applications assigned to them). Uses the existing admin components only.
 import { escapeHtml } from '../lib/sanitize.js';
-import { formatPhoenixDateTime, utcIsoToPhoenixInput } from '../lib/time.js';
+import { utcIsoToPhoenixInput } from '../lib/time.js';
 import {
   APPLICATION_STAGES,
   FINAL_STAGES,
@@ -12,10 +12,10 @@ import {
   jobStatusLabel,
   recommendationLabel,
 } from '../services/hiring.js';
-import { renderPaginationNav } from './admin-views.js';
+import { renderDualTimestamp, renderPaginationNav } from './admin-views.js';
 
 const e = escapeHtml;
-const when = (iso) => (iso ? e(formatPhoenixDateTime(iso, false)) : '—');
+const when = (iso) => renderDualTimestamp(iso);
 const statusBadge = (status) => `<span class="badge ${jobStatusBadgeClass(status)}">${e(jobStatusLabel(status))}</span>`;
 const reviewBadge = (s) =>
   `<span class="badge ${s === 'completed' ? 'badge--live' : s === 'in_progress' ? 'badge--info' : 'badge--warn'}">${e(REVIEW_STATUS_LABELS[s] || s)}</span>`;

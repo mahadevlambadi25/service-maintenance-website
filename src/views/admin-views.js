@@ -2,9 +2,26 @@ import crypto from 'node:crypto';
 import { ALL_SERVICE_ID_OPTIONS, ALL_SERVICE_PAGE_OPTIONS, serviceLabel } from '../content/service-catalog.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ENV, ROLES, ROOT_DIR } from '../config.js';
+import { ADMIN_DISPLAY_TZ, BUSINESS_TZ, ENV, ROLES, ROOT_DIR } from '../config.js';
 import { escapeHtml } from '../lib/sanitize.js';
-import { formatPhoenixDateTime, utcIsoToPhoenixInput } from '../lib/time.js';
+import { formatDualDateTime, formatDualTimeHeader, formatPhoenixDateTime, utcIsoToPhoenixInput } from '../lib/time.js';
+
+/**
+ * Renders a UTC instant in both the admin display timezone (default IST / Asia/Kolkata)
+ * and the Phoenix business timezone (MST / America/Phoenix), with explicit TZ labels and UTC tooltip.
+ */
+export function renderDualTimestamp(isoOrDate, { compact = false, primaryTz = ADMIN_DISPLAY_TZ, secondaryTz = BUSINESS_TZ } = {}) {
+  const f = formatDualDateTime(isoOrDate, { primaryTz, secondaryTz });
+  if (f.empty) return '—';
+  const title = `UTC: ${f.utcIso} | ${f.primaryTz}${f.sameZone ? '' : ` | ${f.secondaryTz}`}`;
+  if (f.sameZone) {
+    return `<span class="dt-dual" title="${escapeHtml(title)}"><span class="dt-dual__primary">${escapeHtml(f.primary)}</span></span>`;
+  }
+  const cls = compact ? 'dt-dual dt-dual--inline' : 'dt-dual';
+  return `<span class="${cls}" title="${escapeHtml(title)}"><span class="dt-dual__primary">${escapeHtml(f.primary)}</span><span class="dt-dual__secondary">${escapeHtml(f.secondary)}</span></span>`;
+}
+
+const DUAL_TZ_LABEL = formatDualTimeHeader();
 import { CRM_GRANT_PRESETS, CRM_GRANTABLE_PERMISSIONS, getUserRoles, hasPermission, PERMISSIONS } from '../services/auth.js';
 import { deriveWorkflowStage, workflowBadgeClass, workflowLabel } from '../services/content-workflow.js';
 import { crmAccess, describeCrmGrants } from '../services/crm-access.js';
@@ -456,7 +473,7 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
           ${contentUnread !== null && contentUnread !== undefined
       ? `<a href="${escapeHtml(contentNotifHref)}" class="admin-meta-pill admin-notif-pill" aria-label="Content notifications: ${escapeHtml(contentUnread)} unread">${(crmUnread !== null && crmUnread !== undefined) || (hiringUnread !== null && hiringUnread !== undefined) ? 'Content alerts' : 'Notifications'}${Number(contentUnread) > 0 ? ` <span class="badge badge--warn">${escapeHtml(contentUnread)}</span>` : ''}</a>`
       : ''}
-          <span class="admin-meta-pill">America/Phoenix &middot; ${escapeHtml(formatPhoenixDateTime(new Date(), false))}</span>
+          <span class="admin-meta-pill admin-meta-pill--tz" title="${escapeHtml(`Primary: ${ADMIN_DISPLAY_TZ} | Business: ${BUSINESS_TZ}`)}">${escapeHtml(formatDualDateTime(new Date()).primary)} &middot; ${escapeHtml(formatDualDateTime(new Date()).secondary)}</span>
         </div>
       </header>
       <div id="admin-toast-region" role="region" aria-label="Notifications">
@@ -579,7 +596,7 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
                       <div class="contrib-project-row__info">
                         <strong class="contrib-project-row__title" title="${escapeHtml(p.title)}" aria-label="${escapeHtml(p.title)}">${escapeHtml(p.title)}</strong>
                         <div class="muted" style="font-size:0.8rem;">
-                          ${escapeHtml(p.property_type)} &middot; ${escapeHtml(p.city_region)} &middot; Updated ${escapeHtml(formatPhoenixDateTime(p.updated_at, false))}
+                          ${escapeHtml(p.property_type)} &middot; ${escapeHtml(p.city_region)} &middot; Updated ${renderDualTimestamp(p.updated_at, { compact: true })}
                         </div>
                         <div style="display:flex;flex-wrap:wrap;gap:0.35rem;margin-top:0.3rem;align-items:center;">
                           <span class="badge ${p.activation_state === 'Live' ? 'badge--live' : 'badge--warn'}">${escapeHtml(p.editorial_state)} &middot; ${escapeHtml(p.activation_state)}</span>
@@ -823,7 +840,7 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
         : `<ul style="margin:0 0 ${stats.showHiring ? '0.9rem' : '0'};padding-left:1.15rem;font-size:0.88rem;">
                     ${expiringItems
           .map(
-            (ex) => `<li style="margin-bottom:0.45rem;"><span class="badge badge--warn">${escapeHtml(ex.type)}</span> <a href="${escapeHtml(ex.href)}"><strong>${escapeHtml(ex.title)}</strong></a> &middot; ${escapeHtml(ex.detail)} (${escapeHtml(formatPhoenixDateTime(ex.dueAt, false))})</li>`
+            (ex) => `<li style="margin-bottom:0.45rem;"><span class="badge badge--warn">${escapeHtml(ex.type)}</span> <a href="${escapeHtml(ex.href)}"><strong>${escapeHtml(ex.title)}</strong></a> &middot; ${escapeHtml(ex.detail)} (${renderDualTimestamp(ex.dueAt, { compact: true })})</li>`
           )
           .join('')}
                   </ul>`
@@ -857,11 +874,11 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
           <div class="admin-desktop-only">
             <div class="table-scroll" tabindex="0" role="region" aria-label="Items Awaiting Review">
               <table class="data-table">
-                <thead><tr><th scope="col">Type</th><th scope="col">Title</th><th scope="col">Editor</th><th scope="col">Status</th><th scope="col">Updated (Phoenix)</th><th scope="col">Action</th></tr></thead>
+                <thead><tr><th scope="col">Type</th><th scope="col">Title</th><th scope="col">Editor</th><th scope="col">Status</th><th scope="col">Updated (${escapeHtml(DUAL_TZ_LABEL)})</th><th scope="col">Action</th></tr></thead>
                 <tbody>
                   ${pendingReviews
         .map(
-          (r) => `<tr><td><span class="badge">${escapeHtml(r.type)}</span></td><td><strong>${escapeHtml(r.title)}</strong></td><td>${escapeHtml(r.owner)}</td><td><span class="badge ${escapeHtml(r.badgeClass || 'badge--warn')}">${escapeHtml(r.stageLabel || 'In Review')}</span></td><td class="audit-time-cell">${escapeHtml(formatPhoenixDateTime(r.updated_at, false))}</td><td><a href="${escapeHtml(r.href)}" class="btn btn--primary btn--compact">Review &rarr;</a></td></tr>`
+          (r) => `<tr><td><span class="badge">${escapeHtml(r.type)}</span></td><td><strong>${escapeHtml(r.title)}</strong></td><td>${escapeHtml(r.owner)}</td><td><span class="badge ${escapeHtml(r.badgeClass || 'badge--warn')}">${escapeHtml(r.stageLabel || 'In Review')}</span></td><td class="audit-time-cell">${renderDualTimestamp(r.updated_at)}</td><td><a href="${escapeHtml(r.href)}" class="btn btn--primary btn--compact">Review &rarr;</a></td></tr>`
         )
         .join('')}
                 </tbody>
@@ -873,7 +890,7 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
         .map(
           (r) => `<div class="admin-mobile-card">
                   <div class="admin-mobile-card__top"><span class="admin-mobile-card__title">${escapeHtml(r.title)}</span><span class="badge ${escapeHtml(r.badgeClass || 'badge--warn')}">${escapeHtml(r.stageLabel || r.type)}</span></div>
-                  <div class="admin-mobile-card__meta">${escapeHtml(r.type)} &middot; Editor: ${escapeHtml(r.owner)} &middot; ${escapeHtml(formatPhoenixDateTime(r.updated_at, false))}</div>
+                  <div class="admin-mobile-card__meta">${escapeHtml(r.type)} &middot; Editor: ${escapeHtml(r.owner)} &middot; ${renderDualTimestamp(r.updated_at, { compact: true })}</div>
                   <div class="admin-mobile-card__actions"><a href="${escapeHtml(r.href)}" class="btn btn--primary btn--compact">Review &rarr;</a></div>
                 </div>`
         )
@@ -1130,7 +1147,7 @@ export function renderAdminPagesView({
                 (r) => `<tr>
                                   <td>v${escapeHtml(r.revision_number)}</td>
                                   <td>${escapeHtml(r.editorial_state)}</td>
-                                  <td>${escapeHtml(formatPhoenixDateTime(r.created_at, false))}</td>
+                                  <td>${renderDualTimestamp(r.created_at)}</td>
                                   ${canPublish
                     ? `<td><button type="button" class="btn btn--secondary btn--compact js-restore-rev" data-url="/admin/api/pages/${escapeHtml(selectedPage.page_id)}/restore" data-rev="${escapeHtml(r.revision_number)}">Restore to Draft</button></td>`
                     : ''
@@ -2838,7 +2855,7 @@ export function renderAdminReviewsView({ pendingItems = [], logs = [], logsMeta 
       ? '<div class="admin-empty-state">All website pages, articles, claims, and projects have cleared review.</div>'
       : `<div class="table-scroll admin-desktop-only" tabindex="0" role="region" aria-label="Pending Review Queue">
             <table class="data-table">
-              <thead><tr><th scope="col">Type</th><th scope="col">Title / Route</th><th scope="col">Owner</th><th scope="col">Updated (Phoenix)</th><th scope="col">Action</th></tr></thead>
+              <thead><tr><th scope="col">Type</th><th scope="col">Title / Route</th><th scope="col">Owner</th><th scope="col">Updated (${escapeHtml(DUAL_TZ_LABEL)})</th><th scope="col">Action</th></tr></thead>
               <tbody>
                 ${pendingItems
         .map(
@@ -2846,7 +2863,7 @@ export function renderAdminReviewsView({ pendingItems = [], logs = [], logsMeta 
                       <td><span class="badge badge--warn">${escapeHtml(it.type)}</span></td>
                       <td><strong>${escapeHtml(it.title)}</strong></td>
                       <td>${escapeHtml(it.owner)}</td>
-                      <td>${escapeHtml(formatPhoenixDateTime(it.updated_at, false))}</td>
+                      <td>${renderDualTimestamp(it.updated_at)}</td>
                       <td><a href="${escapeHtml(it.href)}" class="btn btn--secondary btn--compact">Open Review &rarr;</a></td>
                     </tr>`
         )
@@ -2861,7 +2878,7 @@ export function renderAdminReviewsView({ pendingItems = [], logs = [], logsMeta 
                   <div class="admin-mobile-card__head">
                     <div>
                       <strong>${escapeHtml(it.title)}</strong>
-                      <div class="muted" style="font-size:0.85rem;">Owner: ${escapeHtml(it.owner)} &middot; ${escapeHtml(formatPhoenixDateTime(it.updated_at, false))}</div>
+                      <div class="muted" style="font-size:0.85rem;">Owner: ${escapeHtml(it.owner)} &middot; ${renderDualTimestamp(it.updated_at, { compact: true })}</div>
                     </div>
                     <span class="badge badge--warn">${escapeHtml(it.type)}</span>
                   </div>
@@ -2905,12 +2922,12 @@ export function renderAdminReviewsView({ pendingItems = [], logs = [], logsMeta 
       ? '<div class="admin-empty-state">No non-hiring audit events match your filter criteria.</div>'
       : `<div class="table-scroll admin-desktop-only" tabindex="0" role="region" aria-label="Audit Trail Table">
             <table class="data-table" style="font-size:0.875rem;">
-              <thead><tr><th scope="col">Time (Phoenix)</th><th scope="col">Actor</th><th scope="col">Domain</th><th scope="col">Action</th><th scope="col">Object</th><th scope="col">Details</th></tr></thead>
+              <thead><tr><th scope="col">Time (${escapeHtml(DUAL_TZ_LABEL)})</th><th scope="col">Actor</th><th scope="col">Domain</th><th scope="col">Action</th><th scope="col">Object</th><th scope="col">Details</th></tr></thead>
               <tbody>
                 ${logs
         .map(
           (l) => `<tr>
-                      <td class="audit-time-cell">${escapeHtml(formatPhoenixDateTime(l.created_at, false))}</td>
+                      <td class="audit-time-cell">${renderDualTimestamp(l.created_at)}</td>
                       <td class="audit-actor-cell"><strong>${escapeHtml(l.actor_name)}</strong><small class="muted">${escapeHtml(l.actor_role)}</small></td>
                       <td><span class="badge">${escapeHtml(l.domain)}</span></td>
                       <td>${escapeHtml(l.action)}</td>
@@ -2934,7 +2951,7 @@ export function renderAdminReviewsView({ pendingItems = [], logs = [], logsMeta 
                     <span class="badge">${escapeHtml(l.domain)}</span>
                   </div>
                   <div class="admin-mobile-card__meta">
-                    <span>Time: <strong>${escapeHtml(formatPhoenixDateTime(l.created_at, false))}</strong></span>
+                    <span>Time: <strong>${renderDualTimestamp(l.created_at, { compact: true })}</strong></span>
                     <span>Object: <code>${escapeHtml(l.object_type)}:${escapeHtml(l.object_id)}</code></span>
                   </div>
                   ${l.details_json ? `<div class="muted" style="font-size:0.82rem;word-break:break-word;">${escapeHtml(l.details_json)}</div>` : ''}
@@ -3162,7 +3179,7 @@ export function renderAdminUsersView({
                   </div>
 
                   <p class="muted" style="font-size:0.85rem;margin-bottom:1rem;">
-                    <strong>Last Login (Phoenix):</strong> ${lastLogin ? escapeHtml(formatPhoenixDateTime(lastLogin, false)) : 'No login recorded'}${selectedUser.must_set_password ? ' &middot; <span class="badge badge--warn">Awaiting account setup</span>' : ''}
+                    <strong>Last Login (${escapeHtml(DUAL_TZ_LABEL)}):</strong> ${lastLogin ? renderDualTimestamp(lastLogin, { compact: true }) : 'No login recorded'}${selectedUser.must_set_password ? ' &middot; <span class="badge badge--warn">Awaiting account setup</span>' : ''}
                   </p>
 
                   <form id="edit-user-form" method="POST" action="/admin/api/users/${escapeHtml(selectedUser.user_id)}" data-orig-name="${escapeHtml(selectedUser.full_name)}" data-orig-role="${escapeHtml(selectedUser.role)}" data-orig-extra="${escapeHtml(JSON.stringify(extra))}" data-orig-active="${selectedUser.active ? '1' : '0'}">
@@ -3241,11 +3258,11 @@ export function renderAdminUsersView({
               ? '<div class="admin-empty-state">No recorded non-hiring activity for this user yet.</div>'
               : `<div class="table-scroll" tabindex="0" role="region" aria-label="User Audit Activity">
                             <table class="data-table" style="font-size:0.82rem;">
-                              <thead><tr><th scope="col">Time (Phoenix)</th><th scope="col">Domain</th><th scope="col">Action</th><th scope="col">Object</th></tr></thead>
+                              <thead><tr><th scope="col">Time (${escapeHtml(DUAL_TZ_LABEL)})</th><th scope="col">Domain</th><th scope="col">Action</th><th scope="col">Object</th></tr></thead>
                               <tbody>
                                 ${userAuditLogs
                 .map(
-                  (al) => `<tr><td>${escapeHtml(formatPhoenixDateTime(al.created_at, false))}</td><td><span class="badge">${escapeHtml(al.domain)}</span></td><td>${escapeHtml(al.action)}</td><td><code>${escapeHtml(al.object_type)}:${escapeHtml(al.object_id)}</code></td></tr>`
+                  (al) => `<tr><td>${renderDualTimestamp(al.created_at)}</td><td><span class="badge">${escapeHtml(al.domain)}</span></td><td>${escapeHtml(al.action)}</td><td><code>${escapeHtml(al.object_type)}:${escapeHtml(al.object_id)}</code></td></tr>`
                 )
                 .join('')}
                               </tbody>
@@ -3334,7 +3351,7 @@ export function renderAdminUsersView({
                                 </div>
                                 <small class="muted">${sessCount} active session(s)</small>
                               </td>
-                              <td>${lastLogin ? escapeHtml(formatPhoenixDateTime(lastLogin, false)) : '<span class="muted">Never</span>'}</td>
+                              <td>${lastLogin ? renderDualTimestamp(lastLogin) : '<span class="muted">Never</span>'}</td>
                               <td>
                                 <a href="/admin/users?tab=directory&user=${encodeURIComponent(u.user_id)}#user-details-panel" class="btn btn--secondary btn--compact">Edit User</a>
                               </td>
@@ -3360,7 +3377,7 @@ export function renderAdminUsersView({
                         </div>
                         <div class="admin-mobile-card__meta">
                           <code>${escapeHtml(u.email)}</code><br>
-                          Last login: ${lastLogin ? escapeHtml(formatPhoenixDateTime(lastLogin, false)) : 'Never'} &middot; ${sessCount} session(s)
+                          Last login: ${lastLogin ? renderDualTimestamp(lastLogin, { compact: true }) : 'Never'} &middot; ${sessCount} session(s)
                         </div>
                         <div class="admin-action-group">
                           <span class="badge badge--oxide">${escapeHtml(getRoleDisplayLabel(u.role))}</span>
@@ -3543,8 +3560,8 @@ export function renderAdminSettingsView({
             <button type="button" class="btn btn--primary js-action-btn" data-url="/admin/api/backups/create">Create backup now</button>
           </div>
           <dl class="settings-stat-strip">
-            <div><dt>Last backup</dt><dd>${latest ? `${escapeHtml(formatPhoenixDateTime(latest.created_at, false))} <span class="badge ${backupTone}">${escapeHtml(latest.status)}</span>` : '<span class="badge badge--warn">None yet</span>'}</dd></div>
-            <div><dt>Last verified backup</dt><dd>${lastVerified ? escapeHtml(formatPhoenixDateTime(lastVerified.created_at, false)) : 'None yet'}</dd></div>
+            <div><dt>Last backup</dt><dd>${latest ? `${renderDualTimestamp(latest.created_at, { compact: true })} <span class="badge ${backupTone}">${escapeHtml(latest.status)}</span>` : '<span class="badge badge--warn">None yet</span>'}</dd></div>
+            <div><dt>Last verified backup</dt><dd>${lastVerified ? renderDualTimestamp(lastVerified.created_at, { compact: true }) : 'None yet'}</dd></div>
             <div><dt>Backups on record</dt><dd>${escapeHtml(backupRuns.length)}${backupRuns.length >= 20 ? ' (latest 20 shown in history)' : ''}</dd></div>
           </dl>
         </section>`
@@ -3567,7 +3584,7 @@ export function renderAdminSettingsView({
           .map(
             (b) => `<tr>
                              <td><code>${escapeHtml(b.backup_id.slice(0, 8))}</code> (${escapeHtml(b.reason)})</td>
-                             <td>${escapeHtml(formatPhoenixDateTime(b.created_at, false))}</td>
+                             <td>${renderDualTimestamp(b.created_at)}</td>
                              <td>${escapeHtml(b.file_count)}</td>
                              <td><span class="badge ${b.status === 'verified' ? 'badge--live' : b.status === 'corrupted' ? 'badge--err' : 'badge--warn'}">${escapeHtml(b.status)}</span></td>
                              <td>
@@ -3608,7 +3625,7 @@ export function renderAdminSettingsView({
                           <button type="submit" class="btn btn--secondary btn--compact">Approve &amp; Save</button>
                         </form>
                       </td>
-                      <td>${p.last_run_at ? escapeHtml(formatPhoenixDateTime(p.last_run_at, false)) : 'Never run'}</td>
+                      <td>${p.last_run_at ? renderDualTimestamp(p.last_run_at) : 'Never run'}</td>
                     </tr>`
         )
         .join('')}
@@ -3631,7 +3648,7 @@ export function renderAdminSettingsView({
       ? `<details class="admin-advanced" id="system-status"${section === 'system' ? ' open' : ''}>
           <summary>System status</summary>
           <dl class="lead-detail-dl crm-dl">
-            <div><dt>Scheduled jobs</dt><dd><span class="badge ${system.schedulerStatus === 'healthy' ? 'badge--live' : 'badge--warn'}">${escapeHtml(system.schedulerStatus || 'ready')}</span> last run ${escapeHtml(formatPhoenixDateTime(system.schedulerLastSuccess))}</dd></div>
+            <div><dt>Scheduled jobs</dt><dd><span class="badge ${system.schedulerStatus === 'healthy' ? 'badge--live' : 'badge--warn'}">${escapeHtml(system.schedulerStatus || 'ready')}</span> last run ${renderDualTimestamp(system.schedulerLastSuccess, { compact: true })}</dd></div>
             <div><dt>CRM</dt><dd>${system.externalCrm ? 'Freshsales delivery enabled' : 'Internal CRM (Freshsales disabled)'}</dd></div>
             <div><dt>Email (Microsoft 365)</dt><dd>${system.mailConfigured ? 'Configured' : 'Not configured (optional)'}</dd></div>
             <div><dt>Staff sign-in</dt><dd>Email and password</dd></div>

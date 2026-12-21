@@ -1,7 +1,8 @@
 // Internal CRM Admin views (server-rendered; all interactive behaviour uses the shared admin.js handlers).
+import { ADMIN_DISPLAY_TZ } from '../config.js';
 import { ALL_SERVICE_ID_OPTIONS, serviceLabel } from '../content/service-catalog.js';
 import { escapeHtml } from '../lib/sanitize.js';
-import { formatPhoenixDate, formatPhoenixDateTime } from '../lib/time.js';
+import { formatDateInTz, formatDualTimeHeader, getTimeZoneAbbr } from '../lib/time.js';
 import {
   ACTIVITY_TYPES,
   CLASSIFICATIONS,
@@ -22,12 +23,15 @@ import {
   leadSource,
   leadTeam,
 } from '../services/crm.js';
-import { renderPaginationNav } from './admin-views.js';
+import { renderDualTimestamp, renderPaginationNav } from './admin-views.js';
 
 const e = escapeHtml;
 const money = (v) =>
   v === null || v === undefined || v === '' ? '—' : `$${Number(v).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
-const dt = (iso) => (iso ? formatPhoenixDateTime(iso, false) : '—');
+const dt = (iso) => renderDualTimestamp(iso);
+const dtInline = (iso) => renderDualTimestamp(iso, { compact: true });
+const DISPLAY_TZ_ABBR = getTimeZoneAbbr(new Date(), ADMIN_DISPLAY_TZ);
+const DUAL_TZ_LABEL = formatDualTimeHeader();
 const propTypeLabel = (v) => CRM_PROPERTY_TYPES.find((t) => t.value === v)?.label || v || '—';
 const opt = (value, label, selected) => `<option value="${e(value)}"${String(selected ?? '') === String(value) ? ' selected' : ''}>${e(label)}</option>`;
 const options = (map, selected) => Object.entries(map).map(([v, l]) => opt(v, l, selected)).join('');
@@ -130,7 +134,7 @@ function renderTimeline(activities, history = []) {
     ...activities.map((a) => ({
       at: a.occurred_at,
       html: `<li class="crm-timeline__item crm-timeline__item--${e(a.activity_type)}">
-        <div class="crm-timeline__meta"><span class="badge">${e(ACTIVITY_TYPES[a.activity_type] || a.activity_type)}</span> ${e(dt(a.occurred_at))} &middot; ${e(a.actor_name || 'System')}</div>
+        <div class="crm-timeline__meta"><span class="badge">${e(ACTIVITY_TYPES[a.activity_type] || a.activity_type)}</span> ${dtInline(a.occurred_at)} &middot; ${e(a.actor_name || 'System')}</div>
         <div class="crm-timeline__subject">${e(a.subject)}</div>
         ${a.body ? `<div class="crm-timeline__body">${e(a.body)}</div>` : ''}
       </li>`,
@@ -138,7 +142,7 @@ function renderTimeline(activities, history = []) {
     ...history.map((h) => ({
       at: h.created_at,
       html: `<li class="crm-timeline__item crm-timeline__item--stage">
-        <div class="crm-timeline__meta"><span class="badge badge--info">Stage</span> ${e(dt(h.created_at))} &middot; ${e(h.actor_name || 'System')}</div>
+        <div class="crm-timeline__meta"><span class="badge badge--info">Stage</span> ${dtInline(h.created_at)} &middot; ${e(h.actor_name || 'System')}</div>
         <div class="crm-timeline__subject">${e(h.from_stage ? LEAD_STATUS_LABELS[h.from_stage] || h.from_stage : 'Created')} &rarr; ${e(LEAD_STATUS_LABELS[h.to_stage] || h.to_stage)}</div>
         ${h.note ? `<div class="crm-timeline__body">${e(h.note)}</div>` : ''}
       </li>`,
@@ -224,12 +228,12 @@ function relatedLink(t, acc) {
 function renderTaskTable(tasks, caption = 'Follow-ups', acc = null) {
   return table(
     caption,
-    ['Follow-up', 'Due (Phoenix)', 'Status', 'Assigned to', 'Related', 'Actions'],
+    [`Follow-up`, `Due (${DUAL_TZ_LABEL})`, 'Status', 'Assigned to', 'Related', 'Actions'],
     tasks.map(
       (t) => `<tr>
         <td><strong>${e(t.title)}</strong><br><small class="muted">${e(TASK_TYPES[t.task_type] || t.task_type)} &middot; ${priorityBadge(t.priority)}</small>${t.description ? `<div class="crm-small">${e(t.description)}</div>` : ''}${t.completion_note ? `<div class="crm-small muted">Outcome: ${e(t.completion_note)}</div>` : ''}</td>
-        <td style="white-space:nowrap;">${e(dt(t.due_at))}</td>
-        <td>${taskStatusBadge(t)}${t.completed_at ? `<br><small class="muted">${e(dt(t.completed_at))}</small>` : ''}</td>
+        <td style="white-space:nowrap;">${dt(t.due_at)}</td>
+        <td>${taskStatusBadge(t)}${t.completed_at ? `<br><small class="muted">${dtInline(t.completed_at)}</small>` : ''}</td>
         <td>${e(t.assignee_name || 'Unassigned')}</td>
         <td>${relatedLink(t, acc)}${t.org_name ? `<br><small class="muted">${e(t.org_name)}</small>` : ''}</td>
         <td>${taskActions(t, acc)}</td>
@@ -245,7 +249,7 @@ function renderTaskListCompact(tasks, acc = null) {
     .map(
       (t) => `<li class="crm-task">
         <div class="crm-task__head"><strong>${e(t.title)}</strong> ${taskStatusBadge(t)}</div>
-        <div class="crm-small muted">Due ${e(dt(t.due_at))} (Phoenix) &middot; ${e(t.assignee_name || 'Unassigned')} &middot; ${e(TASK_TYPES[t.task_type] || t.task_type)} &middot; ${e(PRIORITIES[t.priority] || t.priority)}</div>
+        <div class="crm-small muted">Due ${dtInline(t.due_at)} &middot; ${e(t.assignee_name || 'Unassigned')} &middot; ${e(TASK_TYPES[t.task_type] || t.task_type)} &middot; ${e(PRIORITIES[t.priority] || t.priority)}</div>
         ${t.description ? `<div class="crm-small">${e(t.description)}</div>` : ''}
         ${t.completion_note ? `<div class="crm-small muted">Outcome: ${e(t.completion_note)}</div>` : ''}
         <div class="crm-task__actions">${taskActions(t, acc)}</div>
@@ -262,7 +266,7 @@ function leadRows(leads, acc = null) {
       <td>${e(serviceLabel(l.service_family))}<br><small class="muted">${e(l.prop_loc || '')}</small></td>
       <td>${statusBadge(l.status)} ${priorityBadge(l.priority)}${l.classification !== 'valid' && l.classification !== 'existing_service' ? ` <span class="badge badge--err">${e(CLASSIFICATIONS[l.classification] || l.classification)}</span>` : ''}</td>
       <td>${e(l.owner_name || 'Unassigned')}</td>
-      <td style="white-space:nowrap;">${e(dt(l.received_at))}<br><small class="muted">${e(LEAD_SOURCES[leadSource(l)] || leadSource(l))}</small></td>
+      <td style="white-space:nowrap;">${dt(l.received_at)}<br><small class="muted">${e(LEAD_SOURCES[leadSource(l)] || leadSource(l))}</small></td>
     </tr>`
   );
 }
@@ -281,7 +285,7 @@ function oppRows(opps, acc = null) {
 }
 
 const OPP_HEADERS = ['Deal', 'Company', 'Stage', 'Estimated value', 'Expected close', 'Owner'];
-const LEAD_HEADERS = ['Lead', 'Company & contact', 'Service & location', 'Status', 'Owner', 'Received (Phoenix) & source'];
+const LEAD_HEADERS = ['Lead', 'Company & contact', 'Service & location', 'Status', 'Owner', `Received (${DUAL_TZ_LABEL}) & source`];
 
 // ------------------------------------------------------------------
 // Overview dashboard
@@ -295,7 +299,7 @@ function workList(title, total, items, emptyText, href, renderItem) {
 
 const workLead = (l) =>
   `<li><a href="/admin/crm/leads/${e(l.inquiry_id)}"><strong>${e(l.org_name || 'Unknown company')}</strong></a> ${statusBadge(l.status)}
-    <div class="crm-small muted">${e(displayRef('L', l.inquiry_id))} &middot; ${e(serviceLabel(l.service_family))} &middot; received ${e(dt(l.received_at))}</div></li>`;
+    <div class="crm-small muted">${e(displayRef('L', l.inquiry_id))} &middot; ${e(serviceLabel(l.service_family))} &middot; received ${dtInline(l.received_at)}</div></li>`;
 
 /** Personal work list: shared by the CRM overview and the main admin dashboard. */
 export function renderMyWorkPanels(work, acc) {
@@ -312,7 +316,7 @@ export function renderMyWorkPanels(work, acc) {
       work.myTasks,
       'No follow-ups due in the next 7 days.',
       a.followups ? '/admin/crm/follow-ups?status=open&assignee=me' : '',
-      (t) => `<li><strong>${e(t.title)}</strong> ${taskStatusBadge(t)}<div class="crm-small muted">Due ${e(dt(t.due_at))} &middot; ${relatedLink(t, acc)}${t.org_name ? ` &middot; ${e(t.org_name)}` : ''}</div></li>`
+      (t) => `<li><strong>${e(t.title)}</strong> ${taskStatusBadge(t)}<div class="crm-small muted">Due ${dtInline(t.due_at)} &middot; ${relatedLink(t, acc)}${t.org_name ? ` &middot; ${e(t.org_name)}` : ''}</div></li>`
     )
   );
   if (work.myOpps) {
@@ -371,11 +375,18 @@ export function renderCrmOverview({ work, metrics, acc }) {
 export function renderLeadsList({ result, filters, users, acc }) {
   const a = A(acc);
   const f = filters;
-  const exportQs = new URLSearchParams({ owner: f.owner || '' }).toString();
+  const exportQs = new URLSearchParams({
+    owner: f.owner || '',
+    ...(f.from ? { from: f.from } : {}),
+    ...(f.to ? { to: f.to } : {}),
+    ...(f.tz ? { tz: f.tz } : {}),
+  }).toString();
+  const activeFilterTz = f.tz || ADMIN_DISPLAY_TZ;
+  const activeTzAbbr = getTimeZoneAbbr(new Date(), activeFilterTz);
   return `${renderCrmTabs('leads', { acc })}
   <section class="admin-card">
     <div class="admin-card__header">
-      <div><h2>Leads &amp; inquiries</h2><p class="muted crm-sub">${a.admin || a.team ? 'Every website inquiry is stored here automatically.' : 'Leads assigned to you and unassigned leads you can pick up.'}</p></div>
+      <div><h2>Leads &amp; inquiries</h2><p class="muted crm-sub">${a.admin || a.team ? 'Every website inquiry is stored here automatically.' : 'Leads assigned to you and unassigned leads you can pick up.'} Times shown in <strong>${e(DISPLAY_TZ_ABBR)}</strong> (${e(ADMIN_DISPLAY_TZ)}) with Phoenix business time below.</p></div>
       <div class="admin-action-group">
         ${exportBtn(acc, true, `/admin/api/crm/export/leads.csv?${exportQs}`)}
         <a href="/admin/crm/leads/new" class="btn btn--primary btn--compact">Add lead</a>
@@ -389,6 +400,8 @@ export function renderLeadsList({ result, filters, users, acc }) {
       <div class="field"><label for="ld-pri">Priority</label><select id="ld-pri" name="priority">${opt('', 'Any', f.priority)}${options(PRIORITIES, f.priority)}</select></div>
       <div class="field"><label for="ld-src">Source</label><select id="ld-src" name="source">${opt('', 'Any source', f.source)}${options(LEAD_SOURCES, f.source)}</select></div>
       <div class="field"><label for="ld-cls">Classification</label><select id="ld-cls" name="classification">${opt('', 'Active (hide spam & test)', f.classification)}${opt('all', 'All, including spam & test', f.classification)}${options(CLASSIFICATIONS, f.classification)}</select></div>
+      <div class="field"><label for="ld-from">Received from (${e(activeTzAbbr)})</label><input id="ld-from" name="from" type="date" value="${e(f.from || '')}"></div>
+      <div class="field"><label for="ld-to">Received to (${e(activeTzAbbr)})</label><input id="ld-to" name="to" type="date" value="${e(f.to || '')}"></div>
       <div class="admin-action-group"><button type="submit" class="btn btn--primary btn--compact">Filter</button><a href="/admin/crm/leads" class="btn btn--secondary btn--compact">Clear</a></div>
     </form>
     ${table('Leads', LEAD_HEADERS, leadRows(result.items, acc), 'No leads match these filters.')}
@@ -488,9 +501,9 @@ export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrm
           </div>
         </div>
         <dl class="lead-detail-dl crm-dl">
-          <div><dt>Received</dt><dd>${e(formatPhoenixDateTime(l.received_at))}</dd></div>
+          <div><dt>Received</dt><dd>${dt(l.received_at)}</dd></div>
           <div><dt>Source</dt><dd>${e(LEAD_SOURCES[leadSource(l)] || leadSource(l))}</dd></div>
-          <div><dt>Response target</dt><dd>${e(l.sla_target_at ? dt(l.sla_target_at) : '—')}</dd></div>
+          <div><dt>Response target</dt><dd>${l.sla_target_at ? dt(l.sla_target_at) : '—'}</dd></div>
           <div><dt>Owner</dt><dd>${e(l.owner_name || 'Unassigned')}</dd></div>
           <div><dt>Company</dt><dd>${l.account_id ? custLink(acc, `/admin/crm/companies/${l.account_id}`, l.org_name || '—') : '—'}</dd></div>
           <div><dt>Contact</dt><dd>${l.contact_id ? custLink(acc, `/admin/crm/contacts/${l.contact_id}`, l.contact_name || '—') : '—'}${l.contact_email ? `<br><a href="mailto:${e(l.contact_email)}">${e(l.contact_email)}</a>` : ''}${l.contact_phone ? `<br><a href="tel:${e(l.contact_phone)}">${e(l.contact_phone)}</a>` : ''}</dd></div>
@@ -580,7 +593,7 @@ export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrm
         a.admin && (deliveryRows.length || legacyIds.length)
           ? `<section class="admin-card"><h2>External CRM history</h2>
               <p class="muted crm-sub">${externalCrmEnabled ? 'Freshsales delivery is enabled.' : 'Freshsales delivery is disabled; the internal CRM is the system of record. These records are kept for reference and are never replayed automatically.'}</p>
-              <ul class="crm-list">${deliveryRows.map((d) => `<li>${e(d.target_system)}: <span class="badge">${e(d.status)}</span> ${e(dt(d.updated_at))}</li>`).join('')}${legacyIds.map((id) => `<li><small class="muted">Stored external reference: <code>${e(id)}</code>${String(id).startsWith('fs_sandbox_') ? ' (placeholder, not a real Freshsales record)' : ''}</small></li>`).join('')}</ul>
+              <ul class="crm-list">${deliveryRows.map((d) => `<li>${e(d.target_system)}: <span class="badge">${e(d.status)}</span> ${dtInline(d.updated_at)}</li>`).join('')}${legacyIds.map((id) => `<li><small class="muted">Stored external reference: <code>${e(id)}</code>${String(id).startsWith('fs_sandbox_') ? ' (placeholder, not a real Freshsales record)' : ''}</small></li>`).join('')}</ul>
             </section>`
           : ''
       }
@@ -674,7 +687,7 @@ export function renderOpportunityDetail({ data, csrf, users, currentUserId, lost
           <div><dt>Estimated value</dt><dd>${e(money(o.estimated_value))} <small class="muted">(estimate, not revenue)</small></dd></div>
           <div><dt>Expected close</dt><dd>${e(o.expected_close_date || '—')}</dd></div>
           <div><dt>Owner</dt><dd>${e(o.owner_name || 'Unassigned')}</dd></div>
-          ${o.closed_at ? `<div><dt>Closed</dt><dd>${e(dt(o.closed_at))}</dd></div>` : ''}
+          ${o.closed_at ? `<div><dt>Closed</dt><dd>${dt(o.closed_at)}</dd></div>` : ''}
           ${o.lost_reason ? `<div><dt>Lost reason</dt><dd>${e(reasonLabels[o.lost_reason] || o.lost_reason)}${o.lost_reason_detail ? ` — ${e(o.lost_reason_detail)}` : ''}</dd></div>` : ''}
           ${o.description ? `<div class="lead-detail-dl__full"><dt>Description</dt><dd>${e(o.description)}</dd></div>` : ''}
         </dl>
@@ -765,7 +778,7 @@ export function renderCompanyDetail({ data, csrf, users, currentUserId, acc }) {
   <div class="crm-detail">
     <div class="crm-detail__main">
       <section class="admin-card"><h2>${e(c.organization_name)}</h2>
-        <p class="muted crm-sub">Account owner: ${e(c.owner_name || 'Unassigned')} &middot; Customer since ${e(formatPhoenixDate(c.created_at))}</p>
+        <p class="muted crm-sub">Account owner: ${e(c.owner_name || 'Unassigned')} &middot; Customer since ${e(formatDateInTz(c.created_at, ADMIN_DISPLAY_TZ, { includeTz: true }))}</p>
         ${c.notes ? `<div class="crm-note">${e(c.notes)}</div>` : ''}
       </section>
       <section class="admin-card"><div class="admin-card__header"><h2>Contacts (${contacts.length})</h2><a href="/admin/crm/contacts/new?account_id=${e(c.account_id)}" class="btn btn--secondary btn--compact">Add contact</a></div>
@@ -959,7 +972,7 @@ export function renderFollowUps({ result, filters, users, acc }) {
   const statusOpts = { open: 'All open', overdue: 'Overdue', upcoming: 'Upcoming', completed: 'Completed', cancelled: 'Cancelled', all: 'All' };
   return `${renderCrmTabs('follow-ups', { acc })}
   <section class="admin-card">
-    <div class="admin-card__header"><div><h2>Follow-ups</h2><p class="muted crm-sub">All times are America/Phoenix. Schedule new follow-ups from a lead, opportunity, company, contact or property page.</p></div>
+    <div class="admin-card__header"><div><h2>Follow-ups</h2><p class="muted crm-sub">Times shown in ${e(DISPLAY_TZ_ABBR)} (${e(ADMIN_DISPLAY_TZ)}) and Phoenix business time (MST). Date-time inputs use America/Phoenix wall-clock time.</p></div>
       ${exportBtn(acc, true, '/admin/api/crm/export/follow-ups.csv')}</div>
     <form method="GET" action="/admin/crm/follow-ups" class="admin-filter-bar crm-filter-bar">
       <div class="field"><label for="fu-status">Show</label><select id="fu-status" name="status">${options(statusOpts, f.status)}</select></div>
@@ -986,7 +999,7 @@ export function renderNotifications({ result, filter, unread, acc }) {
             .map(
               (n) => `<li class="crm-notif${n.read_at ? '' : ' crm-notif--unread'}">
                 <div><strong>${n.link ? `<a href="${e(n.link)}">${e(n.title)}</a>` : e(n.title)}</strong>${n.read_at ? '' : ' <span class="badge badge--warn">New</span>'}
-                  ${n.body ? `<div class="crm-small">${e(n.body)}</div>` : ''}<div class="crm-small muted">${e(dt(n.created_at))}</div></div>
+                  ${n.body ? `<div class="crm-small">${e(n.body)}</div>` : ''}<div class="crm-small muted">${dtInline(n.created_at)}</div></div>
                 ${n.read_at ? '' : `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/crm/notifications/${e(n.notification_id)}/read">Mark read</button>`}
               </li>`
             )

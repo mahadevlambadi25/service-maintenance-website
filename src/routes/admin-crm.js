@@ -172,7 +172,7 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
   // ---- Leads -------------------------------------------------------
   if ((pathname === '/admin/crm/leads' || pathname.startsWith('/admin/crm/leads/')) && !acc.areas.length) return denied('Working with leads'), true;
   if (pathname === '/admin/crm/leads') {
-    const filters = { q: qp('q'), status: qp('status'), team: qp('team'), owner: qp('owner'), priority: qp('priority'), source: qp('source'), classification: qp('classification') };
+    const filters = { q: qp('q'), status: qp('status'), team: qp('team'), owner: qp('owner'), priority: qp('priority'), source: qp('source'), classification: qp('classification'), from: qp('from'), to: qp('to'), tz: qp('tz') };
     const result = await Crm.listLeads(db, { ...filters, owner: filters.owner === 'me' ? me : filters.owner, scope: scopes?.lead }, { page, pageSize: 20 });
     const users = acc.admin || acc.team ? await Crm.listCrmUsers(db) : [];
     shell('CRM Leads', 'Website inquiries and manually entered leads.', V.renderLeadsList({ result, filters, users, ...common }));
@@ -429,8 +429,9 @@ async function handleCrmApi(req, res, db, urlObj, pathname, session, acc) {
     }
     if (!acc.export || !EXPORT_NEEDS[m[1]](acc)) return forbid('Exporting this data is not part of your CRM permissions.');
     const qp = (k) => String(urlObj.searchParams.get(k) || '').trim();
-    const range = Crm.resolveDateRange({ preset: qp('preset') || 'all', from: qp('from'), to: qp('to') });
-    const exp = await Crm.buildExport(db, m[1], { range, owner: qp('owner'), scope: crmScopes(acc) });
+    const tz = qp('tz') || undefined;
+    const range = Crm.resolveDateRange({ preset: qp('preset') || 'all', from: qp('from'), to: qp('to'), timeZone: tz });
+    const exp = await Crm.buildExport(db, m[1], { range, owner: qp('owner'), scope: crmScopes(acc), displayTz: range.timeZone });
     await recordAudit(db, session, 'crm', 'export_crm_csv', 'crm_export', generateUuid(), { kind: m[1], row_count: exp.rows.length, range: range.label, scoped: !acc.admin });
     res.writeHead(200, {
       'Content-Type': 'text/csv; charset=utf-8',

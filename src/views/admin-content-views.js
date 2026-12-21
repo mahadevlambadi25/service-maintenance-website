@@ -1,7 +1,7 @@
 // Content Editor, Approver & Publisher dashboards, queues, notifications and single-screen review UI.
 // Reuses existing Service Maintenance admin CSS tokens and components (matching admin-hiring-views.js).
 import { escapeHtml } from '../lib/sanitize.js';
-import { formatPhoenixDateTime } from '../lib/time.js';
+import { formatDualTimeHeader } from '../lib/time.js';
 import { hasPermission, PERMISSIONS } from '../services/auth.js';
 import {
   CONTENT_TYPE_LABELS,
@@ -13,10 +13,11 @@ import {
   workflowBadgeClass,
   workflowLabel,
 } from '../services/content-workflow.js';
-import { renderPaginationNav } from './admin-views.js';
+import { renderDualTimestamp, renderPaginationNav } from './admin-views.js';
 
 const e = escapeHtml;
-const when = (iso) => (iso ? e(formatPhoenixDateTime(iso, false)) : '—');
+const when = (iso) => renderDualTimestamp(iso);
+const DUAL_TZ_LABEL = formatDualTimeHeader();
 const stageBadge = (stage, label = null) =>
   `<span class="badge ${workflowBadgeClass(stage)}">${e(label || workflowLabel(stage))}</span>`;
 
@@ -221,7 +222,7 @@ export function renderContentEditorDashboard({ user, items = [], filterStage = '
                   <th scope="col">Type</th>
                   <th scope="col">Title &amp; Route</th>
                   <th scope="col">Status</th>
-                  <th scope="col">Updated (Phoenix)</th>
+                  <th scope="col">Updated (${e(DUAL_TZ_LABEL)})</th>
                   <th scope="col">Next Action</th>
                 </tr>
               </thead>
@@ -525,7 +526,7 @@ export function renderApproverPublisherWorkspace({
               ? '<div class="admin-empty-state">No non-hiring audit events match your filter criteria.</div>'
               : `<div class="table-scroll admin-desktop-only" tabindex="0" role="region" aria-label="Audit Trail Table">
                   <table class="data-table" style="font-size:0.875rem;">
-                    <thead><tr><th scope="col">Time (Phoenix)</th><th scope="col">Actor</th><th scope="col">Domain</th><th scope="col">Action</th><th scope="col">Object</th><th scope="col">Details</th></tr></thead>
+                    <thead><tr><th scope="col">Time (${e(DUAL_TZ_LABEL)})</th><th scope="col">Actor</th><th scope="col">Domain</th><th scope="col">Action</th><th scope="col">Object</th><th scope="col">Details</th></tr></thead>
                     <tbody>
                       ${logs
                         .map(
@@ -696,8 +697,8 @@ export function renderContentReviewDetailView({
       <dl class="lead-detail-dl">
         <div><dt>Internal Title</dt><dd><strong>${e(c.internal_title)}</strong></dd></div>
         <div><dt>Placement Slot</dt><dd><code>${e(c.placement_slot)}</code> (Priority ${e(c.priority)})</dd></div>
-        <div><dt>Start (Phoenix)</dt><dd>${when(c.start_at)}</dd></div>
-        <div><dt>End (Phoenix)</dt><dd>${c.is_evergreen ? 'Evergreen' : when(c.end_at)}</dd></div>
+        <div><dt>Start (${e(DUAL_TZ_LABEL)})</dt><dd>${when(c.start_at)}</dd></div>
+        <div><dt>End (${e(DUAL_TZ_LABEL)})</dt><dd>${c.is_evergreen ? 'Evergreen' : when(c.end_at)}</dd></div>
         <div><dt>CTA Label</dt><dd>${e(c.cta_label)}</dd></div>
         <div><dt>CTA Destination</dt><dd><code>${e(c.cta_destination)}</code></dd></div>
         <div class="lead-detail-dl__full"><dt>Public Heading</dt><dd><strong>${e(c.heading)}</strong></dd></div>

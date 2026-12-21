@@ -585,14 +585,16 @@
   document.querySelectorAll('.js-ajax-form').forEach((form) => {
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const stageSelect = form.querySelector('[name="stage"]');
+      const stageSelect = form.querySelector('[name="stage"]') || form.querySelector('[name="status"]');
       const confirmStages = (form.dataset.confirmStages || '').split(',').filter(Boolean);
       if (stageSelect && confirmStages.includes(stageSelect.value)) {
         const label = stageSelect.options[stageSelect.selectedIndex]?.text || stageSelect.value;
         requestConfirmation(
           {
-            title: 'Close this deal?',
-            message: `Move this opportunity to "${label}"? This is recorded in the deal history and notifies the CRM team.`,
+            title: stageSelect.name === 'status' ? 'Confirm status change?' : 'Close this deal?',
+            message: stageSelect.name === 'status'
+              ? `Mark this lead as "${label}"? This change will be recorded in the activity timeline.`
+              : `Move this opportunity to "${label}"? This is recorded in the deal history and notifies the CRM team.`,
             confirmLabel: `Yes, mark ${label}`,
           },
           () => submitAjaxForm(form)

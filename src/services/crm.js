@@ -718,12 +718,89 @@ export async function updateLead(db, actor, inquiryId, fields) {
     }
     const nowIso = new Date().toISOString();
     const contactedAt = inq.contacted_at || (nextStatus === 'contacted' ? nowIso : null);
+    let nextServiceFamily = inq.service_family;
+    let nextPayloadJson = inq.payload_json;
+    const reqUpdates = [];
+    if (fields.update_requirements === '1' || fields.update_requirements === true || fields.service_family !== undefined || fields.site_count !== undefined || fields.budget !== undefined || fields.desired_timing !== undefined || fields.property_details !== undefined || fields.description !== undefined || fields.property_type !== undefined) {
+      const curPayload = parsePayload(inq);
+      const nextPayload = { ...curPayload };
+      if (fields.service_family !== undefined && fields.service_family !== '') {
+        const svc = String(fields.service_family).trim();
+        if (inq.inquiry_kind === 'new_business' && !SERVICE_ID_SET.has(svc)) return fail(400, 'Select a valid service.');
+        if (svc !== inq.service_family) {
+          nextServiceFamily = svc;
+          nextPayload.service_needed = svc;
+          reqUpdates.push('service');
+        }
+      }
+      if (fields.property_type !== undefined && fields.property_type !== '') {
+        const pt = String(fields.property_type).trim();
+        if (!CRM_PROPERTY_TYPE_SET.has(pt)) return fail(400, 'Select a valid property type.');
+        if (pt !== curPayload.property_type) {
+          nextPayload.property_type = pt;
+          reqUpdates.push('property type');
+        }
+      }
+      if (fields.property_details !== undefined) {
+        const pd = str(fields.property_details, 300);
+        if (pd !== (curPayload.property_details || '')) {
+          nextPayload.property_details = pd;
+          reqUpdates.push('property details');
+        }
+      }
+      if (fields.site_count !== undefined) {
+        const rawCount = String(fields.site_count).trim();
+        if (!rawCount) {
+          if (curPayload.site_count !== undefined && curPayload.site_count !== '') {
+            delete nextPayload.site_count;
+            reqUpdates.push('site count');
+          }
+        } else {
+          const n = Number(rawCount);
+          if (!Number.isInteger(n) || n < 1 || n > 10000) return fail(400, 'Site count must be a whole number between 1 and 10,000.');
+          if (Number(curPayload.site_count) !== n) {
+            nextPayload.site_count = n;
+            reqUpdates.push('site count');
+          }
+        }
+      }
+      if (fields.desired_timing !== undefined) {
+        const dtVal = str(fields.desired_timing, 120);
+        if (dtVal !== (curPayload.desired_timing || '')) {
+          nextPayload.desired_timing = dtVal;
+          reqUpdates.push('urgency');
+        }
+      }
+      if (fields.budget !== undefined) {
+        const rawBudget = String(fields.budget).trim();
+        if (!rawBudget) {
+          if (curPayload.budget !== undefined && curPayload.budget !== '') {
+            delete nextPayload.budget;
+            reqUpdates.push('budget');
+          }
+        } else {
+          const bVal = str(rawBudget, 120);
+          if (bVal !== (curPayload.budget || '')) {
+            nextPayload.budget = bVal;
+            reqUpdates.push('budget');
+          }
+        }
+      }
+      if (fields.description !== undefined) {
+        const desc = str(fields.description, 4000);
+        if (desc !== (curPayload.description || '')) {
+          nextPayload.description = desc;
+          reqUpdates.push('additional requirements');
+        }
+      }
+      if (reqUpdates.length) nextPayloadJson = JSON.stringify(nextPayload);
+    }
     const updated = await bumpLeadVersion(
       tx,
       inq,
       fields.version,
-      'status = ?, classification = ?, priority = ?, contacted_at = ?',
-      [nextStatus, nextClass, nextPriority, contactedAt],
+      'status = ?, classification = ?, priority = ?, contacted_at = ?, service_family = ?, payload_json = ?',
+      [nextStatus, nextClass, nextPriority, contactedAt, nextServiceFamily, nextPayloadJson],
       nowIso
     );
     if (!updated) return fail(409, STALE_MESSAGE);
@@ -734,6 +811,7 @@ export async function updateLead(db, actor, inquiryId, fields) {
     }
     if (nextClass !== inq.classification) changes.push(`classification → ${CLASSIFICATIONS[nextClass]}`);
     if (nextPriority !== (inq.priority || 'normal')) changes.push(`priority → ${PRIORITIES[nextPriority]}`);
+    if (reqUpdates.length) changes.push(`requirements updated (${reqUpdates.join(', ')})`);
     let milestone = null;
     if (nextStatus === 'qualified') {
       milestone = await recordLeadMilestone(tx, { ...inq, classification: nextClass }, 'qualified', nowIso);
@@ -741,7 +819,7 @@ export async function updateLead(db, actor, inquiryId, fields) {
     if (changes.length) {
       await logActivity(tx, { subject: `Lead updated: ${changes.join('; ')}`, body: str(fields.note, 2000) || null, ctx: leadCtx(inq), actor });
     }
-    return { ok: true, message: changes.length ? 'Lead updated.' : 'No changes to save.', changes, milestone, from: inq.status, to: nextStatus };
+    return { ok: true, message: changes.length ? (reqUpdates.length && changes.length === 1 ? 'Requirements updated.' : 'Lead updated.') : 'No changes to save.', changes, milestone, from: inq.status, to: nextStatus };
   });
 }
 

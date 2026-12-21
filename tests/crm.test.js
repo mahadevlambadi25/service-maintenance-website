@@ -133,7 +133,7 @@ test('Internal CRM (system of record, no external CRM dependency)', async (t) =>
     assert.equal(detail.status, 200);
     const detailHtml = await detail.text();
     assert.ok(detailHtml.includes('Parking lot lighting repairs'));
-    assert.ok(detailHtml.includes('Qualify &amp; create opportunity'));
+    assert.ok(detailHtml.includes('Create Opportunity'));
     assert.ok(/Notifications <span class="badge badge--warn">1<\/span>/.test(detailHtml), 'unread count shown');
   });
 

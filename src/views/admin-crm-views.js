@@ -753,6 +753,12 @@ export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrm
       desc: 'Opportunity is qualified. Prepare and send a proposal for the customer.',
       cta: canProposal ? `<a href="#lead-create-proposal" class="btn btn--primary">Create Proposal</a>` : '',
     };
+  } else if (opportunity && proposals.some((pr) => pr.status === 'draft')) {
+    nba = {
+      title: 'Send Proposal',
+      desc: 'A draft proposal is ready. Review it and mark it Sent once delivered to the customer.',
+      cta: canProposal ? `<a href="#lead-proposals" class="btn btn--primary">Review Draft Proposal</a>` : '',
+    };
   } else if (l.status === 'qualified' && !opportunity && kind === 'new_business') {
     nba = {
       title: 'Create Opportunity',

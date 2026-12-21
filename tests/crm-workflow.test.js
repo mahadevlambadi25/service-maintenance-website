@@ -144,6 +144,9 @@ test('Complete CRM Workflow Simplification (Phases 1–13 E2E)', async (t) => {
     const propRes = await (await post('/admin/api/crm/proposals', { opportunity_id: oppId, title: 'Quarterly HVAC Plan', amount: 24000, services_summary: '4 RTUs quarterly PM', proposal_date: '2026-12-21', valid_until: '2027-01-20', status: 'draft' }, rep)).json();
     assert.equal(propRes.ok, true);
     const propId = propRes.proposal_id;
+    const draftPropHtml = await (await get(`/admin/crm/leads/${leadId}`, rep)).text();
+    assert.ok(draftPropHtml.includes('Send Proposal'), 'draft proposal shows Send Proposal NBA');
+    assert.ok(draftPropHtml.includes('Review Draft Proposal'), 'draft proposal shows Review Draft Proposal CTA');
     const sentRes = await post(`/admin/api/crm/proposals/${propId}`, { status: 'sent' }, rep);
     assert.equal(sentRes.status, 200);
     let opp = await db.prepare('SELECT stage, version FROM crm_opportunities WHERE opportunity_id = ?').get(oppId);

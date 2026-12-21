@@ -69,13 +69,39 @@ export const MANUAL_LEAD_SOURCES = ['phone', 'email', 'referral', 'walk_in', 'ex
 export const KIND_LABELS = { new_business: 'New Business', existing_service: 'Service Request' };
 export const TEAM_LABELS = { sales: 'Sales', operations: 'Operations', review: 'Review Queue' };
 export const LOST_REASONS = {
-  price: 'Price / budget',
+  price: 'Price Too High',
+  competitor: 'Competitor Selected',
+  not_interested: 'Customer Not Interested',
+  no_response: 'No Response',
+  service_unavailable: 'Service Not Available',
   timing: 'Timing / postponed',
-  competitor: 'Chose another provider',
-  scope: 'Scope not a fit',
-  no_response: 'No response from customer',
-  not_qualified: 'Not qualified',
   other: 'Other',
+};
+export const LEGACY_LOST_REASON_LABELS = {
+  scope: 'Scope not a fit',
+  not_qualified: 'Not qualified',
+};
+export const CONTACT_OUTCOMES = {
+  connected: 'Connected',
+  no_answer: 'No Answer',
+  call_back_requested: 'Call Back Requested',
+  email_sent: 'Email Sent',
+  not_interested: 'Customer Not Interested',
+};
+export const PROPOSAL_STATUSES = ['draft', 'sent', 'viewed', 'accepted', 'rejected', 'expired'];
+export const PROPOSAL_STATUS_LABELS = {
+  draft: 'Draft',
+  sent: 'Sent',
+  viewed: 'Viewed',
+  accepted: 'Accepted',
+  rejected: 'Rejected',
+  expired: 'Expired',
+};
+export const HANDOVER_STATUSES = ['pending', 'acknowledged', 'completed'];
+export const HANDOVER_STATUS_LABELS = {
+  pending: 'Pending Ops Review',
+  acknowledged: 'Acknowledged',
+  completed: 'Handed Over',
 };
 export const ACTIVITY_TYPES = { note: 'Note', call: 'Phone call', meeting: 'Meeting', email: 'Email', system: 'System' };
 export const MANUAL_ACTIVITY_TYPES = ['note', 'call', 'meeting', 'email'];
@@ -265,19 +291,20 @@ async function resolveAssignee(db, userId, area = null) {
   return { ok: true, user };
 }
 
-export async function logActivity(db, { type = 'system', subject, body = null, ctx = {}, actor = null, occurredAt = null }) {
+export async function logActivity(db, { type = 'system', subject, body = null, outcome = null, ctx = {}, actor = null, occurredAt = null }) {
   const nowIso = new Date().toISOString();
   const id = generateUuid();
   await db
     .prepare(
-      `INSERT INTO crm_activities (activity_id, activity_type, subject, body, account_id, contact_id, property_id, inquiry_id, opportunity_id, actor_id, actor_name, occurred_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      `INSERT INTO crm_activities (activity_id, activity_type, subject, body, outcome, account_id, contact_id, property_id, inquiry_id, opportunity_id, actor_id, actor_name, occurred_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     .run(
       id,
       type,
       String(subject).slice(0, 200),
       body ? String(body).slice(0, 4000) : null,
+      outcome || null,
       ctx.account_id || null,
       ctx.contact_id || null,
       ctx.property_id || null,
@@ -554,7 +581,7 @@ export async function listLeads(db, filters = {}, { page = 1, pageSize = 20 } = 
 export async function getLead(db, inquiryId) {
   const lead = await db.prepare(`${LEAD_SELECT} WHERE i.inquiry_id = ?`).get(inquiryId);
   if (!lead) return null;
-  const [attachments, opportunity, tasks, activities, history] = await Promise.all([
+  const [attachments, opportunity, tasks, activities, history, proposals, handover] = await Promise.all([
     db
       .prepare('SELECT attachment_id, original_name, mime_type, byte_size, scan_state, created_at FROM inquiry_attachments WHERE inquiry_id = ? ORDER BY created_at')
       .all(inquiryId),
@@ -564,8 +591,10 @@ export async function getLead(db, inquiryId) {
     db
       .prepare(`SELECT * FROM crm_stage_history WHERE entity_type = 'lead' AND entity_id = ? ORDER BY created_at DESC`)
       .all(inquiryId),
+    listProposals(db, { inquiry_id: inquiryId }),
+    db.prepare('SELECT * FROM crm_handovers WHERE inquiry_id = ?').get(inquiryId),
   ]);
-  return { lead, payload: parsePayload(lead), attachments, opportunity: opportunity || null, tasks, activities, history };
+  return { lead, payload: parsePayload(lead), attachments, opportunity: opportunity || null, tasks, activities, history, proposals, handover: handover || null };
 }
 
 async function loadLeadForUpdate(db, inquiryId) {
@@ -597,10 +626,18 @@ export async function assignLead(db, actor, inquiryId, { owner_user_id, version 
     const nextOwner = assignee.user?.user_id || null;
     if ((inq.owner_user_id || null) === nextOwner) return { ok: true, message: 'Owner unchanged.', changed: false };
     const nowIso = new Date().toISOString();
-    const updated = await bumpLeadVersion(tx, inq, version, 'owner_user_id = ?, assigned_at = ?', [nextOwner, nextOwner ? nowIso : null], nowIso);
+    const updated = await bumpLeadVersion(
+      tx,
+      inq,
+      version,
+      'owner_user_id = ?, assigned_at = ?, assigned_by = ?, assigned_by_name = ?',
+      [nextOwner, nextOwner ? nowIso : null, nextOwner ? actor?.user_id || null : null, nextOwner ? actor?.full_name || 'System' : null],
+      nowIso
+    );
     if (!updated) return fail(409, STALE_MESSAGE);
     await logActivity(tx, {
       subject: nextOwner ? `Lead assigned to ${assignee.user.full_name}` : 'Lead unassigned',
+      body: nextOwner ? `Assigned by ${actor?.full_name || 'System'}.` : `Unassigned by ${actor?.full_name || 'System'}.`,
       ctx: leadCtx(inq),
       actor,
     });
@@ -616,6 +653,52 @@ export async function assignLead(db, actor, inquiryId, { owner_user_id, version 
     }
     return { ok: true, message: nextOwner ? `Lead assigned to ${assignee.user.full_name}.` : 'Lead unassigned.', changed: true, previous: inq.owner_user_id, next: nextOwner };
   });
+}
+
+/**
+ * Bulk assigns multiple leads to one active eligible employee (or unassigns them).
+ * Never silently reassigns leads the actor lacks permission for; records per-lead activity & notification.
+ */
+export async function bulkAssignLeads(db, actor, { inquiry_ids = [], owner_user_id = '' }) {
+  const rawIds = Array.isArray(inquiry_ids)
+    ? inquiry_ids
+    : String(inquiry_ids || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const uniqueIds = Array.from(new Set(rawIds.map((id) => String(id).trim()).filter(Boolean))).slice(0, 100);
+  if (!uniqueIds.length) return fail(400, 'Select at least one lead to assign.');
+  const assigned = [];
+  const skipped = [];
+  for (const id of uniqueIds) {
+    const r = await assignLead(db, actor, id, { owner_user_id });
+    if (r.ok && r.changed) assigned.push(id);
+    else skipped.push({ id, reason: r.ok ? 'unchanged' : r.message });
+  }
+  return {
+    ok: assigned.length > 0 || skipped.every((s) => s.reason === 'unchanged'),
+    assigned,
+    skipped,
+    message: assigned.length
+      ? `${assigned.length} lead${assigned.length === 1 ? '' : 's'} updated${skipped.length ? `, ${skipped.length} skipped` : ''}.`
+      : 'No leads were changed.',
+  };
+}
+
+/** Live employee-wise open lead counts for assignment oversight. */
+export async function getEmployeeWorkload(db, { area = null } = {}) {
+  const staff = await listCrmUsers(db, { area });
+  const openPh = OPEN_LEAD_STATUSES.map(() => '?').join(', ');
+  const rows = await db
+    .prepare(
+      `SELECT COALESCE(owner_user_id, '') AS uid, COUNT(*) AS cnt
+       FROM inquiries
+       WHERE classification NOT IN ('spam', 'test') AND status IN (${openPh})
+       GROUP BY COALESCE(owner_user_id, '')`
+    )
+    .all(...OPEN_LEAD_STATUSES);
+  const byUser = new Map(rows.map((r) => [r.uid, Number(r.cnt || 0)]));
+  return {
+    unassigned: byUser.get('') || 0,
+    employees: staff.map((u) => ({ ...u, openLeads: byUser.get(u.user_id) || 0 })).sort((a, b) => a.openLeads - b.openLeads || a.full_name.localeCompare(b.full_name)),
+  };
 }
 
 export async function updateLead(db, actor, inquiryId, fields) {
@@ -897,12 +980,14 @@ export async function getPipelineBoard(db, { owner = '', leadScope = null, oppSc
 export async function getOpportunity(db, opportunityId) {
   const opp = await db.prepare(`${OPP_SELECT} WHERE o.opportunity_id = ?`).get(opportunityId);
   if (!opp) return null;
-  const [history, tasks, activities] = await Promise.all([
+  const [history, tasks, activities, proposals, handover] = await Promise.all([
     db.prepare(`SELECT * FROM crm_stage_history WHERE entity_type = 'opportunity' AND entity_id = ? ORDER BY created_at DESC`).all(opportunityId),
     listTasks(db, { opportunity_id: opportunityId, status: 'all' }, { pageSize: 50 }).then((r) => r.items),
     listActivities(db, { opportunity_id: opportunityId }),
+    listProposals(db, { opportunity_id: opportunityId }),
+    db.prepare('SELECT * FROM crm_handovers WHERE opportunity_id = ?').get(opportunityId),
   ]);
-  return { opportunity: opp, history, tasks, activities };
+  return { opportunity: opp, history, tasks, activities, proposals, handover: handover || null };
 }
 
 export async function createOpportunityFromLead(db, actor, inquiryId, fields = {}) {
@@ -1006,6 +1091,9 @@ export async function updateOpportunity(db, actor, opportunityId, fields) {
       if (!assignee.ok) return fail(400, 'Choose an active staff member who works on sales leads.');
       ownerId = assignee.user?.user_id || null;
     }
+    if (nextStage !== opp.stage && (opp.stage === 'closed_won' || opp.stage === 'closed_lost')) {
+      return fail(409, 'This deal is already closed. An authorized manager must reopen it before changing its stage.');
+    }
     let lostReason = opp.lost_reason;
     let lostDetail = opp.lost_reason_detail;
     if (nextStage === 'closed_lost') {
@@ -1019,18 +1107,76 @@ export async function updateOpportunity(db, actor, opportunityId, fields) {
       lostDetail = null;
     }
     if (nextStage === 'closed_won' && !ownerId) return fail(400, 'Assign a deal owner before closing the deal as won.');
+    if (nextStage === 'closed_won' && (value.value === null || value.value <= 0)) {
+      return fail(400, 'Enter the final deal value (greater than 0) before marking the deal as Won.');
+    }
     const nowIso = new Date().toISOString();
     const isClosed = nextStage === 'closed_won' || nextStage === 'closed_lost';
     const closedAt = isClosed ? (opp.stage === nextStage ? opp.closed_at || nowIso : nowIso) : null;
+    const closedBy = isClosed ? (opp.stage === nextStage ? opp.closed_by || actor?.user_id || null : actor?.user_id || null) : null;
+    const closedByName = isClosed ? (opp.stage === nextStage ? opp.closed_by_name || actor?.full_name || 'System' : actor?.full_name || 'System') : null;
+    const wonValue = nextStage === 'closed_won' ? value.value : opp.won_value;
+    const convertedAt = nextStage === 'closed_won' ? (opp.converted_at || nowIso) : opp.converted_at;
     const hasVersion = fields.version !== undefined && fields.version !== null && String(fields.version) !== '';
     const res = await tx
       .prepare(
         `UPDATE crm_opportunities SET name = ?, description = ?, owner_user_id = ?, stage = ?, estimated_value = ?, expected_close_date = ?,
-           lost_reason = ?, lost_reason_detail = ?, closed_at = ?, version = version + 1, updated_at = ?
+           lost_reason = ?, lost_reason_detail = ?, closed_at = ?, closed_by = ?, closed_by_name = ?, won_value = ?, converted_at = ?, version = version + 1, updated_at = ?
          WHERE opportunity_id = ?${hasVersion ? ' AND version = ?' : ''}`
       )
-      .run(name, description, ownerId, nextStage, value.value, closeDate.value, lostReason, lostDetail, closedAt, nowIso, opp.opportunity_id, ...(hasVersion ? [Number(fields.version)] : []));
+      .run(name, description, ownerId, nextStage, value.value, closeDate.value, lostReason, lostDetail, closedAt, closedBy, closedByName, wonValue, convertedAt, nowIso, opp.opportunity_id, ...(hasVersion ? [Number(fields.version)] : []));
     if (Number(res?.changes || 0) !== 1) return fail(409, STALE_MESSAGE);
+
+    // Transactional Won Lead -> Customer conversion + idempotent Operations handover record (never creates fake completed projects).
+    let handoverCreated = false;
+    if (nextStage === 'closed_won' && opp.stage !== 'closed_won') {
+      if (opp.account_id) {
+        const acct = await tx.prepare('SELECT converted_at FROM accounts WHERE account_id = ?').get(opp.account_id);
+        if (acct && !acct.converted_at) {
+          await tx
+            .prepare('UPDATE accounts SET converted_from_inquiry_id = ?, converted_at = ?, final_deal_value = ?, owner_user_id = COALESCE(owner_user_id, ?), updated_at = ? WHERE account_id = ?')
+            .run(opp.inquiry_id || null, nowIso, value.value, ownerId || null, nowIso, opp.account_id);
+        }
+      }
+      const existingHo = await tx.prepare('SELECT handover_id FROM crm_handovers WHERE opportunity_id = ?').get(opp.opportunity_id);
+      if (!existingHo) {
+        const prop = opp.property_id ? await tx.prepare('SELECT site_label, city_or_zip, address FROM properties WHERE property_id = ?').get(opp.property_id) : null;
+        const acceptedProp = await tx
+          .prepare(`SELECT proposal_id, services_summary, amount FROM crm_proposals WHERE opportunity_id = ? ORDER BY CASE status WHEN 'accepted' THEN 0 WHEN 'sent' THEN 1 ELSE 2 END, updated_at DESC LIMIT 1`)
+          .get(opp.opportunity_id);
+        const handoverId = generateUuid();
+        await tx
+          .prepare(
+            `INSERT OR IGNORE INTO crm_handovers (handover_id, opportunity_id, inquiry_id, account_id, property_id, proposal_id, agreed_services, property_location, final_amount, special_requirements, important_notes, status, created_by, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`
+          )
+          .run(
+            handoverId,
+            opp.opportunity_id,
+            opp.inquiry_id || null,
+            opp.account_id || null,
+            opp.property_id || null,
+            acceptedProp?.proposal_id || null,
+            acceptedProp?.services_summary || serviceLabel(opp.service_family),
+            prop ? Array.from(new Set([prop.site_label, prop.address, prop.city_or_zip].filter(Boolean))).join(' · ') : null,
+            value.value,
+            str(fields.note, 2000) || null,
+            `Converted from deal ${displayRef('O', opp.opportunity_id)}${opp.inquiry_id ? ` / Lead ${displayRef('L', opp.inquiry_id)}` : ''}.`,
+            actor?.user_id || null,
+            nowIso,
+            nowIso
+          );
+        handoverCreated = true;
+        const opsRecipients = (await areaRecipients(tx, 'service')).filter((id) => id !== actor?.user_id);
+        await notifyUsers(tx, opsRecipients, {
+          type: 'service_handover',
+          title: `Handover ready: ${name}`,
+          body: `Deal won (${value.value}). Open the handover record to coordinate operations.`,
+          link: `/admin/crm/opportunities/${opp.opportunity_id}#service-handover`,
+          dedupeKey: `handover_ready:${opp.opportunity_id}`,
+        });
+      }
+    }
 
     const ctx = { account_id: opp.account_id, contact_id: opp.contact_id, property_id: opp.property_id, inquiry_id: opp.inquiry_id, opportunity_id: opp.opportunity_id };
     const changes = [];
@@ -1088,7 +1234,255 @@ export async function updateOpportunity(db, actor, opportunityId, fields) {
         actor,
       });
     }
-    return { ok: true, message: changes.length ? 'Opportunity updated.' : 'No changes to save.', changes, milestone, from: opp.stage, to: nextStage };
+    return { ok: true, message: changes.length ? (handoverCreated ? 'Deal marked Won! Customer converted and service handover created.' : 'Opportunity updated.') : 'No changes to save.', changes, milestone, from: opp.stage, to: nextStage, handoverCreated };
+  });
+}
+
+/** Reopens a Closed Won / Closed Lost deal (authorized managers/admins only) while preserving full history. */
+export async function reopenOpportunity(db, actor, opportunityId, { target_stage = 'qualified', note = '' } = {}) {
+  if (!['qualified', 'negotiation'].includes(target_stage)) return fail(400, 'Choose Qualified or Negotiation as the target stage.');
+  return db.transaction(async (tx) => {
+    const opp = await tx.prepare('SELECT * FROM crm_opportunities WHERE opportunity_id = ?').get(opportunityId);
+    if (!opp) return fail(404, 'Opportunity not found.');
+    if (opp.stage !== 'closed_won' && opp.stage !== 'closed_lost') return fail(409, 'Only closed deals can be reopened.');
+    const nowIso = new Date().toISOString();
+    const res = await tx
+      .prepare(
+        `UPDATE crm_opportunities SET stage = ?, lost_reason = NULL, lost_reason_detail = NULL, closed_at = NULL, closed_by = NULL, closed_by_name = NULL, version = version + 1, updated_at = ?
+         WHERE opportunity_id = ? AND stage = ?`
+      )
+      .run(target_stage, nowIso, opp.opportunity_id, opp.stage);
+    if (Number(res?.changes || 0) !== 1) return fail(409, STALE_MESSAGE);
+    await recordStageChange(tx, { entityType: 'opportunity', entityId: opp.opportunity_id, from: opp.stage, to: target_stage, actor, note: str(note, 500) || 'Deal reopened by manager' });
+    if (opp.inquiry_id) {
+      const inq = await tx.prepare('SELECT status FROM inquiries WHERE inquiry_id = ?').get(opp.inquiry_id);
+      if (inq) {
+        await tx.prepare('UPDATE inquiries SET status = ?, crm_version = crm_version + 1, updated_at = ? WHERE inquiry_id = ?').run(target_stage, nowIso, opp.inquiry_id);
+        await recordStageChange(tx, { entityType: 'lead', entityId: opp.inquiry_id, from: inq.status, to: target_stage, actor, note: 'Deal reopened by manager' });
+      }
+    }
+    await logActivity(tx, {
+      subject: `Deal reopened: ${OPP_STAGE_LABELS[opp.stage]} → ${OPP_STAGE_LABELS[target_stage]}`,
+      body: str(note, 1000) || null,
+      ctx: { account_id: opp.account_id, contact_id: opp.contact_id, property_id: opp.property_id, inquiry_id: opp.inquiry_id, opportunity_id: opp.opportunity_id },
+      actor,
+    });
+    return { ok: true, message: `Deal reopened to ${OPP_STAGE_LABELS[target_stage]}.`, from: opp.stage, to: target_stage };
+  });
+}
+
+// ------------------------------------------------------------------
+// Proposals (manual evidence-based tracking; never fakes views or acceptances)
+// ------------------------------------------------------------------
+export async function listProposals(db, filter = {}) {
+  const where = [];
+  const params = [];
+  if (filter.inquiry_id) {
+    where.push('pr.inquiry_id = ?');
+    params.push(filter.inquiry_id);
+  }
+  if (filter.opportunity_id) {
+    where.push('pr.opportunity_id = ?');
+    params.push(filter.opportunity_id);
+  }
+  if (filter.status && PROPOSAL_STATUSES.includes(filter.status)) {
+    where.push('pr.status = ?');
+    params.push(filter.status);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  return db
+    .prepare(
+      `SELECT pr.*, a.organization_name AS org_name
+       FROM crm_proposals pr
+       LEFT JOIN accounts a ON a.account_id = pr.account_id
+       ${whereSql}
+       ORDER BY pr.updated_at DESC, pr.created_at DESC`
+    )
+    .all(...params);
+}
+
+export async function createProposal(db, actor, fields = {}) {
+  const title = str(fields.title, 200);
+  if (!title) return fail(400, 'Enter a proposal title.');
+  const amount = optionalNumber(fields.amount);
+  if (!amount.ok || amount.value === null) return fail(400, 'Enter a valid non-negative proposal amount.');
+  const proposalDate = validDateOnly(fields.proposal_date);
+  if (!proposalDate.ok) return fail(400, 'Proposal date must be a valid date.');
+  const validUntil = validDateOnly(fields.valid_until);
+  if (!validUntil.ok) return fail(400, 'Expiry date must be a valid date.');
+  if (proposalDate.value && validUntil.value && validUntil.value < proposalDate.value) {
+    return fail(400, 'Expiry date must be on or after the proposal date.');
+  }
+  const status = String(fields.status || 'draft');
+  if (!PROPOSAL_STATUSES.includes(status)) return fail(400, 'Invalid proposal status.');
+  const ctx = await resolveRelatedContext(db, fields);
+  if (!ctx || (!ctx.inquiry_id && !ctx.opportunity_id)) return fail(404, 'Link the proposal to an existing lead or opportunity.');
+  const nowIso = new Date().toISOString();
+  const proposalId = generateUuid();
+  await db.transaction(async (tx) => {
+    await tx
+      .prepare(
+        `INSERT INTO crm_proposals (proposal_id, inquiry_id, opportunity_id, account_id, title, amount, services_summary, proposal_date, valid_until, status, notes, sent_at, responded_at, created_by, created_by_name, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        proposalId,
+        ctx.inquiry_id || null,
+        ctx.opportunity_id || null,
+        ctx.account_id || null,
+        title,
+        amount.value,
+        str(fields.services_summary, 2000) || null,
+        proposalDate.value || getDateKeyInTz(nowIso, BUSINESS_TZ),
+        validUntil.value || null,
+        status,
+        str(fields.notes, 2000) || null,
+        status === 'sent' ? nowIso : null,
+        ['accepted', 'rejected', 'expired'].includes(status) ? nowIso : null,
+        actor?.user_id || null,
+        actor?.full_name || 'System',
+        nowIso,
+        nowIso
+      );
+    await logActivity(tx, {
+      subject: `Proposal created (${PROPOSAL_STATUS_LABELS[status]}): ${title} ($${amount.value.toLocaleString('en-US')})`,
+      body: str(fields.services_summary, 1000) || null,
+      ctx,
+      actor,
+    });
+    if (status === 'sent' && ctx.inquiry_id) {
+      const inq = await tx.prepare('SELECT * FROM inquiries WHERE inquiry_id = ?').get(ctx.inquiry_id);
+      if (inq) {
+        await recordLeadMilestone(tx, inq, 'qualified', nowIso);
+        await recordLeadMilestone(tx, inq, 'proposal_sent', nowIso);
+      }
+    }
+  });
+  return { ok: true, proposal_id: proposalId, ctx, message: `Proposal "${title}" saved as ${PROPOSAL_STATUS_LABELS[status]}.` };
+}
+
+export async function updateProposal(db, actor, proposalId, fields = {}) {
+  return db.transaction(async (tx) => {
+    const existing = await tx.prepare('SELECT * FROM crm_proposals WHERE proposal_id = ?').get(proposalId);
+    if (!existing) return fail(404, 'Proposal not found.');
+    const nextStatus = fields.status ? String(fields.status) : existing.status;
+    if (!PROPOSAL_STATUSES.includes(nextStatus)) return fail(400, 'Invalid proposal status.');
+    const amount = fields.amount !== undefined ? optionalNumber(fields.amount) : { ok: true, value: existing.amount };
+    if (!amount.ok || amount.value === null) return fail(400, 'Enter a valid non-negative proposal amount.');
+    const title = fields.title !== undefined ? str(fields.title, 200) : existing.title;
+    if (!title) return fail(400, 'Proposal title is required.');
+    const proposalDate = fields.proposal_date !== undefined ? validDateOnly(fields.proposal_date) : { ok: true, value: existing.proposal_date };
+    const validUntil = fields.valid_until !== undefined ? validDateOnly(fields.valid_until) : { ok: true, value: existing.valid_until };
+    if (!proposalDate.ok || !validUntil.ok) return fail(400, 'Enter valid proposal and expiry dates.');
+    if (proposalDate.value && validUntil.value && validUntil.value < proposalDate.value) return fail(400, 'Expiry date must be on or after the proposal date.');
+    const nowIso = new Date().toISOString();
+    const sentAt = existing.sent_at || (nextStatus === 'sent' ? nowIso : null);
+    const respondedAt = existing.responded_at || (['accepted', 'rejected', 'expired'].includes(nextStatus) ? nowIso : null);
+    const servicesSummary = fields.services_summary !== undefined ? str(fields.services_summary, 2000) || null : existing.services_summary;
+    const notes = fields.notes !== undefined ? str(fields.notes, 2000) || null : existing.notes;
+    await tx
+      .prepare(
+        `UPDATE crm_proposals SET title = ?, amount = ?, services_summary = ?, proposal_date = ?, valid_until = ?, status = ?, notes = ?, sent_at = ?, responded_at = ?, updated_at = ?
+         WHERE proposal_id = ?`
+      )
+      .run(title, amount.value, servicesSummary, proposalDate.value, validUntil.value, nextStatus, notes, sentAt, respondedAt, nowIso, proposalId);
+    const ctx = { account_id: existing.account_id, inquiry_id: existing.inquiry_id, opportunity_id: existing.opportunity_id };
+    if (nextStatus !== existing.status) {
+      await logActivity(tx, {
+        subject: `Proposal status changed: ${PROPOSAL_STATUS_LABELS[existing.status]} → ${PROPOSAL_STATUS_LABELS[nextStatus]} (${title})`,
+        body: notes || null,
+        ctx,
+        actor,
+      });
+      if (nextStatus === 'sent' && existing.inquiry_id) {
+        const inq = await tx.prepare('SELECT * FROM inquiries WHERE inquiry_id = ?').get(existing.inquiry_id);
+        if (inq) {
+          await recordLeadMilestone(tx, inq, 'qualified', nowIso);
+          await recordLeadMilestone(tx, inq, 'proposal_sent', nowIso);
+        }
+        if (existing.opportunity_id) {
+          const opp = await tx.prepare('SELECT stage FROM crm_opportunities WHERE opportunity_id = ?').get(existing.opportunity_id);
+          if (opp && opp.stage === 'qualified') {
+            await tx.prepare(`UPDATE crm_opportunities SET stage = 'proposal_sent', version = version + 1, updated_at = ? WHERE opportunity_id = ?`).run(nowIso, existing.opportunity_id);
+            await recordStageChange(tx, { entityType: 'opportunity', entityId: existing.opportunity_id, from: 'qualified', to: 'proposal_sent', actor, note: `Proposal sent: ${title}` });
+          }
+        }
+      }
+    }
+    return { ok: true, proposal_id: proposalId, ctx, status: nextStatus, message: `Proposal updated (${PROPOSAL_STATUS_LABELS[nextStatus]}).` };
+  });
+}
+
+// ------------------------------------------------------------------
+// Service Handovers (keeps sales & operations separate; no fake projects created)
+// ------------------------------------------------------------------
+export async function listHandovers(db, { status = '' } = {}) {
+  const where = status && HANDOVER_STATUSES.includes(status) ? 'WHERE h.status = ?' : '';
+  const params = where ? [status] : [];
+  return db
+    .prepare(
+      `SELECT h.*, a.organization_name AS org_name, o.name AS opp_name, o.stage AS opp_stage, u.full_name AS ops_name
+       FROM crm_handovers h
+       LEFT JOIN accounts a ON a.account_id = h.account_id
+       LEFT JOIN crm_opportunities o ON o.opportunity_id = h.opportunity_id
+       LEFT JOIN users u ON u.user_id = h.ops_contact_user_id
+       ${where}
+       ORDER BY h.updated_at DESC, h.created_at DESC`
+    )
+    .all(...params);
+}
+
+export async function saveHandover(db, actor, opportunityId, fields = {}) {
+  return db.transaction(async (tx) => {
+    const opp = await tx.prepare('SELECT * FROM crm_opportunities WHERE opportunity_id = ?').get(opportunityId);
+    if (!opp) return fail(404, 'Opportunity not found.');
+    const existing = await tx.prepare('SELECT * FROM crm_handovers WHERE opportunity_id = ?').get(opportunityId);
+    const nextStatus = fields.status ? String(fields.status) : existing?.status || 'pending';
+    if (!HANDOVER_STATUSES.includes(nextStatus)) return fail(400, 'Invalid handover status.');
+    let opsUser = null;
+    if (fields.ops_contact_user_id !== undefined) {
+      const res = await resolveAssignee(tx, fields.ops_contact_user_id, 'service');
+      if (!res.ok) return fail(400, 'Select an active operations/service staff member.');
+      opsUser = res.user;
+    }
+    const nowIso = new Date().toISOString();
+    const agreedServices = fields.agreed_services !== undefined ? str(fields.agreed_services, 2000) || null : existing?.agreed_services || serviceLabel(opp.service_family);
+    const propertyLocation = fields.property_location !== undefined ? str(fields.property_location, 500) || null : existing?.property_location || null;
+    const specialReqs = fields.special_requirements !== undefined ? str(fields.special_requirements, 2000) || null : existing?.special_requirements || null;
+    const importantNotes = fields.important_notes !== undefined ? str(fields.important_notes, 2000) || null : existing?.important_notes || null;
+    const opsUserId = opsUser ? opsUser.user_id : (fields.ops_contact_user_id === '' ? null : existing?.ops_contact_user_id || null);
+    const opsUserName = opsUser ? opsUser.full_name : (fields.ops_contact_user_id === '' ? null : existing?.ops_contact_name || null);
+    if (existing) {
+      await tx
+        .prepare(
+          `UPDATE crm_handovers SET agreed_services = ?, property_location = ?, special_requirements = ?, important_notes = ?, ops_contact_user_id = ?, ops_contact_name = ?, status = ?, updated_at = ?
+           WHERE opportunity_id = ?`
+        )
+        .run(agreedServices, propertyLocation, specialReqs, importantNotes, opsUserId, opsUserName, nextStatus, nowIso, opportunityId);
+    } else {
+      await tx
+        .prepare(
+          `INSERT INTO crm_handovers (handover_id, opportunity_id, inquiry_id, account_id, property_id, agreed_services, property_location, final_amount, special_requirements, important_notes, ops_contact_user_id, ops_contact_name, status, created_by, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .run(generateUuid(), opportunityId, opp.inquiry_id || null, opp.account_id || null, opp.property_id || null, agreedServices, propertyLocation, opp.won_value ?? opp.estimated_value ?? null, specialReqs, importantNotes, opsUserId, opsUserName, nextStatus, actor?.user_id || null, nowIso, nowIso);
+    }
+    await logActivity(tx, {
+      subject: `Service handover updated (${HANDOVER_STATUS_LABELS[nextStatus]})`,
+      body: opsUserName ? `Operations contact: ${opsUserName}.` : null,
+      ctx: { account_id: opp.account_id, contact_id: opp.contact_id, property_id: opp.property_id, inquiry_id: opp.inquiry_id, opportunity_id: opp.opportunity_id },
+      actor,
+    });
+    if (opsUserId && opsUserId !== existing?.ops_contact_user_id && opsUserId !== actor?.user_id) {
+      await notifyUsers(tx, [opsUserId], {
+        type: 'service_handover',
+        title: `Service handover assigned: ${opp.name}`,
+        body: agreedServices || '',
+        link: `/admin/crm/opportunities/${opportunityId}#service-handover`,
+        dedupeKey: `handover_assigned:${opportunityId}:${opsUserId}:${nowIso}`,
+      });
+    }
+    return { ok: true, message: `Service handover saved (${HANDOVER_STATUS_LABELS[nextStatus]}).` };
   });
 }
 
@@ -1147,10 +1541,15 @@ export async function addActivity(db, actor, fields) {
     if (!occurredAt) return fail(400, 'Enter a valid date and time.');
     if (occurredAt > new Date(Date.now() + 5 * 60_000).toISOString()) return fail(400, 'Activities record what already happened; schedule a follow-up for future work.');
   }
+  const outcome = fields.outcome ? String(fields.outcome).trim() : null;
+  if (outcome && !CONTACT_OUTCOMES[outcome]) return fail(400, 'Select a valid contact outcome.');
   const ctx = await resolveRelatedContext(db, fields);
   if (!ctx) return fail(404, 'The related CRM record was not found.');
-  const id = await logActivity(db, { type, subject, body, ctx, actor, occurredAt });
-  return { ok: true, activity_id: id, ctx, message: `${ACTIVITY_TYPES[type]} recorded.` };
+  const id = await logActivity(db, { type, subject, body, outcome, ctx, actor, occurredAt });
+  if (outcome && ctx.inquiry_id) {
+    await db.prepare(`UPDATE inquiries SET contacted_at = COALESCE(contacted_at, ?), updated_at = ? WHERE inquiry_id = ?`).run(occurredAt || new Date().toISOString(), new Date().toISOString(), ctx.inquiry_id);
+  }
+  return { ok: true, activity_id: id, ctx, outcome, message: `${ACTIVITY_TYPES[type]} recorded.` };
 }
 
 export async function listTasks(db, filters = {}, { page = 1, pageSize = 25 } = {}) {
@@ -1161,6 +1560,11 @@ export async function listTasks(db, filters = {}, { page = 1, pageSize = 25 } = 
   if (status === 'overdue') {
     where.push(`t.status = 'open' AND t.due_at < ?`);
     params.push(nowIso);
+  } else if (status === 'due_today') {
+    const todayKey = getDateKeyInTz(nowIso, ADMIN_DISPLAY_TZ);
+    const bounds = tzDayBoundsToUtc(todayKey, ADMIN_DISPLAY_TZ);
+    where.push(`t.status = 'open' AND t.due_at >= ? AND t.due_at < ?`);
+    params.push(bounds.startIso, bounds.endIso);
   } else if (status === 'upcoming') {
     where.push(`t.status = 'open' AND t.due_at >= ?`);
     params.push(nowIso);
@@ -1182,11 +1586,11 @@ export async function listTasks(db, filters = {}, { page = 1, pageSize = 25 } = 
   if (filters.from || filters.to) {
     const r = resolveDateRange({ from: filters.from, to: filters.to, timeZone: filters.tz || ADMIN_DISPLAY_TZ });
     if (r.fromIso) {
-      where.push('i.received_at >= ?');
+      where.push('t.due_at >= ?');
       params.push(r.fromIso);
     }
     if (r.toIso) {
-      where.push('i.received_at < ?');
+      where.push('t.due_at < ?');
       params.push(r.toIso);
     }
   }
@@ -1301,6 +1705,71 @@ export async function setTaskStatus(db, actor, taskId, nextStatus, note = '') {
     });
     return { ok: true, task, message: `Follow-up ${verb}.` };
   });
+}
+
+export async function rescheduleTask(db, actor, taskId, { due_at, note = '' } = {}) {
+  const newDue = phoenixLocalToUtcIso(due_at);
+  if (!newDue) return fail(400, 'Enter a valid new due date and time (America/Phoenix).');
+  return db.transaction(async (tx) => {
+    const task = await tx.prepare('SELECT * FROM crm_tasks WHERE task_id = ?').get(taskId);
+    if (!task) return fail(404, 'Follow-up not found.');
+    if (task.status !== 'open') return fail(409, 'Only open follow-ups can be rescheduled.');
+    const nowIso = new Date().toISOString();
+    await tx.prepare('UPDATE crm_tasks SET due_at = ?, updated_at = ? WHERE task_id = ?').run(newDue, nowIso, taskId);
+    await logActivity(tx, {
+      subject: `Follow-up rescheduled: ${task.title}`,
+      body: `Moved to ${utcIsoToPhoenixInput(newDue).replace('T', ' ')} (America/Phoenix).${note ? ` ${str(note, 500)}` : ''}`,
+      ctx: { account_id: task.account_id, contact_id: task.contact_id, property_id: task.property_id, inquiry_id: task.inquiry_id, opportunity_id: task.opportunity_id },
+      actor,
+    });
+    return { ok: true, due_at: newDue, message: 'Follow-up rescheduled.' };
+  });
+}
+
+export async function addTaskNote(db, actor, taskId, note = '') {
+  const text = str(note, 1000);
+  if (!text) return fail(400, 'Enter a note to add.');
+  return db.transaction(async (tx) => {
+    const task = await tx.prepare('SELECT * FROM crm_tasks WHERE task_id = ?').get(taskId);
+    if (!task) return fail(404, 'Follow-up not found.');
+    const nowIso = new Date().toISOString();
+    const updated = task.description ? `${task.description}\n— ${actor?.full_name || 'Staff'}: ${text}`.slice(0, 2000) : `— ${actor?.full_name || 'Staff'}: ${text}`;
+    await tx.prepare('UPDATE crm_tasks SET description = ?, updated_at = ? WHERE task_id = ?').run(updated, nowIso, taskId);
+    await logActivity(tx, {
+      subject: `Note on follow-up: ${task.title}`,
+      body: text,
+      ctx: { account_id: task.account_id, contact_id: task.contact_id, property_id: task.property_id, inquiry_id: task.inquiry_id, opportunity_id: task.opportunity_id },
+      actor,
+    });
+    return { ok: true, message: 'Note added to follow-up.' };
+  });
+}
+
+export async function getTaskCounts(db, filters = {}) {
+  const nowIso = new Date().toISOString();
+  const todayBounds = tzDayBoundsToUtc(getDateKeyInTz(nowIso, ADMIN_DISPLAY_TZ), ADMIN_DISPLAY_TZ);
+  const parts = [];
+  const params = [];
+  if (filters.assignee === 'unassigned') parts.push('t.assigned_user_id IS NULL');
+  else if (filters.assignee) {
+    parts.push('t.assigned_user_id = ?');
+    params.push(filters.assignee);
+  }
+  if (filters.scope) {
+    parts.push(filters.scope.sql);
+    params.push(...filters.scope.params);
+  }
+  const baseSql = parts.length ? `WHERE ${parts.join(' AND ')}` : '';
+  const and = parts.length ? `${baseSql} AND ` : 'WHERE ';
+  const q = async (sql, p = []) => Number((await db.prepare(sql).get(...params, ...p))?.c || 0);
+  const [open, overdue, dueToday, upcoming, completed] = await Promise.all([
+    q(`SELECT COUNT(*) AS c FROM crm_tasks t ${and}t.status = 'open'`),
+    q(`SELECT COUNT(*) AS c FROM crm_tasks t ${and}t.status = 'open' AND t.due_at < ?`, [nowIso]),
+    q(`SELECT COUNT(*) AS c FROM crm_tasks t ${and}t.status = 'open' AND t.due_at >= ? AND t.due_at < ?`, [todayBounds.startIso, todayBounds.endIso]),
+    q(`SELECT COUNT(*) AS c FROM crm_tasks t ${and}t.status = 'open' AND t.due_at >= ?`, [nowIso]),
+    q(`SELECT COUNT(*) AS c FROM crm_tasks t ${and}t.status = 'completed'`),
+  ]);
+  return { open, overdue, dueToday, upcoming, completed };
 }
 
 // ------------------------------------------------------------------
@@ -1915,6 +2384,47 @@ export async function getReports(db, { range, owner = '', kinds = null } = {}) {
   }
   const followUpPerformance = Array.from(perf.values()).map((r) => ({ ...r, onTimeRate: pct(r.onTime, r.completed) }));
 
+  const employeePerfMap = new Map();
+  for (const l of allLeads.filter(isCountableLead)) {
+    const key = l.owner_user_id || '';
+    const row = employeePerfMap.get(key) || { owner: l.owner_name || 'Unassigned', totalLeads: 0, openLeads: 0, proposalsSent: 0, wonDeals: 0, lostDeals: 0, wonValue: 0, overdueFollowUps: 0 };
+    row.totalLeads++;
+    if (OPEN_LEAD_STATUSES.includes(l.status)) row.openLeads++;
+    if (l.milestone_proposal_at) row.proposalsSent++;
+    employeePerfMap.set(key, row);
+  }
+  for (const o of opps) {
+    const key = o.owner_user_id || '';
+    const row = employeePerfMap.get(key) || { owner: o.owner_name || 'Unassigned', totalLeads: 0, openLeads: 0, proposalsSent: 0, wonDeals: 0, lostDeals: 0, wonValue: 0, overdueFollowUps: 0 };
+    if (o.stage === 'closed_won' && inRange(o.closed_at, range)) { row.wonDeals++; row.wonValue += Number(o.estimated_value) || 0; }
+    if (o.stage === 'closed_lost' && inRange(o.closed_at, range)) row.lostDeals++;
+    employeePerfMap.set(key, row);
+  }
+  for (const t of tasks) {
+    if (t.status === 'open' && t.due_at < nowIso) {
+      const key = t.assigned_user_id || '';
+      const row = employeePerfMap.get(key) || { owner: t.assignee_name || 'Unassigned', totalLeads: 0, openLeads: 0, proposalsSent: 0, wonDeals: 0, lostDeals: 0, wonValue: 0, overdueFollowUps: 0 };
+      row.overdueFollowUps++;
+      employeePerfMap.set(key, row);
+    }
+  }
+  const employeePerformance = Array.from(employeePerfMap.values()).sort((a, b) => b.wonDeals - a.wonDeals || b.openLeads - a.openLeads);
+
+  const srcPerfMap = new Map();
+  for (const l of leads) {
+    const s = leadSource(l);
+    const row = srcPerfMap.get(s) || { source: s, label: LEAD_SOURCES[s] || s, leads: 0, qualified: 0, proposalsSent: 0, won: 0, lost: 0 };
+    row.leads++;
+    if (l.milestone_qualified_at) row.qualified++;
+    if (l.milestone_proposal_at) row.proposalsSent++;
+    if (l.status === 'closed_won') row.won++;
+    if (l.status === 'closed_lost') row.lost++;
+    srcPerfMap.set(s, row);
+  }
+  const sourcePerformance = Array.from(srcPerfMap.values())
+    .map((r) => ({ ...r, conversionRate: pct(r.won, r.leads) }))
+    .sort((a, b) => b.leads - a.leads);
+
   return {
     range,
     leadsByDateSource,
@@ -1926,6 +2436,8 @@ export async function getReports(db, { range, owner = '', kinds = null } = {}) {
     wonLost,
     conversion,
     followUpPerformance,
+    employeePerformance,
+    sourcePerformance,
   };
 }
 
@@ -2125,7 +2637,7 @@ export async function getLostReasons(db) {
     Array.isArray(stored) && stored.length
       ? stored.filter((r) => r && r.key && r.label).map((r) => ({ key: r.key, label: r.label, active: r.active !== false }))
       : Object.entries(LOST_REASONS).map(([key, label]) => ({ key, label, active: true }));
-  const labels = { ...LOST_REASONS };
+  const labels = { ...LEGACY_LOST_REASON_LABELS, ...LOST_REASONS };
   for (const r of list) labels[r.key] = r.label;
   return { list, active: list.filter((r) => r.active), labels };
 }
@@ -2196,15 +2708,37 @@ export async function getMyWork(db, acc, { limit = 6 } = {}) {
   const me = acc.userId;
   const openPh = OPEN_LEAD_STATUSES.map(() => '?').join(', ');
   const openSql = `i.status IN (${openPh}) AND i.classification IN ('valid', 'existing_service')`;
+  const closedPh = ['closed_won', 'closed_lost', 'resolved'].map(() => '?').join(', ');
   const worksLeads = acc.admin || acc.areas.length > 0;
   const kinds = acc.admin ? Object.values(AREA_KIND) : acc.areas.map((a) => AREA_KIND[a]);
   const kindPh = kinds.map(() => '?').join(', ');
   const count = async (sql, params) => Number((await db.prepare(sql).get(...params))?.c || 0);
   const nowIso = new Date().toISOString();
   const weekIso = new Date(Date.now() + 7 * 86_400_000).toISOString();
-  const [myLeads, myLeadsTotal, pickup, pickupTotal, myTasks, overdueTasks, myOpps] = await Promise.all([
+  const todayBounds = tzDayBoundsToUtc(getDateKeyInTz(nowIso, ADMIN_DISPLAY_TZ), ADMIN_DISPLAY_TZ);
+  const [
+    myLeads,
+    myLeadsTotal,
+    needsFirstContact,
+    needsFirstContactTotal,
+    pickup,
+    pickupTotal,
+    myTasks,
+    dueTodayTasks,
+    dueTodayTasksTotal,
+    overdueTasksList,
+    overdueTasks,
+    awaitingProposals,
+    awaitingProposalsTotal,
+    recentlyUpdated,
+    closedLeads,
+    closedLeadsTotal,
+    myOpps,
+  ] = await Promise.all([
     worksLeads ? db.prepare(`${LEAD_SELECT} WHERE i.owner_user_id = ? AND ${openSql} ORDER BY i.received_at DESC LIMIT ?`).all(me, ...OPEN_LEAD_STATUSES, limit) : [],
     worksLeads ? count(`SELECT COUNT(*) AS c FROM inquiries i WHERE i.owner_user_id = ? AND ${openSql}`, [me, ...OPEN_LEAD_STATUSES]) : 0,
+    worksLeads ? db.prepare(`${LEAD_SELECT} WHERE i.owner_user_id = ? AND i.status = 'received' AND i.contacted_at IS NULL AND i.classification IN ('valid', 'existing_service') ORDER BY i.received_at ASC LIMIT ?`).all(me, limit) : [],
+    worksLeads ? count(`SELECT COUNT(*) AS c FROM inquiries i WHERE i.owner_user_id = ? AND i.status = 'received' AND i.contacted_at IS NULL AND i.classification IN ('valid', 'existing_service')`, [me]) : 0,
     worksLeads
       ? db.prepare(`${LEAD_SELECT} WHERE i.owner_user_id IS NULL AND i.inquiry_kind IN (${kindPh}) AND ${openSql} ORDER BY i.received_at ASC LIMIT ?`).all(...kinds, ...OPEN_LEAD_STATUSES, limit)
       : [],
@@ -2215,16 +2749,48 @@ export async function getMyWork(db, acc, { limit = 6 } = {}) {
          WHERE t.assigned_user_id = ? AND t.status = 'open' AND t.due_at <= ? ORDER BY t.due_at ASC LIMIT ?`
       )
       .all(me, weekIso, limit),
+    db
+      .prepare(
+        `SELECT t.*, a.organization_name AS org_name FROM crm_tasks t LEFT JOIN accounts a ON a.account_id = t.account_id
+         WHERE t.assigned_user_id = ? AND t.status = 'open' AND t.due_at >= ? AND t.due_at < ? ORDER BY t.due_at ASC LIMIT ?`
+      )
+      .all(me, todayBounds.startIso, todayBounds.endIso, limit),
+    count(`SELECT COUNT(*) AS c FROM crm_tasks t WHERE t.assigned_user_id = ? AND t.status = 'open' AND t.due_at >= ? AND t.due_at < ?`, [me, todayBounds.startIso, todayBounds.endIso]),
+    db
+      .prepare(
+        `SELECT t.*, a.organization_name AS org_name FROM crm_tasks t LEFT JOIN accounts a ON a.account_id = t.account_id
+         WHERE t.assigned_user_id = ? AND t.status = 'open' AND t.due_at < ? ORDER BY t.due_at ASC LIMIT ?`
+      )
+      .all(me, nowIso, limit),
     count(`SELECT COUNT(*) AS c FROM crm_tasks t WHERE t.assigned_user_id = ? AND t.status = 'open' AND t.due_at < ?`, [me, nowIso]),
+    acc.sales
+      ? db.prepare(`SELECT pr.*, a.organization_name AS org_name FROM crm_proposals pr LEFT JOIN accounts a ON a.account_id = pr.account_id LEFT JOIN inquiries i ON i.inquiry_id = pr.inquiry_id WHERE pr.status = 'sent' AND (pr.created_by = ? OR i.owner_user_id = ?${acc.admin || acc.team ? ' OR 1=1' : ''}) ORDER BY pr.sent_at ASC LIMIT ?`).all(me, me, limit)
+      : [],
+    acc.sales
+      ? count(`SELECT COUNT(*) AS c FROM crm_proposals pr LEFT JOIN inquiries i ON i.inquiry_id = pr.inquiry_id WHERE pr.status = 'sent' AND (pr.created_by = ? OR i.owner_user_id = ?${acc.admin || acc.team ? ' OR 1=1' : ''})`, [me, me])
+      : 0,
+    worksLeads ? db.prepare(`${LEAD_SELECT} WHERE i.owner_user_id = ? AND i.classification NOT IN ('spam', 'test') ORDER BY i.updated_at DESC LIMIT ?`).all(me, limit) : [],
+    worksLeads ? db.prepare(`${LEAD_SELECT} WHERE i.owner_user_id = ? AND i.status IN (${closedPh}) ORDER BY i.updated_at DESC LIMIT ?`).all(me, 'closed_won', 'closed_lost', 'resolved', limit) : [],
+    worksLeads ? count(`SELECT COUNT(*) AS c FROM inquiries i WHERE i.owner_user_id = ? AND i.status IN (${closedPh})`, [me, 'closed_won', 'closed_lost', 'resolved']) : 0,
     acc.sales ? listOpportunities(db, { stage: 'open', owner: me }, { pageSize: limit }) : null,
   ]);
   return {
     myLeads,
     myLeadsTotal,
+    needsFirstContact,
+    needsFirstContactTotal,
     pickup,
     pickupTotal,
     myTasks,
+    dueTodayTasks,
+    dueTodayTasksTotal,
+    overdueTasksList,
     overdueTasks,
+    awaitingProposals,
+    awaitingProposalsTotal,
+    recentlyUpdated,
+    closedLeads,
+    closedLeadsTotal,
     myOpps: myOpps ? myOpps.items : null,
     myOppsTotal: myOpps ? myOpps.total : 0,
   };

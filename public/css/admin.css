@@ -2371,3 +2371,34 @@ a.kpi-card--saas:hover {
     font-size: 0.78rem;
   }
 }
+
+/* ---- CRM Workflow Simplification (reuses existing tokens) ---- */
+.crm-workload-card { padding: 0.75rem 1rem; margin-bottom: 1rem; }
+.crm-workload-strip { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.crm-workload-pill {
+  display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.35rem 0.7rem;
+  border: 1px solid var(--border-subtle); border-radius: 999px; background: var(--color-limestone);
+  color: var(--color-carbon); text-decoration: none; font-size: 0.84rem;
+}
+.crm-workload-pill.is-active, .crm-workload-pill:hover { border-color: var(--color-oxide); }
+.crm-workload-pill strong { color: var(--color-oxide); font-variant-numeric: tabular-nums; }
+.crm-bulk-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem;
+  padding: 0.6rem 0.85rem; margin-bottom: 0.85rem;
+  background: var(--color-limestone); border: 1px solid var(--border-subtle); border-radius: var(--radius);
+}
+.crm-bulk-bar select { min-width: 12rem; }
+.crm-guide-banner { margin-bottom: 0.85rem; }
+.crm-quick-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 1rem; }
+.crm-stage-stepper { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0.45rem; list-style: none; padding: 0.6rem; margin: 0 0 1rem; background: var(--color-surface-elevated); border: 1px solid var(--border-medium); border-radius: var(--radius); }
+.crm-stage-step { padding: 0.4rem 0.6rem; border-radius: var(--radius); font-size: 0.84rem; color: var(--color-muted-stone); background: var(--color-limestone); }
+.crm-stage-step.is-done { color: var(--color-carbon); font-weight: 600; }
+.crm-stage-step.is-current { background: var(--color-oxide); color: var(--color-limestone); font-weight: 700; }
+.crm-proposal-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.65rem; }
+.crm-proposal-item { padding: 0.75rem 0.9rem; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--color-limestone); display: grid; gap: 0.3rem; }
+.crm-proposal-item__head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.crm-inline-status { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; margin-top: 0.3rem; }
+.crm-task-action-wrap { display: grid; gap: 0.4rem; }
+.crm-inline-tools { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.crm-mini-details summary { cursor: pointer; font-size: 0.8rem; font-weight: 600; color: var(--color-oxide); }
+.crm-mini-details[open] form { margin-top: 0.35rem; display: grid; gap: 0.35rem; max-width: 15rem; }

@@ -174,8 +174,9 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
   if (pathname === '/admin/crm/leads') {
     const filters = { q: qp('q'), status: qp('status'), team: qp('team'), owner: qp('owner'), priority: qp('priority'), source: qp('source'), classification: qp('classification'), from: qp('from'), to: qp('to'), tz: qp('tz') };
     const result = await Crm.listLeads(db, { ...filters, owner: filters.owner === 'me' ? me : filters.owner, scope: scopes?.lead }, { page, pageSize: 20 });
-    const users = acc.admin || acc.team ? await Crm.listCrmUsers(db) : [];
-    shell('CRM Leads', 'Website inquiries and manually entered leads.', V.renderLeadsList({ result, filters, users, ...common }));
+    const users = acc.admin || acc.team || acc.assign ? await Crm.listCrmUsers(db) : [];
+    const workload = acc.admin || acc.assign ? await Crm.getEmployeeWorkload(db) : null;
+    shell('CRM Leads', 'Website inquiries and manually entered leads.', V.renderLeadsList({ result, filters, users, workload, csrf, ...common }));
     return true;
   }
   if (pathname === '/admin/crm/leads/new') {
@@ -227,15 +228,31 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
   }
   if ((m = pathname.match(new RegExp(`^/admin/crm/opportunities/${ID}$`)))) {
     const data = await Crm.getOpportunity(db, m[1]);
-    if (!data || !canViewOpportunity(acc, data.opportunity)) return notFound('Opportunity'), true;
+    if (!data || (!acc.service && !canViewOpportunity(acc, data.opportunity))) return notFound('Opportunity'), true;
+    if (acc.service && !acc.sales && !acc.admin && !data.handover) return notFound('Opportunity'), true;
     const users = await Crm.listCrmUsers(db, { area: 'sales' });
+    const opsUsers = await Crm.listCrmUsers(db, { area: 'service' });
     const lostReasons = await Crm.getLostReasons(db);
-    const perms = { edit: canEditOpportunity(acc, data.opportunity), assignAny: acc.admin || acc.assign };
+    const perms = {
+      edit: canEditOpportunity(acc, data.opportunity),
+      assignAny: acc.admin || acc.assign,
+      reopen: acc.admin || acc.assign || acc.team,
+      handoverEdit: acc.admin || acc.service || canEditOpportunity(acc, data.opportunity),
+    };
     shell(
       `Opportunity ${Crm.displayRef('O', m[1])}`,
       data.opportunity.org_name || '',
-      V.renderOpportunityDetail({ data, csrf, users, currentUserId: me, lostReasons, perms, ...common })
+      V.renderOpportunityDetail({ data, csrf, users, opsUsers, currentUserId: me, lostReasons, perms, ...common })
     );
+    return true;
+  }
+
+  // ---- Service Handovers (won deals handed to operations) ----------
+  if (pathname === '/admin/crm/handovers') {
+    if (!acc.admin && !acc.sales && !acc.service) return denied('Service handovers'), true;
+    const statusFilter = ['pending', 'acknowledged', 'completed'].includes(qp('status')) ? qp('status') : '';
+    const items = await Crm.listHandovers(db, { status: statusFilter });
+    shell('Service Handovers', 'Won deals handed from Sales to Operations.', V.renderHandoversList({ items, statusFilter, ...common }));
     return true;
   }
 
@@ -308,13 +325,16 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
   if (pathname === '/admin/crm/follow-ups') {
     if (!acc.followups) return denied('Follow-ups'), true;
     const statusRaw = qp('status') || 'open';
-    const status = ['open', 'overdue', 'upcoming', 'completed', 'cancelled', 'all'].includes(statusRaw) ? statusRaw : 'open';
+    const status = ['open', 'due_today', 'overdue', 'upcoming', 'completed', 'cancelled', 'all'].includes(statusRaw) ? statusRaw : 'open';
     const seeOthers = acc.admin || acc.team;
     const assigneeRaw = seeOthers ? qp('assignee') || 'me' : 'me';
     const assignee = assigneeRaw === 'me' ? me : assigneeRaw === 'all' ? '' : assigneeRaw;
-    const result = await Crm.listTasks(db, { status, assignee, scope: scopes?.task }, { page, pageSize: 25 });
+    const [result, taskCounts] = await Promise.all([
+      Crm.listTasks(db, { status, assignee, scope: scopes?.task }, { page, pageSize: 25 }),
+      Crm.getTaskCounts(db, { assignee, scope: scopes?.task }),
+    ]);
     const users = seeOthers ? await Crm.listCrmUsers(db) : [];
-    shell('CRM Follow-ups', 'Scheduled calls, meetings and customer follow-ups.', V.renderFollowUps({ result, filters: { status, assignee: assigneeRaw }, users, ...common }));
+    shell('CRM Follow-ups', 'Scheduled calls, meetings and customer follow-ups.', V.renderFollowUps({ result, taskCounts, filters: { status, assignee: assigneeRaw }, users, csrf, ...common }));
     return true;
   }
 
@@ -470,6 +490,12 @@ async function handleCrmApi(req, res, db, urlObj, pathname, session, acc) {
     if (r.ok && !r.replay) await audit('create_lead', 'inquiry', r.inquiry_id, { source: fields.source, kind });
     return respond(res, r, r.ok ? { redirect_url: `/admin/crm/leads/${r.inquiry_id}` } : {}), true;
   }
+  if (pathname === '/admin/api/crm/leads/bulk-assign') {
+    if (!acc.admin && !acc.assign) return forbid('Bulk lead assignment requires the assign permission.');
+    const r = await Crm.bulkAssignLeads(db, session, fields);
+    if (r.ok && r.assigned?.length) await audit('bulk_assign_leads', 'inquiry', 'bulk', { count: r.assigned.length, to_owner: fields.owner_user_id || null });
+    return respond(res, r), true;
+  }
   if ((m = pathname.match(new RegExp(`^/admin/api/crm/leads/${ID}/assign$`)))) {
     const inq = await loadLead(db, m[1]);
     if (!inq || !canViewLead(acc, inq)) return missing('Lead');
@@ -494,6 +520,39 @@ async function handleCrmApi(req, res, db, urlObj, pathname, session, acc) {
     const r = await Crm.createOpportunityFromLead(db, session, m[1], fields);
     if (r.ok && !r.existing) await audit('create_opportunity', 'crm_opportunity', r.opportunity_id, { inquiry_id: m[1] });
     return respond(res, r, r.ok ? { redirect_url: `/admin/crm/opportunities/${r.opportunity_id}` } : {}), true;
+  }
+  if ((m = pathname.match(new RegExp(`^/admin/api/crm/opportunities/${ID}/reopen$`)))) {
+    const o = await loadOppForAuth(db, m[1]);
+    if (!o || !canViewOpportunity(acc, o)) return missing('Opportunity');
+    if (!acc.admin && !acc.assign && !acc.team) return forbid('Only an authorized manager or administrator can reopen a closed deal.');
+    const r = await Crm.reopenOpportunity(db, session, m[1], fields);
+    if (r.ok) await audit('reopen_opportunity', 'crm_opportunity', m[1], { from_stage: r.from, to_stage: r.to });
+    return respond(res, r), true;
+  }
+  if ((m = pathname.match(new RegExp(`^/admin/api/crm/opportunities/${ID}/handover$`)))) {
+    const o = await loadOppForAuth(db, m[1]);
+    if (!o) return missing('Opportunity');
+    if (!acc.admin && !acc.service && !canEditOpportunity(acc, o)) return forbid('You do not have permission to update this service handover.');
+    const r = await Crm.saveHandover(db, session, m[1], fields);
+    if (r.ok) await audit('update_handover', 'crm_handover', m[1], { status: fields.status || 'pending' });
+    return respond(res, r), true;
+  }
+  if (pathname === '/admin/api/crm/proposals' || (m = pathname.match(new RegExp(`^/admin/api/crm/proposals/${ID}$`)))) {
+    const id = m ? m[1] : null;
+    if (id) {
+      const existing = await db.prepare('SELECT inquiry_id, opportunity_id FROM crm_proposals WHERE proposal_id = ?').get(id);
+      if (!existing) return missing('Proposal');
+      const rel = await authorizeRelated(db, acc, existing);
+      if (!rel.ok) return sendJson(res, rel.status, { ok: false, message: rel.message }), true;
+      const r = await Crm.updateProposal(db, session, id, fields);
+      if (r.ok) await audit('update_proposal', 'crm_proposal', id, { status: r.status });
+      return respond(res, r), true;
+    }
+    const rel = await authorizeRelated(db, acc, fields);
+    if (!rel.ok) return sendJson(res, rel.status, { ok: false, message: rel.message }), true;
+    const r = await Crm.createProposal(db, session, fields);
+    if (r.ok) await audit('create_proposal', 'crm_proposal', r.proposal_id, { status: fields.status || 'draft' });
+    return respond(res, r), true;
   }
   if ((m = pathname.match(new RegExp(`^/admin/api/crm/opportunities/${ID}$`)))) {
     const o = await loadOppForAuth(db, m[1]);
@@ -522,6 +581,26 @@ async function handleCrmApi(req, res, db, urlObj, pathname, session, acc) {
     if (assignee !== me && !acc.admin && !acc.assign) return forbid('Assigning follow-ups to someone else needs the assign permission.');
     const r = await Crm.createTask(db, session, { ...fields, assigned_user_id: assignee });
     if (r.ok) await audit('create_follow_up', 'crm_task', r.task_id, { assigned_user_id: assignee });
+    return respond(res, r), true;
+  }
+  if ((m = pathname.match(new RegExp(`^/admin/api/crm/tasks/${ID}/reschedule$`)))) {
+    if (!acc.admin) {
+      const scope = taskScopeSql(acc, 't');
+      const visible = await db.prepare(`SELECT t.task_id FROM crm_tasks t WHERE t.task_id = ? AND ${scope.sql}`).get(m[1], ...scope.params);
+      if (!visible) return missing('Follow-up');
+    }
+    const r = await Crm.rescheduleTask(db, session, m[1], fields);
+    if (r.ok) await audit('reschedule_follow_up', 'crm_task', m[1], { due_at: r.due_at });
+    return respond(res, r), true;
+  }
+  if ((m = pathname.match(new RegExp(`^/admin/api/crm/tasks/${ID}/note$`)))) {
+    if (!acc.admin) {
+      const scope = taskScopeSql(acc, 't');
+      const visible = await db.prepare(`SELECT t.task_id FROM crm_tasks t WHERE t.task_id = ? AND ${scope.sql}`).get(m[1], ...scope.params);
+      if (!visible) return missing('Follow-up');
+    }
+    const r = await Crm.addTaskNote(db, session, m[1], fields.note || '');
+    if (r.ok) await audit('note_follow_up', 'crm_task', m[1]);
     return respond(res, r), true;
   }
   if ((m = pathname.match(new RegExp(`^/admin/api/crm/tasks/${ID}/(complete|cancel|reopen)$`)))) {

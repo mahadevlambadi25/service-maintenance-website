@@ -6,7 +6,10 @@ import { formatDateInTz, formatDualTimeHeader, getTimeZoneAbbr } from '../lib/ti
 import {
   ACTIVITY_TYPES,
   CLASSIFICATIONS,
+  CONTACT_OUTCOMES,
   CRM_PROPERTY_TYPES,
+  HANDOVER_STATUSES,
+  HANDOVER_STATUS_LABELS,
   KIND_LABELS,
   LEAD_SOURCES,
   LEAD_STATUS_LABELS,
@@ -17,6 +20,8 @@ import {
   OPP_STAGES,
   OPP_STAGE_LABELS,
   PRIORITIES,
+  PROPOSAL_STATUSES,
+  PROPOSAL_STATUS_LABELS,
   TASK_TYPES,
   TEAM_LABELS,
   displayRef,
@@ -66,6 +71,7 @@ export const CRM_TABS = [
   { id: 'overview', href: '/admin/crm', label: 'My work', show: () => true },
   { id: 'leads', href: '/admin/crm/leads', label: 'Leads', show: (a) => a.areas.length > 0 },
   { id: 'opportunities', href: '/admin/crm/opportunities', label: 'Pipeline', show: (a) => a.sales },
+  { id: 'handovers', href: '/admin/crm/handovers', label: 'Handovers', show: (a) => a.admin || a.sales || a.service },
   { id: 'customers', href: '/admin/crm/companies', label: 'Customers', show: (a) => a.customers },
   { id: 'follow-ups', href: '/admin/crm/follow-ups', label: 'Follow-ups', show: (a) => a.followups },
   { id: 'reports', href: '/admin/crm/reports', label: 'Reports', show: (a) => a.reports },
@@ -134,7 +140,7 @@ function renderTimeline(activities, history = []) {
     ...activities.map((a) => ({
       at: a.occurred_at,
       html: `<li class="crm-timeline__item crm-timeline__item--${e(a.activity_type)}">
-        <div class="crm-timeline__meta"><span class="badge">${e(ACTIVITY_TYPES[a.activity_type] || a.activity_type)}</span> ${dtInline(a.occurred_at)} &middot; ${e(a.actor_name || 'System')}</div>
+        <div class="crm-timeline__meta"><span class="badge">${e(ACTIVITY_TYPES[a.activity_type] || a.activity_type)}</span>${a.outcome ? ` <span class="badge badge--info">${e(CONTACT_OUTCOMES[a.outcome] || a.outcome)}</span>` : ''} ${dtInline(a.occurred_at)} &middot; ${e(a.actor_name || 'System')}</div>
         <div class="crm-timeline__subject">${e(a.subject)}</div>
         ${a.body ? `<div class="crm-timeline__body">${e(a.body)}</div>` : ''}
       </li>`,
@@ -148,22 +154,23 @@ function renderTimeline(activities, history = []) {
       </li>`,
     })),
   ].sort((a, b) => (a.at < b.at ? 1 : -1));
-  return `<section class="admin-card"><h2>Activity history</h2>
-    ${items.length ? `<ol class="crm-timeline">${items.map((i) => i.html).join('')}</ol>` : emptyState('No activity recorded yet.')}
+  return `<section class="admin-card" id="activity-timeline"><h2>Activity history</h2>
+    ${items.length ? `<ol class="crm-timeline">${items.map((i) => i.html).join('')}</ol>` : emptyState('No activity recorded yet. Log a call, email or note after contacting the customer.')}
   </section>`;
 }
 
 function renderActivityForm(csrf, relation) {
   const [key, id] = relation;
-  return `<section class="admin-card"><h2>Log an activity</h2>
+  return `<section class="admin-card" id="log-activity"><h2>Record contact or note</h2>
     <form method="POST" action="/admin/api/crm/activities" class="js-ajax-form crm-form" data-success-msg="Activity recorded.">
       ${csrfInput(csrf)}<input type="hidden" name="${e(key)}" value="${e(id)}">
       <div class="crm-form-grid">
-        ${field(`act-type-${e(id)}`, 'Type', `<select id="act-type-${e(id)}" name="activity_type">${MANUAL_ACTIVITY_TYPES.map((t) => opt(t, ACTIVITY_TYPES[t], 'note')).join('')}</select>`)}
+        ${field(`act-type-${e(id)}`, 'Type', `<select id="act-type-${e(id)}" name="activity_type">${MANUAL_ACTIVITY_TYPES.map((t) => opt(t, ACTIVITY_TYPES[t], 'call')).join('')}</select>`)}
+        ${field(`act-out-${e(id)}`, 'Contact outcome (optional)', `<select id="act-out-${e(id)}" name="outcome">${opt('', 'Not applicable / Note', '')}${options(CONTACT_OUTCOMES, '')}</select>`)}
         ${field(`act-when-${e(id)}`, 'When (America/Phoenix)', `<input id="act-when-${e(id)}" name="occurred_at" type="datetime-local">`, 'Leave blank for now.')}
       </div>
-      ${field(`act-subj-${e(id)}`, 'Subject', `<input id="act-subj-${e(id)}" name="subject" maxlength="200" placeholder="e.g. Discussed scope by phone">`)}
-      ${field(`act-body-${e(id)}`, 'Details', `<textarea id="act-body-${e(id)}" name="body" rows="3" maxlength="4000" required></textarea>`)}
+      ${field(`act-subj-${e(id)}`, 'Summary', `<input id="act-subj-${e(id)}" name="subject" maxlength="200" placeholder="e.g. Discussed scope by phone">`)}
+      ${field(`act-body-${e(id)}`, 'Details / notes', `<textarea id="act-body-${e(id)}" name="body" rows="3" maxlength="4000" required></textarea>`)}
       <button type="submit" class="btn btn--primary btn--compact">Save activity</button>
     </form>
   </section>`;
@@ -198,12 +205,32 @@ function canActOnTask(acc, t) {
   return a.admin || a.team || t.assigned_user_id === a.userId || (!t.assigned_user_id && t.created_by === a.userId);
 }
 
-function taskActions(t, acc) {
+function taskActions(t, acc, csrf = '') {
   if (!canActOnTask(acc, t)) return '';
   if (t.status === 'open') {
-    return `<div class="admin-action-group">
-      <button type="button" class="btn btn--primary btn--compact js-action-btn" data-url="/admin/api/crm/tasks/${e(t.task_id)}/complete" data-success-msg="Follow-up completed.">Complete</button>
-      <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/crm/tasks/${e(t.task_id)}/cancel" data-confirm="Cancel this follow-up? It stays in the history." data-confirm-label="Cancel follow-up">Cancel</button>
+    return `<div class="crm-task-action-wrap">
+      <div class="admin-action-group">
+        <button type="button" class="btn btn--primary btn--compact js-action-btn" data-url="/admin/api/crm/tasks/${e(t.task_id)}/complete" data-success-msg="Follow-up completed.">Mark Complete</button>
+        <button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/crm/tasks/${e(t.task_id)}/cancel" data-confirm="Cancel this follow-up? It stays in the history." data-confirm-label="Cancel follow-up">Cancel</button>
+      </div>
+      ${csrf ? `<div class="crm-inline-tools">
+        <details class="crm-mini-details"><summary>Reschedule</summary>
+          <form method="POST" action="/admin/api/crm/tasks/${e(t.task_id)}/reschedule" class="js-ajax-form crm-form" data-success-msg="Follow-up rescheduled.">
+            ${csrfInput(csrf)}
+            <label class="visually-hidden" for="rs-${e(t.task_id)}">New due date (America/Phoenix)</label>
+            <input id="rs-${e(t.task_id)}" name="due_at" type="datetime-local" required>
+            <input name="note" maxlength="500" placeholder="Reason (optional)">
+            <button type="submit" class="btn btn--secondary btn--compact">Save new time</button>
+          </form>
+        </details>
+        <details class="crm-mini-details"><summary>Add Note</summary>
+          <form method="POST" action="/admin/api/crm/tasks/${e(t.task_id)}/note" class="js-ajax-form crm-form" data-success-msg="Note added.">
+            ${csrfInput(csrf)}
+            <input name="note" maxlength="1000" placeholder="Add quick update..." required>
+            <button type="submit" class="btn btn--secondary btn--compact">Save note</button>
+          </form>
+        </details>
+      </div>` : ''}
     </div>`;
   }
   return `<button type="button" class="btn btn--secondary btn--compact js-action-btn" data-url="/admin/api/crm/tasks/${e(t.task_id)}/reopen">Reopen</button>`;
@@ -225,42 +252,102 @@ function relatedLink(t, acc) {
   return '—';
 }
 
-function renderTaskTable(tasks, caption = 'Follow-ups', acc = null) {
+function renderTaskTable(tasks, caption = 'Follow-ups', acc = null, csrf = '') {
   return table(
     caption,
     [`Follow-up`, `Due (${DUAL_TZ_LABEL})`, 'Status', 'Assigned to', 'Related', 'Actions'],
     tasks.map(
       (t) => `<tr>
-        <td><strong>${e(t.title)}</strong><br><small class="muted">${e(TASK_TYPES[t.task_type] || t.task_type)} &middot; ${priorityBadge(t.priority)}</small>${t.description ? `<div class="crm-small">${e(t.description)}</div>` : ''}${t.completion_note ? `<div class="crm-small muted">Outcome: ${e(t.completion_note)}</div>` : ''}</td>
+        <td><strong>${e(t.title)}</strong><br><small class="muted">${e(TASK_TYPES[t.task_type] || t.task_type)} &middot; ${priorityBadge(t.priority)}</small>${t.description ? `<div class="crm-small" style="white-space:pre-line;">${e(t.description)}</div>` : ''}${t.completion_note ? `<div class="crm-small muted">Outcome: ${e(t.completion_note)}</div>` : ''}</td>
         <td style="white-space:nowrap;">${dt(t.due_at)}</td>
         <td>${taskStatusBadge(t)}${t.completed_at ? `<br><small class="muted">${dtInline(t.completed_at)}</small>` : ''}</td>
         <td>${e(t.assignee_name || 'Unassigned')}</td>
         <td>${relatedLink(t, acc)}${t.org_name ? `<br><small class="muted">${e(t.org_name)}</small>` : ''}</td>
-        <td>${taskActions(t, acc)}</td>
+        <td>${taskActions(t, acc, csrf)}</td>
       </tr>`
     ),
-    'No follow-ups.'
+    'No follow-ups in this view.'
   );
 }
 
-function renderTaskListCompact(tasks, acc = null) {
-  if (!tasks.length) return emptyState('No follow-ups.');
+function renderTaskListCompact(tasks, acc = null, csrf = '') {
+  if (!tasks.length) return emptyState('No follow-ups scheduled yet. Add one below so nothing is missed.');
   return `<ul class="crm-task-list">${tasks
     .map(
       (t) => `<li class="crm-task">
         <div class="crm-task__head"><strong>${e(t.title)}</strong> ${taskStatusBadge(t)}</div>
         <div class="crm-small muted">Due ${dtInline(t.due_at)} &middot; ${e(t.assignee_name || 'Unassigned')} &middot; ${e(TASK_TYPES[t.task_type] || t.task_type)} &middot; ${e(PRIORITIES[t.priority] || t.priority)}</div>
-        ${t.description ? `<div class="crm-small">${e(t.description)}</div>` : ''}
+        ${t.description ? `<div class="crm-small" style="white-space:pre-line;">${e(t.description)}</div>` : ''}
         ${t.completion_note ? `<div class="crm-small muted">Outcome: ${e(t.completion_note)}</div>` : ''}
-        <div class="crm-task__actions">${taskActions(t, acc)}</div>
+        <div class="crm-task__actions">${taskActions(t, acc, csrf)}</div>
       </li>`
     )
     .join('')}</ul>`;
 }
 
-function leadRows(leads, acc = null) {
+function proposalStatusBadge(s) {
+  const cls = { draft: '', sent: 'badge--info', viewed: 'badge--warn', accepted: 'badge--live', rejected: 'badge--err', expired: 'badge--err' }[s] || '';
+  return `<span class="badge ${cls}">${e(PROPOSAL_STATUS_LABELS[s] || s)}</span>`;
+}
+
+function renderProposalsPanel({ proposals = [], relation, defaultTitle = '', defaultServices = '', canEdit = false, csrf = '' }) {
+  const [key, id] = relation;
+  return `<section class="admin-card" id="proposals">
+    <div class="admin-card__header"><div><h2>Proposals</h2><p class="muted crm-sub">Track proposals accurately. Mark Viewed or Accepted only after real customer confirmation.</p></div><span class="badge">${proposals.length}</span></div>
+    ${
+      proposals.length
+        ? `<ul class="crm-proposal-list">${proposals
+            .map(
+              (pr) => `<li class="crm-proposal-item">
+                <div class="crm-proposal-item__head">
+                  <div><strong>${e(pr.title)}</strong> ${proposalStatusBadge(pr.status)}</div>
+                  <strong>${e(money(pr.amount))}</strong>
+                </div>
+                <div class="crm-small muted">Date: ${e(pr.proposal_date || '—')}${pr.valid_until ? ` &middot; Valid until: ${e(pr.valid_until)}` : ''}${pr.created_by_name ? ` &middot; By ${e(pr.created_by_name)}` : ''}</div>
+                ${pr.services_summary ? `<div class="crm-small">${e(pr.services_summary)}</div>` : ''}
+                ${pr.sent_at ? `<div class="crm-small muted">Sent: ${dtInline(pr.sent_at)}</div>` : ''}
+                ${pr.responded_at ? `<div class="crm-small muted">Response recorded: ${dtInline(pr.responded_at)}</div>` : ''}
+                ${
+                  canEdit
+                    ? `<form method="POST" action="/admin/api/crm/proposals/${e(pr.proposal_id)}" class="js-ajax-form crm-inline-status" data-success-msg="Proposal status updated.">
+                        ${csrfInput(csrf)}
+                        <label class="visually-hidden" for="prs-${e(pr.proposal_id)}">Update proposal status</label>
+                        <select id="prs-${e(pr.proposal_id)}" name="status">${PROPOSAL_STATUSES.map((s) => opt(s, PROPOSAL_STATUS_LABELS[s], pr.status)).join('')}</select>
+                        <button type="submit" class="btn btn--secondary btn--compact">Update status</button>
+                      </form>`
+                    : ''
+                }
+              </li>`
+            )
+            .join('')}</ul>`
+        : emptyState('No proposals created yet. Create a proposal once customer requirements are clear.')
+    }
+    ${
+      canEdit
+        ? `<details class="admin-accordion" style="margin-top:0.85rem;"><summary>+ Create proposal</summary>
+            <form method="POST" action="/admin/api/crm/proposals" class="js-ajax-form crm-form" data-success-msg="Proposal saved.">
+              ${csrfInput(csrf)}<input type="hidden" name="${e(key)}" value="${e(id)}">
+              ${field(`pr-title-${e(id)}`, 'Proposal title', `<input id="pr-title-${e(id)}" name="title" maxlength="200" required value="${e(defaultTitle)}" placeholder="e.g. Quarterly HVAC Preventive Maintenance">`)}
+              <div class="crm-form-grid">
+                ${field(`pr-amt-${e(id)}`, 'Proposal amount (USD)', `<input id="pr-amt-${e(id)}" name="amount" type="number" min="0" step="0.01" required>`)}
+                ${field(`pr-status-${e(id)}`, 'Status', `<select id="pr-status-${e(id)}" name="status">${opt('draft', 'Draft', 'draft')}${opt('sent', 'Sent', '')}</select>`)}
+                ${field(`pr-date-${e(id)}`, 'Proposal date', `<input id="pr-date-${e(id)}" name="proposal_date" type="date">`)}
+                ${field(`pr-valid-${e(id)}`, 'Valid until', `<input id="pr-valid-${e(id)}" name="valid_until" type="date">`)}
+              </div>
+              ${field(`pr-svc-${e(id)}`, 'Services included', `<textarea id="pr-svc-${e(id)}" name="services_summary" rows="2" maxlength="2000">${e(defaultServices)}</textarea>`)}
+              ${field(`pr-notes-${e(id)}`, 'Notes', `<textarea id="pr-notes-${e(id)}" name="notes" rows="2" maxlength="2000"></textarea>`)}
+              <button type="submit" class="btn btn--primary btn--compact">Save proposal</button>
+            </form>
+          </details>`
+        : ''
+    }
+  </section>`;
+}
+
+function leadRows(leads, acc = null, { selectable = false } = {}) {
   return leads.map(
     (l) => `<tr>
+      ${selectable ? `<td><input type="checkbox" name="inquiry_ids" value="${e(l.inquiry_id)}" form="bulk-assign-form" aria-label="Select lead ${e(displayRef('L', l.inquiry_id))}"></td>` : ''}
       <td>${A(acc).areas.length ? `<a href="/admin/crm/leads/${e(l.inquiry_id)}"><strong>${e(displayRef('L', l.inquiry_id))}</strong></a>` : `<strong>${e(displayRef('L', l.inquiry_id))}</strong>`}<br><small class="muted">${e(KIND_LABELS[l.inquiry_kind] || l.inquiry_kind)} &middot; ${e(TEAM_LABELS[leadTeam(l)])}</small></td>
       <td>${l.account_id ? custLink(acc, `/admin/crm/companies/${l.account_id}`, l.org_name || '—') : e(l.org_name || '—')}<br><small class="muted">${e(l.contact_name || '')}</small></td>
       <td>${e(serviceLabel(l.service_family))}<br><small class="muted">${e(l.prop_loc || '')}</small></td>
@@ -301,27 +388,71 @@ const workLead = (l) =>
   `<li><a href="/admin/crm/leads/${e(l.inquiry_id)}"><strong>${e(l.org_name || 'Unknown company')}</strong></a> ${statusBadge(l.status)}
     <div class="crm-small muted">${e(displayRef('L', l.inquiry_id))} &middot; ${e(serviceLabel(l.service_family))} &middot; received ${dtInline(l.received_at)}</div></li>`;
 
-/** Personal work list: shared by the CRM overview and the main admin dashboard. */
+/** Personal work list: 7-section daily dashboard shared by CRM overview and main admin dashboard. */
 export function renderMyWorkPanels(work, acc) {
   const a = A(acc);
   const panels = [];
   if (a.areas.length) {
-    panels.push(workList('My open leads', work.myLeadsTotal, work.myLeads, 'No open leads assigned to you.', '/admin/crm/leads?owner=me', workLead));
-    panels.push(workList('Unassigned leads to pick up', work.pickupTotal, work.pickup, 'Nothing waiting. New inquiries appear here.', '/admin/crm/leads?owner=unassigned', workLead));
+    panels.push(workList('My open leads', work.myLeadsTotal, work.myLeads, 'No open leads assigned to you yet. Check unassigned leads to pick one up.', '/admin/crm/leads?owner=me', workLead));
+    if (work.needsFirstContact !== undefined) {
+      panels.push(
+        workList(
+          'Requiring first contact',
+          work.needsFirstContactTotal || 0,
+          work.needsFirstContact || [],
+          'All assigned new leads have been contacted.',
+          '/admin/crm/leads?owner=me&status=received',
+          workLead
+        )
+      );
+    }
+    panels.push(workList('Unassigned leads to pick up', work.pickupTotal, work.pickup, 'Nothing waiting. New inquiries appear here automatically.', '/admin/crm/leads?owner=unassigned', workLead));
   }
-  if (a.followups || a.areas.length || work.myTasks.length) panels.push(
-    workList(
-      `My follow-ups (next 7 days)${work.overdueTasks ? ` · ${work.overdueTasks} overdue` : ''}`,
-      work.myTasks.length,
-      work.myTasks,
-      'No follow-ups due in the next 7 days.',
-      a.followups ? '/admin/crm/follow-ups?status=open&assignee=me' : '',
-      (t) => `<li><strong>${e(t.title)}</strong> ${taskStatusBadge(t)}<div class="crm-small muted">Due ${dtInline(t.due_at)} &middot; ${relatedLink(t, acc)}${t.org_name ? ` &middot; ${e(t.org_name)}` : ''}</div></li>`
-    )
-  );
+  if (a.followups || a.areas.length || (work.dueTodayTasks || []).length) {
+    panels.push(
+      workList(
+        'Follow-ups due today',
+        work.dueTodayTasksTotal || 0,
+        work.dueTodayTasks || [],
+        'No follow-ups due today. Schedule next steps on your active leads.',
+        a.followups ? '/admin/crm/follow-ups?status=due_today&assignee=me' : '',
+        (t) => `<li><strong>${e(t.title)}</strong> ${taskStatusBadge(t)}<div class="crm-small muted">Due ${dtInline(t.due_at)} &middot; ${relatedLink(t, acc)}${t.org_name ? ` &middot; ${e(t.org_name)}` : ''}</div></li>`
+      )
+    );
+    panels.push(
+      workList(
+        'Overdue follow-ups',
+        work.overdueTasks || 0,
+        work.overdueTasksList || work.myTasks.filter((t) => t.due_at < new Date().toISOString()),
+        'No overdue follow-ups. Great job staying on top of customers!',
+        a.followups ? '/admin/crm/follow-ups?status=overdue&assignee=me' : '',
+        (t) => `<li><strong>${e(t.title)}</strong> ${taskStatusBadge(t)}<div class="crm-small muted">Due ${dtInline(t.due_at)} &middot; ${relatedLink(t, acc)}${t.org_name ? ` &middot; ${e(t.org_name)}` : ''}</div></li>`
+      )
+    );
+  }
+  if (a.sales && work.awaitingProposals !== undefined) {
+    panels.push(
+      workList(
+        'Proposals awaiting response',
+        work.awaitingProposalsTotal || 0,
+        work.awaitingProposals || [],
+        'No sent proposals waiting on customers right now.',
+        '/admin/crm/opportunities?view=list&stage=proposal_sent',
+        (pr) => `<li><a href="${pr.opportunity_id ? `/admin/crm/opportunities/${e(pr.opportunity_id)}#proposals` : `/admin/crm/leads/${e(pr.inquiry_id)}#proposals`}"><strong>${e(pr.title)}</strong></a> ${proposalStatusBadge(pr.status)}<div class="crm-small muted">${e(pr.org_name || '—')} &middot; ${e(money(pr.amount))}${pr.valid_until ? ` &middot; expires ${e(pr.valid_until)}` : ''}</div></li>`
+      )
+    );
+  }
+  if (a.areas.length && work.recentlyUpdated !== undefined) {
+    panels.push(
+      workList('Recently updated leads', work.recentlyUpdated.length, work.recentlyUpdated, 'No lead updates yet.', '/admin/crm/leads?owner=me', workLead)
+    );
+    panels.push(
+      workList('Completed / closed leads', work.closedLeadsTotal || 0, work.closedLeads || [], 'No closed leads yet. Won, Lost and Resolved leads appear here.', '/admin/crm/leads?owner=me&status=closed_won', workLead)
+    );
+  }
   if (work.myOpps) {
     panels.push(
-      workList('My open deals', work.myOppsTotal, work.myOpps, 'No open deals owned by you.', '/admin/crm/opportunities?view=list&stage=open&owner=me', (o) =>
+      workList('My open deals', work.myOppsTotal, work.myOpps, 'No open deals owned by you. Qualify a lead to start a deal.', '/admin/crm/opportunities?view=list&stage=open&owner=me', (o) =>
         `<li><a href="/admin/crm/opportunities/${e(o.opportunity_id)}"><strong>${e(o.name)}</strong></a> ${statusBadge(o.stage)}<div class="crm-small muted">${e(money(o.estimated_value))}${o.expected_close_date ? ` &middot; close ${e(o.expected_close_date)}` : ''}</div></li>`
       )
     );
@@ -372,9 +503,10 @@ export function renderCrmOverview({ work, metrics, acc }) {
 // ------------------------------------------------------------------
 // Leads
 // ------------------------------------------------------------------
-export function renderLeadsList({ result, filters, users, acc }) {
+export function renderLeadsList({ result, filters, users, workload = null, csrf = '', acc }) {
   const a = A(acc);
   const f = filters;
+  const canBulk = (a.admin || a.assign) && users.length > 0 && csrf;
   const exportQs = new URLSearchParams({
     owner: f.owner || '',
     ...(f.from ? { from: f.from } : {}),
@@ -383,7 +515,14 @@ export function renderLeadsList({ result, filters, users, acc }) {
   }).toString();
   const activeFilterTz = f.tz || ADMIN_DISPLAY_TZ;
   const activeTzAbbr = getTimeZoneAbbr(new Date(), activeFilterTz);
+  const headers = canBulk ? ['Select', ...LEAD_HEADERS] : LEAD_HEADERS;
   return `${renderCrmTabs('leads', { acc })}
+  ${workload ? `<section class="admin-card crm-workload-card" aria-label="Employee open lead workload">
+    <div class="crm-workload-strip">
+      <a href="/admin/crm/leads?owner=unassigned" class="crm-workload-pill${f.owner === 'unassigned' ? ' is-active' : ''}"><span>Unassigned</span><strong>${e(workload.unassigned)}</strong></a>
+      ${workload.employees.map((emp) => `<a href="/admin/crm/leads?owner=${encodeURIComponent(emp.user_id)}" class="crm-workload-pill${f.owner === emp.user_id ? ' is-active' : ''}"><span>${e(emp.full_name)}</span><strong>${e(emp.openLeads)}</strong></a>`).join('')}
+    </div>
+  </section>` : ''}
   <section class="admin-card">
     <div class="admin-card__header">
       <div><h2>Leads &amp; inquiries</h2><p class="muted crm-sub">${a.admin || a.team ? 'Every website inquiry is stored here automatically.' : 'Leads assigned to you and unassigned leads you can pick up.'} Times shown in <strong>${e(DISPLAY_TZ_ABBR)}</strong> (${e(ADMIN_DISPLAY_TZ)}) with Phoenix business time below.</p></div>
@@ -404,7 +543,14 @@ export function renderLeadsList({ result, filters, users, acc }) {
       <div class="field"><label for="ld-to">Received to (${e(activeTzAbbr)})</label><input id="ld-to" name="to" type="date" value="${e(f.to || '')}"></div>
       <div class="admin-action-group"><button type="submit" class="btn btn--primary btn--compact">Filter</button><a href="/admin/crm/leads" class="btn btn--secondary btn--compact">Clear</a></div>
     </form>
-    ${table('Leads', LEAD_HEADERS, leadRows(result.items, acc), 'No leads match these filters.')}
+    ${canBulk && result.items.length ? `<form id="bulk-assign-form" method="POST" action="/admin/api/crm/leads/bulk-assign" class="js-ajax-form crm-bulk-bar" data-success-msg="Selected leads updated.">
+      ${csrfInput(csrf)}
+      <span class="crm-small muted"><strong>Bulk assign selected leads:</strong></span>
+      <label class="visually-hidden" for="bulk-owner">Assign selected leads to</label>
+      <select id="bulk-owner" name="owner_user_id">${userOptions(users, '', 'Unassign selected')}</select>
+      <button type="submit" class="btn btn--secondary btn--compact">Apply</button>
+    </form>` : ''}
+    ${table('Leads', headers, leadRows(result.items, acc, { selectable: Boolean(canBulk) }), 'No leads match these filters.')}
     ${renderPaginationNav('/admin/crm/leads', result, f)}
   </section>`;
 }
@@ -484,13 +630,36 @@ function renderPayload(payload) {
 export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrmEnabled, deliveryRows, perms = null, acc }) {
   const a = A(acc);
   const p = perms || { edit: true, assignAny: true, takeIt: false, oppLink: true };
-  const { lead: l, payload, attachments, opportunity, tasks, activities, history } = data;
+  const { lead: l, payload, attachments, opportunity, tasks, activities, history, proposals = [], handover = null } = data;
   const kind = l.inquiry_kind;
   const manualStatuses = MANUAL_LEAD_STATUSES[kind] || MANUAL_LEAD_STATUSES.new_business;
   const canCreateOpp = p.edit && a.sales && !opportunity && kind === 'new_business' && l.classification === 'valid' && l.status !== 'disqualified';
   const legacyIds = [l.crm_deal_id, l.crm_note_id].filter(Boolean);
+  const nextStepHint = !l.owner_user_id
+    ? 'Step 1: Assign this lead to an employee (or click Assign to me) before updating it.'
+    : l.status === 'received' && !l.contacted_at
+      ? 'Step 2: Call or email the customer and record the contact outcome below.'
+      : (l.status === 'contacted' || (l.status === 'received' && l.contacted_at))
+        ? 'Step 3: Customer contacted — review requirements, set priority, schedule a follow-up, and qualify the lead to move forward.'
+        : l.status === 'qualified' && !opportunity
+          ? 'Step 4: Create a sales opportunity to track proposal, negotiation, and closing.'
+          : opportunity?.stage === 'closed_won'
+            ? 'This deal is Won! Review the service handover record on the opportunity page.'
+            : opportunity?.stage === 'closed_lost'
+              ? 'This lead is Closed Lost. History is preserved.'
+              : '';
   return `${renderCrmTabs('leads', { acc })}
   <p><a href="/admin/crm/leads">&larr; All leads</a></p>
+  ${nextStepHint ? `<div class="status-banner status-banner--info crm-guide-banner" role="status"><strong>Next step:</strong> ${e(nextStepHint)}</div>` : ''}
+  <div class="crm-quick-actions" role="toolbar" aria-label="Quick lead actions">
+    ${l.contact_phone ? `<a href="tel:${e(l.contact_phone)}" class="btn btn--secondary btn--compact">Call Customer</a>` : ''}
+    ${l.contact_email ? `<a href="mailto:${e(l.contact_email)}" class="btn btn--secondary btn--compact">Send Email</a>` : ''}
+    ${p.edit && A(acc).followups ? '<a href="#log-activity" class="btn btn--secondary btn--compact">Add Note / Outcome</a>' : ''}
+    ${p.edit && A(acc).followups ? '<a href="#schedule-followup" class="btn btn--secondary btn--compact">Schedule Follow-up</a>' : ''}
+    ${p.edit ? '<a href="#lead-status-card" class="btn btn--secondary btn--compact">Update Status</a>' : ''}
+    ${p.assignAny || p.takeIt ? '<a href="#lead-assign-card" class="btn btn--secondary btn--compact">Assign Owner</a>' : ''}
+    ${kind === 'new_business' && p.edit ? '<a href="#proposals" class="btn btn--primary btn--compact">Create Proposal</a>' : ''}
+  </div>
   <div class="crm-detail">
     <div class="crm-detail__main">
       <section class="admin-card">
@@ -504,7 +673,7 @@ export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrm
           <div><dt>Received</dt><dd>${dt(l.received_at)}</dd></div>
           <div><dt>Source</dt><dd>${e(LEAD_SOURCES[leadSource(l)] || leadSource(l))}</dd></div>
           <div><dt>Response target</dt><dd>${l.sla_target_at ? dt(l.sla_target_at) : '—'}</dd></div>
-          <div><dt>Owner</dt><dd>${e(l.owner_name || 'Unassigned')}</dd></div>
+          <div><dt>Owner</dt><dd>${e(l.owner_name || 'Unassigned')}${l.assigned_by_name ? `<br><small class="muted">Assigned by ${e(l.assigned_by_name)}${l.assigned_at ? ` · ${dtInline(l.assigned_at)}` : ''}</small>` : ''}</dd></div>
           <div><dt>Company</dt><dd>${l.account_id ? custLink(acc, `/admin/crm/companies/${l.account_id}`, l.org_name || '—') : '—'}</dd></div>
           <div><dt>Contact</dt><dd>${l.contact_id ? custLink(acc, `/admin/crm/contacts/${l.contact_id}`, l.contact_name || '—') : '—'}${l.contact_email ? `<br><a href="mailto:${e(l.contact_email)}">${e(l.contact_email)}</a>` : ''}${l.contact_phone ? `<br><a href="tel:${e(l.contact_phone)}">${e(l.contact_phone)}</a>` : ''}</dd></div>
           <div><dt>Property</dt><dd>${l.property_id ? custLink(acc, `/admin/crm/properties/${l.property_id}`, l.prop_label || l.prop_loc || '—') : '—'}<br><small class="muted">${e(l.prop_loc || '')} &middot; ${e(propTypeLabel(l.prop_type))}</small></dd></div>
@@ -525,10 +694,12 @@ export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrm
             : '<p class="muted">No attachments.</p>'
         }
       </section>
+      ${kind === 'new_business' ? renderProposalsPanel({ proposals, relation: ['inquiry_id', l.inquiry_id], defaultTitle: `${l.org_name || 'Customer'} — ${serviceLabel(l.service_family)}`, defaultServices: serviceLabel(l.service_family), canEdit: p.edit && a.sales, csrf }) : ''}
+      ${handover ? `<section class="admin-card"><h2>Service handover</h2><p><span class="badge badge--info">${e(HANDOVER_STATUS_LABELS[handover.status] || handover.status)}</span> &middot; Agreed: ${e(handover.agreed_services || '—')} ${handover.opportunity_id ? `&middot; <a href="/admin/crm/opportunities/${e(handover.opportunity_id)}#service-handover">Open handover &rarr;</a>` : ''}</p></section>` : ''}
       ${renderTimeline(activities, history)}
     </div>
     <div class="crm-detail__side">
-      <section class="admin-card"><h2>Assignment</h2>
+      <section class="admin-card" id="lead-assign-card"><h2>Assignment</h2>
         ${
           p.assignAny
             ? `<form method="POST" action="/admin/api/crm/leads/${e(l.inquiry_id)}/assign" class="js-ajax-form crm-form" data-success-msg="Owner updated.">
@@ -548,7 +719,7 @@ export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrm
               : `<p>Owner: <strong>${e(l.owner_name || 'Unassigned')}</strong></p>`
         }
       </section>
-      ${p.edit ? `<section class="admin-card"><h2>${opportunity ? 'Lead details' : 'Status &amp; qualification'}</h2>
+      ${p.edit ? `<section class="admin-card" id="lead-status-card"><h2>${opportunity ? 'Lead details' : 'Status &amp; qualification'}</h2>
         <form method="POST" action="/admin/api/crm/leads/${e(l.inquiry_id)}/update" class="js-ajax-form crm-form" data-success-msg="Lead updated.">
           ${csrfInput(csrf)}<input type="hidden" name="version" value="${e(l.crm_version ?? 0)}">
           ${
@@ -586,8 +757,8 @@ export function renderLeadDetail({ data, csrf, users, currentUserId, externalCrm
                 }</p>`
         }
       </section>` : ''}
-      <section class="admin-card"><h2>Follow-ups</h2>${renderTaskListCompact(tasks, acc)}</section>
-      ${p.edit ? renderTaskForm(csrf, ['inquiry_id', l.inquiry_id], users, currentUserId, acc) : ''}
+      <section class="admin-card"><h2>Follow-ups</h2>${renderTaskListCompact(tasks, acc, csrf)}</section>
+      <div id="schedule-followup">${p.edit ? renderTaskForm(csrf, ['inquiry_id', l.inquiry_id], users, currentUserId, acc) : ''}</div>
       ${p.edit && A(acc).followups ? renderActivityForm(csrf, ['inquiry_id', l.inquiry_id]) : ''}
       ${
         a.admin && (deliveryRows.length || legacyIds.length)
@@ -666,13 +837,24 @@ export function renderOpportunitiesList({ result, board, view, filters, users, a
   </section>`;
 }
 
-export function renderOpportunityDetail({ data, csrf, users, currentUserId, lostReasons = null, perms = null, acc }) {
-  const { opportunity: o, history, tasks, activities } = data;
-  const p = perms || { edit: true, assignAny: true };
+export function renderOpportunityDetail({ data, csrf, users, opsUsers = [], currentUserId, lostReasons = null, perms = null, acc }) {
+  const { opportunity: o, history, tasks, activities, proposals = [], handover = null } = data;
+  const p = perms || { edit: true, assignAny: true, reopen: false, handoverEdit: false };
   const reasonLabels = lostReasons ? lostReasons.labels : {};
   const reasonOptions = lostReasons ? lostReasons.list.filter((r) => r.active || r.key === o.lost_reason) : [];
+  const isClosed = o.stage === 'closed_won' || o.stage === 'closed_lost';
+  const stageSteps = [
+    { id: 'qualified', label: 'Qualified' },
+    { id: 'proposal_sent', label: 'Proposal Sent' },
+    { id: 'negotiation', label: 'Negotiation' },
+    { id: o.stage === 'closed_lost' ? 'closed_lost' : 'closed_won', label: o.stage === 'closed_lost' ? 'Lost' : 'Won' },
+  ];
+  const currentIdx = stageSteps.findIndex((s) => s.id === o.stage);
   return `${renderCrmTabs('opportunities', { acc })}
   <p><a href="/admin/crm/opportunities">&larr; Pipeline</a></p>
+  <ol class="cw-stepper crm-stage-stepper" aria-label="Deal stage progress">
+    ${stageSteps.map((st, idx) => `<li class="crm-stage-step${idx === currentIdx ? ' is-current' : idx < currentIdx ? ' is-done' : ''}"><span>${idx + 1}.</span> ${e(st.label)}</li>`).join('')}
+  </ol>
   <div class="crm-detail">
     <div class="crm-detail__main">
       <section class="admin-card">
@@ -684,37 +866,113 @@ export function renderOpportunityDetail({ data, csrf, users, currentUserId, lost
           <div><dt>Property</dt><dd>${o.property_id ? custLink(acc, `/admin/crm/properties/${o.property_id}`, o.prop_label || o.prop_loc || '—') : '—'}</dd></div>
           <div><dt>Source lead</dt><dd>${o.inquiry_id ? `<a href="/admin/crm/leads/${e(o.inquiry_id)}">${e(displayRef('L', o.inquiry_id))}</a>` : '—'}</dd></div>
           <div><dt>Service</dt><dd>${e(serviceLabel(o.service_family))}</dd></div>
-          <div><dt>Estimated value</dt><dd>${e(money(o.estimated_value))} <small class="muted">(estimate, not revenue)</small></dd></div>
+          <div><dt>Deal value</dt><dd>${e(money(o.won_value ?? o.estimated_value))} <small class="muted">${o.stage === 'closed_won' ? '(final deal value)' : '(estimate, not revenue)'}</small></dd></div>
           <div><dt>Expected close</dt><dd>${e(o.expected_close_date || '—')}</dd></div>
           <div><dt>Owner</dt><dd>${e(o.owner_name || 'Unassigned')}</dd></div>
-          ${o.closed_at ? `<div><dt>Closed</dt><dd>${dt(o.closed_at)}</dd></div>` : ''}
+          ${o.closed_at ? `<div><dt>Closed</dt><dd>${dt(o.closed_at)}${o.closed_by_name ? `<br><small class="muted">Closed by ${e(o.closed_by_name)}</small>` : ''}</dd></div>` : ''}
+          ${o.converted_at ? `<div><dt>Converted to customer</dt><dd>${dt(o.converted_at)}</dd></div>` : ''}
           ${o.lost_reason ? `<div><dt>Lost reason</dt><dd>${e(reasonLabels[o.lost_reason] || o.lost_reason)}${o.lost_reason_detail ? ` — ${e(o.lost_reason_detail)}` : ''}</dd></div>` : ''}
           ${o.description ? `<div class="lead-detail-dl__full"><dt>Description</dt><dd>${e(o.description)}</dd></div>` : ''}
         </dl>
       </section>
+      ${renderProposalsPanel({ proposals, relation: ['opportunity_id', o.opportunity_id], defaultTitle: o.name, defaultServices: serviceLabel(o.service_family), canEdit: p.edit && !isClosed, csrf })}
+      ${
+        o.stage === 'closed_won' || handover
+          ? `<section class="admin-card" id="service-handover">
+              <div class="admin-card__header"><div><h2>Service handover (Sales &rarr; Operations)</h2><p class="muted crm-sub">Coordinate agreed services and site requirements. No fake completed projects are created automatically.</p></div><span class="badge badge--info">${e(HANDOVER_STATUS_LABELS[handover?.status || 'pending'])}</span></div>
+              ${
+                p.handoverEdit
+                  ? `<form method="POST" action="/admin/api/crm/opportunities/${e(o.opportunity_id)}/handover" class="js-ajax-form crm-form" data-success-msg="Service handover saved.">
+                      ${csrfInput(csrf)}
+                      <div class="crm-form-grid">
+                        ${field('ho-status', 'Handover status', `<select id="ho-status" name="status">${HANDOVER_STATUSES.map((s) => opt(s, HANDOVER_STATUS_LABELS[s], handover?.status || 'pending')).join('')}</select>`)}
+                        ${field('ho-ops', 'Operations contact', `<select id="ho-ops" name="ops_contact_user_id">${userOptions(opsUsers.length ? opsUsers : users, handover?.ops_contact_user_id || '', 'Assign operations contact…')}</select>`)}
+                      </div>
+                      ${field('ho-svc', 'Agreed services', `<textarea id="ho-svc" name="agreed_services" rows="2" maxlength="2000">${e(handover?.agreed_services || serviceLabel(o.service_family))}</textarea>`)}
+                      ${field('ho-loc', 'Property / location', `<input id="ho-loc" name="property_location" maxlength="500" value="${e(handover?.property_location || o.prop_loc || '')}">`)}
+                      ${field('ho-req', 'Special requirements', `<textarea id="ho-req" name="special_requirements" rows="2" maxlength="2000">${e(handover?.special_requirements || '')}</textarea>`)}
+                      ${field('ho-notes', 'Important handover notes', `<textarea id="ho-notes" name="important_notes" rows="2" maxlength="2000">${e(handover?.important_notes || '')}</textarea>`)}
+                      <button type="submit" class="btn btn--primary btn--compact">Save handover</button>
+                    </form>`
+                  : `<dl class="lead-detail-dl crm-dl">
+                      <div><dt>Agreed services</dt><dd>${e(handover?.agreed_services || '—')}</dd></div>
+                      <div><dt>Location</dt><dd>${e(handover?.property_location || '—')}</dd></div>
+                      <div><dt>Operations contact</dt><dd>${e(handover?.ops_contact_name || 'Unassigned')}</dd></div>
+                      <div><dt>Final amount</dt><dd>${e(money(handover?.final_amount ?? o.won_value ?? o.estimated_value))}</dd></div>
+                    </dl>`
+              }
+            </section>`
+          : ''
+      }
       ${renderTimeline(activities, history)}
     </div>
     <div class="crm-detail__side">
-      ${p.edit ? `<section class="admin-card"><h2>Update opportunity</h2>
-        <form method="POST" action="/admin/api/crm/opportunities/${e(o.opportunity_id)}" class="js-ajax-form crm-form" data-success-msg="Opportunity updated." data-confirm-stages="closed_won,closed_lost">
-          ${csrfInput(csrf)}<input type="hidden" name="version" value="${e(o.version)}">
-          ${field('opd-stage', 'Stage', `<select id="opd-stage" name="stage">${OPP_STAGES.map((s) => opt(s, OPP_STAGE_LABELS[s], o.stage)).join('')}</select>`)}
-          ${field('opd-lost', 'Lost reason (required for Closed Lost)', `<select id="opd-lost" name="lost_reason">${opt('', 'Select…', o.lost_reason || '')}${reasonOptions.map((r) => opt(r.key, r.label, o.lost_reason || '')).join('')}</select>`)}
-          ${field('opd-lostd', 'Lost reason details', `<input id="opd-lostd" name="lost_reason_detail" maxlength="500" value="${e(o.lost_reason_detail || '')}">`)}
-          ${field('opd-name', 'Deal name', `<input id="opd-name" name="name" maxlength="200" required value="${e(o.name)}">`)}
-          ${field('opd-value', 'Estimated value (USD)', `<input id="opd-value" name="estimated_value" type="number" min="0" step="0.01" value="${e(o.estimated_value ?? '')}">`)}
-          ${field('opd-close', 'Expected closing date', `<input id="opd-close" name="expected_close_date" type="date" value="${e(o.expected_close_date || '')}">`)}
-          ${p.assignAny ? field('opd-owner', 'Deal owner', `<select id="opd-owner" name="owner_user_id">${userOptions(users, o.owner_user_id)}</select>`) : ''}
-          ${field('opd-desc', 'Description', `<textarea id="opd-desc" name="description" rows="3" maxlength="4000">${e(o.description || '')}</textarea>`)}
-          ${field('opd-note', 'Note for the history (optional)', `<textarea id="opd-note" name="note" rows="2" maxlength="2000"></textarea>`)}
-          <button type="submit" class="btn btn--primary btn--compact">Save opportunity</button>
-        </form>
-      </section>` : `<section class="admin-card"><p class="muted crm-sub">Only the deal owner or a team lead can update this opportunity.</p></section>`}
-      <section class="admin-card"><h2>Follow-ups</h2>${renderTaskListCompact(tasks, acc)}</section>
+      ${
+        isClosed
+          ? `<section class="admin-card"><h2>Deal closed (${e(OPP_STAGE_LABELS[o.stage])})</h2>
+              <p class="muted crm-sub">Closed deals cannot be moved directly to keep audit history accurate.</p>
+              ${
+                p.reopen
+                  ? `<form method="POST" action="/admin/api/crm/opportunities/${e(o.opportunity_id)}/reopen" class="js-ajax-form crm-form" data-success-msg="Deal reopened." data-confirm="Reopen this closed deal and return it to the active pipeline?">
+                      ${csrfInput(csrf)}
+                      ${field('reopen-stage', 'Reopen to stage', `<select id="reopen-stage" name="target_stage">${opt('qualified', 'Qualified', 'qualified')}${opt('negotiation', 'Negotiation', '')}</select>`)}
+                      ${field('reopen-note', 'Reason for reopening', `<input id="reopen-note" name="note" maxlength="500" placeholder="e.g. Customer requested revised scope">`)}
+                      <button type="submit" class="btn btn--secondary btn--compact">Reopen deal</button>
+                    </form>`
+                  : '<p class="muted crm-small">Ask a CRM manager or administrator if this deal needs to be reopened.</p>'
+              }
+            </section>`
+          : p.edit
+            ? `<section class="admin-card"><h2>Update opportunity</h2>
+                <p class="muted crm-small">Closing <strong>Won</strong> requires an owner &amp; deal value (&gt; 0). Closing <strong>Lost</strong> requires a loss reason.</p>
+                <form method="POST" action="/admin/api/crm/opportunities/${e(o.opportunity_id)}" class="js-ajax-form crm-form" data-success-msg="Opportunity updated." data-confirm-stages="closed_won,closed_lost">
+                  ${csrfInput(csrf)}<input type="hidden" name="version" value="${e(o.version)}">
+                  ${field('opd-stage', 'Stage', `<select id="opd-stage" name="stage">${OPP_STAGES.map((s) => opt(s, OPP_STAGE_LABELS[s], o.stage)).join('')}</select>`)}
+                  ${field('opd-lost', 'Lost reason (required for Closed Lost)', `<select id="opd-lost" name="lost_reason">${opt('', 'Select…', o.lost_reason || '')}${reasonOptions.map((r) => opt(r.key, r.label, o.lost_reason || '')).join('')}</select>`)}
+                  ${field('opd-lostd', 'Lost reason comments (optional)', `<input id="opd-lostd" name="lost_reason_detail" maxlength="500" value="${e(o.lost_reason_detail || '')}">`)}
+                  ${field('opd-name', 'Deal name', `<input id="opd-name" name="name" maxlength="200" required value="${e(o.name)}">`)}
+                  ${field('opd-value', 'Deal value (USD)', `<input id="opd-value" name="estimated_value" type="number" min="0" step="0.01" value="${e(o.estimated_value ?? '')}">`)}
+                  ${field('opd-close', 'Expected closing date', `<input id="opd-close" name="expected_close_date" type="date" value="${e(o.expected_close_date || '')}">`)}
+                  ${p.assignAny ? field('opd-owner', 'Deal owner', `<select id="opd-owner" name="owner_user_id">${userOptions(users, o.owner_user_id)}</select>`) : ''}
+                  ${field('opd-desc', 'Description', `<textarea id="opd-desc" name="description" rows="3" maxlength="4000">${e(o.description || '')}</textarea>`)}
+                  ${field('opd-note', 'Note for the history (optional)', `<textarea id="opd-note" name="note" rows="2" maxlength="2000"></textarea>`)}
+                  <button type="submit" class="btn btn--primary btn--compact">Save opportunity</button>
+                </form>
+              </section>`
+            : `<section class="admin-card"><p class="muted crm-sub">Only the deal owner or a team lead can update this opportunity.</p></section>`
+      }
+      <section class="admin-card"><h2>Follow-ups</h2>${renderTaskListCompact(tasks, acc, csrf)}</section>
       ${p.edit ? renderTaskForm(csrf, ['opportunity_id', o.opportunity_id], users, currentUserId, acc) : ''}
       ${p.edit && A(acc).followups ? renderActivityForm(csrf, ['opportunity_id', o.opportunity_id]) : ''}
     </div>
   </div>`;
+}
+
+export function renderHandoversList({ items = [], statusFilter = '', acc }) {
+  return `${renderCrmTabs('handovers', { acc })}
+  <section class="admin-card">
+    <div class="admin-card__header"><div><h2>Service handovers</h2><p class="muted crm-sub">Won sales deals handed over to Operations. Keeps sales and project execution separate.</p></div></div>
+    <div class="admin-action-group" role="group" aria-label="Filter handovers" style="margin-bottom:0.85rem;">
+      <a href="/admin/crm/handovers" class="btn btn--compact ${!statusFilter ? 'btn--primary' : 'btn--secondary'}">All</a>
+      ${HANDOVER_STATUSES.map((s) => `<a href="/admin/crm/handovers?status=${e(s)}" class="btn btn--compact ${statusFilter === s ? 'btn--primary' : 'btn--secondary'}">${e(HANDOVER_STATUS_LABELS[s])}</a>`).join('')}
+    </div>
+    ${table(
+      'Service handovers',
+      ['Customer / Deal', 'Agreed services', 'Location', 'Final value', 'Ops contact', 'Status', 'Action'],
+      items.map(
+        (h) => `<tr>
+          <td><strong>${e(h.org_name || '—')}</strong><br><small class="muted">${e(h.opp_name || '')}${h.inquiry_id ? ` · ${e(displayRef('L', h.inquiry_id))}` : ''}</small></td>
+          <td>${e(h.agreed_services || '—')}</td>
+          <td>${e(h.property_location || '—')}</td>
+          <td>${e(money(h.final_amount))}</td>
+          <td>${e(h.ops_name || h.ops_contact_name || 'Unassigned')}</td>
+          <td><span class="badge ${h.status === 'completed' ? 'badge--live' : h.status === 'acknowledged' ? 'badge--info' : 'badge--warn'}">${e(HANDOVER_STATUS_LABELS[h.status] || h.status)}</span></td>
+          <td><a href="/admin/crm/opportunities/${e(h.opportunity_id)}#service-handover" class="btn btn--secondary btn--compact">Open</a></td>
+        </tr>`
+      ),
+      'No service handovers yet. Marking a sales deal as Won creates a handover record automatically.'
+    )}
+  </section>`;
 }
 
 // ------------------------------------------------------------------
@@ -966,20 +1224,28 @@ export function renderPropertyDetail({ data, csrf, users, companies, companyCont
 // ------------------------------------------------------------------
 // Follow-ups, notifications, reports, queues
 // ------------------------------------------------------------------
-export function renderFollowUps({ result, filters, users, acc }) {
+export function renderFollowUps({ result, taskCounts = null, filters, users, csrf = '', acc }) {
   const a = A(acc);
   const f = filters;
-  const statusOpts = { open: 'All open', overdue: 'Overdue', upcoming: 'Upcoming', completed: 'Completed', cancelled: 'Cancelled', all: 'All' };
+  const statusOpts = { open: 'All open', due_today: 'Due today', overdue: 'Overdue', upcoming: 'Upcoming', completed: 'Completed', cancelled: 'Cancelled', all: 'All' };
+  const tabHref = (st) => `/admin/crm/follow-ups?status=${st}${f.assignee ? `&assignee=${encodeURIComponent(f.assignee)}` : ''}`;
   return `${renderCrmTabs('follow-ups', { acc })}
   <section class="admin-card">
     <div class="admin-card__header"><div><h2>Follow-ups</h2><p class="muted crm-sub">Times shown in ${e(DISPLAY_TZ_ABBR)} (${e(ADMIN_DISPLAY_TZ)}) and Phoenix business time (MST). Date-time inputs use America/Phoenix wall-clock time.</p></div>
       ${exportBtn(acc, true, '/admin/api/crm/export/follow-ups.csv')}</div>
+    ${taskCounts ? `<div class="admin-action-group" role="group" aria-label="Follow-up buckets" style="margin-bottom:0.85rem;">
+      <a href="${e(tabHref('due_today'))}" class="btn btn--compact ${f.status === 'due_today' ? 'btn--primary' : 'btn--secondary'}">Due Today (${e(taskCounts.dueToday)})</a>
+      <a href="${e(tabHref('overdue'))}" class="btn btn--compact ${f.status === 'overdue' ? 'btn--primary' : 'btn--secondary'}">Overdue (${e(taskCounts.overdue)})</a>
+      <a href="${e(tabHref('upcoming'))}" class="btn btn--compact ${f.status === 'upcoming' ? 'btn--primary' : 'btn--secondary'}">Upcoming (${e(taskCounts.upcoming)})</a>
+      <a href="${e(tabHref('completed'))}" class="btn btn--compact ${f.status === 'completed' ? 'btn--primary' : 'btn--secondary'}">Completed (${e(taskCounts.completed)})</a>
+      <a href="${e(tabHref('open'))}" class="btn btn--compact ${f.status === 'open' ? 'btn--primary' : 'btn--secondary'}">All Open (${e(taskCounts.open)})</a>
+    </div>` : ''}
     <form method="GET" action="/admin/crm/follow-ups" class="admin-filter-bar crm-filter-bar">
       <div class="field"><label for="fu-status">Show</label><select id="fu-status" name="status">${options(statusOpts, f.status)}</select></div>
       ${a.admin || a.team ? `<div class="field"><label for="fu-assignee">Assigned to</label><select id="fu-assignee" name="assignee">${opt('me', 'Me', f.assignee)}${opt('all', a.admin ? 'Everyone' : 'My team', f.assignee)}${users.map((u) => opt(u.user_id, u.full_name, f.assignee)).join('')}</select></div>` : ''}
       <div class="admin-action-group"><button type="submit" class="btn btn--primary btn--compact">Filter</button></div>
     </form>
-    ${renderTaskTable(result.items, 'Follow-ups', acc)}
+    ${renderTaskTable(result.items, 'Follow-ups', acc, csrf)}
     ${renderPaginationNav('/admin/crm/follow-ups', result, f)}
   </section>`;
 }
@@ -1050,6 +1316,8 @@ export function renderReports({ reports, users, owner, acc }) {
     </section>
     <section class="admin-card"><h2>Conversion rates</h2>${table('Conversion', ['Step', 'Leads', 'Rate'], r.conversion.map((x) => `<tr><td>${e(x.step)}</td><td>${e(x.count)}</td><td>${e(rate(x.rate))}</td></tr>`), 'No data.')}<p class="muted crm-small">Based on new-business leads received in the selected period. Each rate is relative to the previous step; the last row is overall.</p></section>` : ''}
     <section class="admin-card"><h2>Follow-up performance</h2>${table('Follow-up performance', ['Assignee', 'Open', 'Overdue', 'Completed in period', 'On time'], r.followUpPerformance.map((x) => `<tr><td>${e(x.assignee)}</td><td>${e(x.open)}</td><td>${e(x.overdue)}</td><td>${e(x.completed)}</td><td>${e(rate(x.onTimeRate))}</td></tr>`), 'No follow-ups.')}</section>
+    ${Array.isArray(r.employeePerformance) ? `<section class="admin-card crm-report-wide"><h2>Employee-wise performance</h2>${table('Employee performance', ['Employee', 'Total leads', 'Open leads', 'Proposals sent', 'Won', 'Lost', 'Won value (est.)', 'Overdue follow-ups'], r.employeePerformance.map((x) => `<tr><td><strong>${e(x.owner)}</strong></td><td>${e(x.totalLeads)}</td><td>${e(x.openLeads)}</td><td>${e(x.proposalsSent)}</td><td>${e(x.wonDeals)}</td><td>${e(x.lostDeals)}</td><td>${e(money(x.wonValue))}</td><td>${e(x.overdueFollowUps)}</td></tr>`), 'No employee data yet.')}</section>` : ''}
+    ${Array.isArray(r.sourcePerformance) ? `<section class="admin-card crm-report-wide"><h2>Lead source performance</h2>${table('Lead source performance', ['Source', 'Leads', 'Qualified', 'Proposals sent', 'Won', 'Lost', 'Conversion rate'], r.sourcePerformance.map((x) => `<tr><td><strong>${e(x.label)}</strong></td><td>${e(x.leads)}</td><td>${e(x.qualified)}</td><td>${e(x.proposalsSent)}</td><td>${e(x.won)}</td><td>${e(x.lost)}</td><td>${e(rate(x.conversionRate))}</td></tr>`), 'No leads in this period.')}</section>` : ''}
   </div>`;
 }
 

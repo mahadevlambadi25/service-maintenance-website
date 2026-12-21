@@ -2008,8 +2008,9 @@ dialog::backdrop {
   width: 30px;
   height: 30px;
   border-radius: 50%;
-  background: var(--color-bronze);
-  color: var(--color-carbon);
+  background: var(--color-oxide);
+  color: var(--color-limestone);
+  border: 1px solid rgba(244, 240, 232, 0.22);
   font-size: 0.72rem;
   font-weight: 800;
   display: inline-flex;

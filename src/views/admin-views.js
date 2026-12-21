@@ -782,7 +782,7 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
             </div>
             <p class="muted" style="font-size:0.86rem;line-height:1.5;margin:0 0 0.85rem;">Your Analyst account is strictly scoped to aggregate, non-identifying performance metrics. Customer contact details, inquiry attachments, and applicant records are never exposed here.</p>
             <div class="role-quick-grid-2">
-              <a href="/admin/analytics?range=30d#top" class="contrib-quick-tile">
+              <a href="/admin/analytics?range=30d" class="contrib-quick-tile">
                 <strong>Inquiry Funnels</strong>
                 <span>By service &amp; catalog category</span>
               </a>

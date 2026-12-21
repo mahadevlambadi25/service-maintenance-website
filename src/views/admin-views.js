@@ -760,10 +760,6 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
   </article>`;
 
   return `
-  ${stats.deliveryIssues > 0
-      ? `<div class="status-banner status-banner--warning" role="status"><strong>${escapeHtml(stats.deliveryIssues)} email ${Number(stats.deliveryIssues) === 1 ? 'notification was' : 'notifications were'} not sent.</strong> ${stats.mailConfigured ? 'Please check the delivery history.' : 'Email sending (Microsoft 365) is optional and not set up yet. Staff still see every notification inside the Admin Panel.'} <a href="/admin/settings?section=delivery#delivery-history">View delivery history</a></div>`
-      : ''
-    }
   ${displayedQuickActions.length > 0
       ? `<div class="contrib-action-bar" aria-label="Quick Actions for Your Role">
           <div>

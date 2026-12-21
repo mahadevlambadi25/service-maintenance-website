@@ -2449,3 +2449,58 @@ a.kpi-card--saas:hover {
   .ld-nba__action .btn { width: 100%; justify-content: center; }
   .ld-header__meta { width: 100%; justify-content: space-between; }
 }
+
+/* Guided 13-Step CRM Workflow */
+.gw-progress-card {
+  margin-bottom: 1rem; padding: 0.85rem 1.05rem;
+  background: var(--color-white); border: 1px solid var(--border-subtle); border-radius: var(--radius);
+}
+.gw-progress-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.65rem 1rem; margin-bottom: 0.65rem; }
+.gw-progress-title { font-size: 0.85rem; color: var(--color-carbon); }
+.gw-progress-bar { flex: 1 1 160px; max-width: 260px; height: 7px; background: var(--color-limestone); border-radius: 999px; overflow: hidden; border: 1px solid var(--border-subtle); }
+.gw-progress-bar > span { display: block; height: 100%; background: var(--color-oxide); border-radius: 999px; transition: width 0.25s ease; }
+.gw-stepper {
+  list-style: none; margin: 0; padding: 0;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 0.4rem;
+}
+.gw-step {
+  display: flex; align-items: center; gap: 0.4rem; padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border-subtle); border-radius: 4px; background: var(--color-limestone);
+  font-size: 0.74rem; line-height: 1.25; color: var(--color-muted-stone);
+}
+.gw-step__num {
+  flex-shrink: 0; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 999px; font-size: 0.68rem; font-weight: 700; background: var(--color-white); border: 1px solid var(--border-medium); color: var(--color-muted-stone);
+}
+.gw-step__label small { opacity: 0.75; }
+.gw-step--completed { background: var(--color-white); border-color: var(--color-bronze); color: var(--color-carbon); }
+.gw-step--completed .gw-step__num { background: var(--color-bronze); border-color: var(--color-bronze); color: var(--color-white); }
+.gw-step--current { background: var(--color-limestone); border-color: var(--color-oxide); color: var(--color-carbon); font-weight: 700; box-shadow: inset 0 0 0 1px var(--color-oxide); }
+.gw-step--current .gw-step__num { background: var(--color-oxide); border-color: var(--color-oxide); color: var(--color-white); }
+.gw-step--conditional { border-style: dashed; }
+
+.gw-nba-grid { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.85rem 1.25rem; width: 100%; }
+.gw-nba-grid > div:first-child { flex: 1 1 320px; min-width: 0; }
+.gw-nba-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 0.5rem 1.25rem; margin-top: 0.45rem; }
+.gw-nba-label { display: block; font-size: 0.68rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--color-muted-stone); margin-bottom: 0.1rem; }
+.ld-nba--done { border-left-color: #2f6f4e; }
+.ld-nba--closed { border-left-color: var(--color-muted-stone); }
+
+.gw-admin-strip { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.55rem; }
+.gw-admin-tile {
+  display: flex; flex-direction: column; gap: 0.2rem; padding: 0.65rem 0.8rem;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--color-limestone);
+  color: var(--color-carbon); text-decoration: none;
+}
+.gw-admin-tile:hover { border-color: var(--color-oxide); }
+.gw-admin-tile span { font-size: 0.74rem; color: var(--color-muted-stone); }
+.gw-admin-tile strong { font-size: 1.15rem; color: var(--color-carbon); }
+.gw-admin-tile.is-alert { border-left: 3px solid var(--color-oxide); }
+
+.gw-line-items { padding: 0.65rem 0.75rem; margin: 0.4rem 0; }
+.gw-li-row { display: grid; grid-template-columns: minmax(0, 2fr) 82px 104px; gap: 0.45rem; margin-top: 0.4rem; }
+.gw-items-table th, .gw-items-table td { padding: 0.35rem 0.5rem; font-size: 0.82rem; }
+@media (max-width: 560px) {
+  .gw-li-row { grid-template-columns: minmax(0, 1fr) 72px 86px; }
+  .gw-stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

@@ -161,11 +161,15 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
   if (pathname === '/admin/crm') {
     const work = await Crm.getMyWork(db, acc);
     let metrics = null;
+    let workflowSummary = null;
     if (acc.reports && (acc.admin || acc.areas.length)) {
       const range = Crm.resolveDateRange({ preset: qp('preset') || '30d', from: qp('from'), to: qp('to') });
       metrics = await Crm.getDashboardMetrics(db, range, { kinds: scopes ? scopes.kinds : null });
     }
-    shell('CRM', 'Your leads, follow-ups and deals.', V.renderCrmOverview({ work, metrics, ...common }));
+    if (acc.admin || acc.team) {
+      workflowSummary = await Crm.getAdminWorkflowSummary(db);
+    }
+    shell('CRM', 'Your leads, follow-ups and deals.', V.renderCrmOverview({ work, metrics, workflowSummary, ...common }));
     return true;
   }
 
@@ -199,6 +203,9 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
       assignAny: acc.admin || acc.assign,
       takeIt: !data.lead.owner_user_id && canAssignLead(acc, data.lead, me),
       oppLink: data.opportunity ? canViewOpportunity(acc, { ...data.opportunity, lead_owner_user_id: data.lead.owner_user_id }) : false,
+      handoverEdit: acc.admin || acc.service || (data.opportunity ? canEditOpportunity(acc, data.opportunity) : false),
+      serviceJobEdit: acc.admin || acc.service,
+      approveProposal: acc.admin || acc.team || acc.assign,
     };
     shell(
       `Lead ${Crm.displayRef('L', m[1])}`,
@@ -208,8 +215,10 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
     return true;
   }
 
-  // ---- Pipeline (sales) -------------------------------------------
-  if ((pathname === '/admin/crm/opportunities' || pathname.startsWith('/admin/crm/opportunities/')) && !acc.sales) return denied('The sales pipeline'), true;
+  // ---- Pipeline (sales; Operations staff may open a single won deal only when a handover exists) ----
+  const isSingleOppPath = new RegExp(`^/admin/crm/opportunities/${ID}$`).test(pathname);
+  if (pathname === '/admin/crm/opportunities' && !acc.sales) return denied('The sales pipeline'), true;
+  if (pathname.startsWith('/admin/crm/opportunities/') && !acc.sales && !(isSingleOppPath && acc.service)) return denied('The sales pipeline'), true;
   if (pathname === '/admin/crm/opportunities') {
     const view = qp('view') === 'list' ? 'list' : 'board';
     const filters = { q: qp('q'), stage: qp('stage'), owner: qp('owner') };
@@ -218,10 +227,10 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
     const board =
       view === 'board'
         ? await Crm.getPipelineBoard(db, {
-            owner: ownerQ,
-            leadScope: scopes ? leadScopeSql({ ...acc, areas: ['sales'] }, 'i') : null,
-            oppScope: scopes?.opportunity || null,
-          })
+          owner: ownerQ,
+          leadScope: scopes ? leadScopeSql({ ...acc, areas: ['sales'] }, 'i') : null,
+          oppScope: scopes?.opportunity || null,
+        })
         : null;
     const users = acc.admin || acc.team ? await Crm.listCrmUsers(db, { area: 'sales' }) : [];
     shell('CRM Pipeline', 'Sales pipeline from new leads to won or lost deals.', V.renderOpportunitiesList({ result, board, view, filters, users, ...common }));
@@ -239,6 +248,8 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
       assignAny: acc.admin || acc.assign,
       reopen: acc.admin || acc.assign || acc.team,
       handoverEdit: acc.admin || acc.service || canEditOpportunity(acc, data.opportunity),
+      serviceJobEdit: acc.admin || acc.service,
+      approveProposal: acc.admin || acc.team || acc.assign,
     };
     shell(
       `Opportunity ${Crm.displayRef('O', m[1])}`,
@@ -252,8 +263,21 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
   if (pathname === '/admin/crm/handovers') {
     if (!acc.admin && !acc.sales && !acc.service) return denied('Service handovers'), true;
     const statusFilter = ['pending', 'acknowledged', 'completed'].includes(qp('status')) ? qp('status') : '';
-    const items = await Crm.listHandovers(db, { status: statusFilter });
+    const ownerUserId = !acc.admin && !acc.team && !acc.service ? me : null;
+    const items = await Crm.listHandovers(db, { status: statusFilter, ownerUserId });
     shell('Service Handovers', 'Won deals handed from Sales to Operations.', V.renderHandoversList({ items, statusFilter, ...common }));
+    return true;
+  }
+
+  // ---- Service Delivery Jobs (post-handover execution; separate from Hiring jobs) ----------
+  if (pathname === '/admin/crm/service-jobs') {
+    if (!acc.admin && !acc.sales && !acc.service) return denied('Service jobs'), true;
+    const statusFilter = Crm.SERVICE_JOB_STATUSES.includes(qp('status')) ? qp('status') : '';
+    const ownerFilter = !acc.admin && !acc.team && !acc.service ? me : null;
+    const items = await Crm.listServiceJobs(db, { status: statusFilter, owner_user_id: ownerFilter });
+    const opsUsers = await Crm.listCrmUsers(db, { area: 'service' });
+    const canManage = acc.admin || acc.service;
+    shell('Service Delivery Jobs', 'Post-handover service execution and completion tracking.', V.renderServiceJobsList({ items, opsUsers, statusFilter, canManage, csrf, ...common }));
     return true;
   }
 
@@ -538,6 +562,26 @@ async function handleCrmApi(req, res, db, urlObj, pathname, session, acc) {
     if (r.ok) await audit('update_handover', 'crm_handover', m[1], { status: fields.status || 'pending' });
     return respond(res, r), true;
   }
+  if ((m = pathname.match(new RegExp(`^/admin/api/crm/proposals/${ID}/revise$`)))) {
+    const existing = await db.prepare('SELECT inquiry_id, opportunity_id FROM crm_proposals WHERE proposal_id = ?').get(m[1]);
+    if (!existing) return missing('Proposal');
+    const rel = await authorizeRelated(db, acc, existing);
+    if (!rel.ok) return sendJson(res, rel.status, { ok: false, message: rel.message }), true;
+    const r = await Crm.reviseProposal(db, session, m[1], fields, { canApprove: acc.admin || acc.team || acc.assign });
+    if (r.ok && !r.duplicate) await audit('revise_proposal', 'crm_proposal', r.proposal_id, { parent_proposal_id: m[1], version_number: r.version_number });
+    return respond(res, r), true;
+  }
+  if (pathname === '/admin/api/crm/service-jobs' || (m = pathname.match(new RegExp(`^/admin/api/crm/service-jobs/${ID}$`)))) {
+    if (!acc.admin && !acc.service) return forbid('Only Operations / Service staff or administrators can manage service delivery jobs.');
+    if (m && m[1]) {
+      const r = await Crm.updateServiceJob(db, session, m[1], fields, { canReopen: Boolean(acc.admin) });
+      if (r.ok) await audit('update_service_job', 'crm_service_job', m[1], { status: r.status });
+      return respond(res, r), true;
+    }
+    const r = await Crm.createServiceJob(db, session, fields);
+    if (r.ok) await audit('create_service_job', 'crm_service_job', r.service_job_id, { opportunity_id: fields.opportunity_id || null });
+    return respond(res, r), true;
+  }
   if (pathname === '/admin/api/crm/proposals' || (m = pathname.match(new RegExp(`^/admin/api/crm/proposals/${ID}$`)))) {
     const id = m ? m[1] : null;
     if (id) {
@@ -545,14 +589,14 @@ async function handleCrmApi(req, res, db, urlObj, pathname, session, acc) {
       if (!existing) return missing('Proposal');
       const rel = await authorizeRelated(db, acc, existing);
       if (!rel.ok) return sendJson(res, rel.status, { ok: false, message: rel.message }), true;
-      const r = await Crm.updateProposal(db, session, id, fields);
+      const r = await Crm.updateProposal(db, session, id, fields, { canApprove: acc.admin || acc.team || acc.assign });
       if (r.ok) await audit('update_proposal', 'crm_proposal', id, { status: r.status });
       return respond(res, r), true;
     }
     const rel = await authorizeRelated(db, acc, fields);
     if (!rel.ok) return sendJson(res, rel.status, { ok: false, message: rel.message }), true;
-    const r = await Crm.createProposal(db, session, fields);
-    if (r.ok) await audit('create_proposal', 'crm_proposal', r.proposal_id, { status: fields.status || 'draft' });
+    const r = await Crm.createProposal(db, session, fields, { canApprove: acc.admin || acc.team || acc.assign });
+    if (r.ok && !r.duplicate) await audit('create_proposal', 'crm_proposal', r.proposal_id, { status: fields.status || 'draft' });
     return respond(res, r), true;
   }
   if ((m = pathname.match(new RegExp(`^/admin/api/crm/opportunities/${ID}$`)))) {

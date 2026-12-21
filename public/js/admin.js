@@ -1516,4 +1516,18 @@
       });
     });
   }
+
+  // Open target <details> section when clicking Guided Workflow / Next Best Action hash links.
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[href^="#"]');
+    if (!link) return;
+    const id = link.getAttribute('href').slice(1);
+    if (!id) return;
+    const target = document.getElementById(id);
+    if (!target) return;
+    if (target.tagName === 'DETAILS') target.open = true;
+    target.querySelectorAll?.('details[id]').forEach((d) => {
+      if (d.id === id) d.open = true;
+    });
+  });
 })();

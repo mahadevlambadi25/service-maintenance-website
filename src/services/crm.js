@@ -1447,7 +1447,17 @@ export async function listProposals(db, filter = {}) {
     .all(...params);
 }
 
-export async function createProposal(db, actor, fields = {}) {
+const PROPOSAL_TRANSITIONS = {
+  draft: new Set(['draft', 'pending_approval', 'sent', 'rejected', 'expired']),
+  pending_approval: new Set(['pending_approval', 'draft', 'sent', 'rejected', 'expired']),
+  sent: new Set(['sent', 'viewed', 'accepted', 'rejected', 'expired']),
+  viewed: new Set(['viewed', 'accepted', 'rejected', 'expired']),
+  accepted: new Set([]),
+  rejected: new Set(['rejected', 'draft']),
+  expired: new Set(['expired', 'draft']),
+};
+
+export async function createProposal(db, actor, fields = {}, opts = {}) {
   const title = str(fields.title, 200);
   if (!title) return fail(400, 'Enter a proposal title.');
   const extractedItems = extractLineItemsFromFields(fields);
@@ -1465,6 +1475,10 @@ export async function createProposal(db, actor, fields = {}) {
   }
   const status = String(fields.status || 'draft');
   if (!PROPOSAL_STATUSES.includes(status)) return fail(400, 'Invalid proposal status.');
+  // Enforce manager approval consistently when creating a proposal directly with status='sent'.
+  if (status === 'sent' && opts.canApprove === false) {
+    return fail(403, 'Sending a proposal directly requires a CRM manager or administrator. Save it as Draft or Pending Approval instead.');
+  }
   // Prevent silently creating a proposal already marked Accepted without going through explicit confirmation.
   if (status === 'accepted' && !fields.acceptance_confirmed) {
     return fail(400, 'Create the proposal as Draft or Sent first, then record customer acceptance explicitly.');
@@ -1481,7 +1495,19 @@ export async function createProposal(db, actor, fields = {}) {
   const lineItemsJson = extractedItems ? JSON.stringify(extractedItems) : null;
   const dedupeCutoffIso = new Date(Date.now() - 10_000).toISOString();
   let duplicateResult = null;
+  let stageError = null;
   await db.transaction(async (tx) => {
+    if (ctx.opportunity_id) {
+      const oppState = await tx.prepare('SELECT stage FROM crm_opportunities WHERE opportunity_id = ?').get(ctx.opportunity_id);
+      if (oppState?.stage === 'closed_lost') {
+        stageError = fail(409, 'Cannot create a proposal on a Closed Lost opportunity. Reopen the deal first.');
+        return;
+      }
+      if (oppState?.stage === 'closed_won' && !opts.allowClosedWonRevision) {
+        stageError = fail(409, 'Cannot create a new proposal on a Closed Won opportunity. Revise the accepted proposal or reopen the deal first.');
+        return;
+      }
+    }
     if (idempotencyKey) {
       const byKey = await tx.prepare('SELECT proposal_id, version_number FROM crm_proposals WHERE idempotency_key = ?').get(idempotencyKey);
       if (byKey) {
@@ -1564,6 +1590,7 @@ export async function createProposal(db, actor, fields = {}) {
       }
     }
   });
+  if (stageError) return stageError;
   if (duplicateResult) return duplicateResult;
   return { ok: true, proposal_id: proposalId, version_number: versionNumber, ctx, message: `Proposal v${versionNumber} "${title}" saved as ${PROPOSAL_STATUS_LABELS[status]}.` };
 }
@@ -1575,21 +1602,26 @@ export async function reviseProposal(db, actor, parentProposalId, fields = {}, o
   if (requestedStatus === 'sent' && opts.canApprove === false) {
     return fail(403, 'Sending a revised proposal directly requires a CRM manager or administrator. Save it as Draft or Pending Approval instead.');
   }
-  return createProposal(db, actor, {
-    inquiry_id: parent.inquiry_id,
-    opportunity_id: parent.opportunity_id,
-    account_id: parent.account_id,
-    parent_proposal_id: parent.proposal_id,
-    title: fields.title || parent.title,
-    amount: fields.amount !== undefined && String(fields.amount).trim() !== '' ? fields.amount : parent.amount,
-    services_summary: fields.services_summary !== undefined ? fields.services_summary : parent.services_summary,
-    proposal_date: fields.proposal_date || '',
-    valid_until: fields.valid_until !== undefined ? fields.valid_until : parent.valid_until,
-    terms_and_conditions: fields.terms_and_conditions !== undefined ? fields.terms_and_conditions : parent.terms_and_conditions,
-    line_items_json: fields.line_items_json !== undefined ? fields.line_items_json : (fields.item_desc_1 ? undefined : parent.line_items_json),
-    ...fields,
-    status: requestedStatus,
-  });
+  return createProposal(
+    db,
+    actor,
+    {
+      inquiry_id: parent.inquiry_id,
+      opportunity_id: parent.opportunity_id,
+      account_id: parent.account_id,
+      parent_proposal_id: parent.proposal_id,
+      title: fields.title || parent.title,
+      amount: fields.amount !== undefined && String(fields.amount).trim() !== '' ? fields.amount : parent.amount,
+      services_summary: fields.services_summary !== undefined ? fields.services_summary : parent.services_summary,
+      proposal_date: fields.proposal_date || '',
+      valid_until: fields.valid_until !== undefined ? fields.valid_until : parent.valid_until,
+      terms_and_conditions: fields.terms_and_conditions !== undefined ? fields.terms_and_conditions : parent.terms_and_conditions,
+      line_items_json: fields.line_items_json !== undefined ? fields.line_items_json : (fields.item_desc_1 ? undefined : parent.line_items_json),
+      ...fields,
+      status: requestedStatus,
+    },
+    { ...opts, allowClosedWonRevision: parent.status === 'accepted' }
+  );
 }
 
 export async function updateProposal(db, actor, proposalId, fields = {}, opts = {}) {
@@ -1602,6 +1634,11 @@ export async function updateProposal(db, actor, proposalId, fields = {}, opts = 
     }
     const nextStatus = fields.status ? String(fields.status) : existing.status;
     if (!PROPOSAL_STATUSES.includes(nextStatus)) return fail(400, 'Invalid proposal status.');
+    // Enforce explicit proposal state transitions (e.g. Accepted only from Sent or Viewed).
+    const allowedNext = PROPOSAL_TRANSITIONS[existing.status] || new Set([existing.status]);
+    if (nextStatus !== existing.status && !allowedNext.has(nextStatus)) {
+      return fail(409, `Cannot move a proposal from ${PROPOSAL_STATUS_LABELS[existing.status] || existing.status} directly to ${PROPOSAL_STATUS_LABELS[nextStatus] || nextStatus}.`);
+    }
     // Approving a proposal from Pending Approval -> Sent requires a manager/admin approval grant.
     if (existing.status === 'pending_approval' && ['sent', 'accepted'].includes(nextStatus) && !opts.canApprove) {
       return fail(403, 'Approving a pending proposal requires a CRM manager or administrator.');
@@ -1817,11 +1854,18 @@ export async function createServiceJob(db, actor, fields = {}) {
     const handover = fields.handover_id
       ? await tx.prepare('SELECT * FROM crm_handovers WHERE handover_id = ?').get(fields.handover_id)
       : (fields.opportunity_id ? await tx.prepare('SELECT * FROM crm_handovers WHERE opportunity_id = ?').get(fields.opportunity_id) : null);
+    if (fields.handover_id && !handover) return fail(404, 'Service handover not found.');
     const oppId = fields.opportunity_id || handover?.opportunity_id || null;
     const opp = oppId ? await tx.prepare('SELECT * FROM crm_opportunities WHERE opportunity_id = ?').get(oppId) : null;
+    if (fields.handover_id && fields.opportunity_id && handover && opp && handover.opportunity_id !== opp.opportunity_id) {
+      return fail(400, 'The selected service handover does not belong to the specified opportunity.');
+    }
     if (!opp && !handover) return fail(404, 'Link the service job to a won opportunity or service handover.');
     if (!handover && opp?.stage !== 'closed_won') {
       return fail(409, 'Service jobs can only be created after a deal is Won or handed over to Operations.');
+    }
+    if (status === 'completed' && !str(fields.completion_note, 2000)) {
+      return fail(400, 'Add a brief completion note before marking the service job Completed.');
     }
     let assignedUser = null;
     if (fields.assigned_user_id !== undefined && String(fields.assigned_user_id).trim() !== '') {
@@ -1862,8 +1906,10 @@ export async function createServiceJob(db, actor, fields = {}) {
         nowIso,
         nowIso
       );
-    // Keep handover status synchronized to Handed Over when execution starts (never changes sales deal status).
-    if (handover && handover.status === 'pending') {
+    // Keep handover status synchronized with job execution (never changes sales deal status).
+    if (handover && status === 'completed') {
+      await tx.prepare(`UPDATE crm_handovers SET status = 'completed', updated_at = ? WHERE handover_id = ?`).run(nowIso, handover.handover_id);
+    } else if (handover && handover.status === 'pending') {
       await tx.prepare(`UPDATE crm_handovers SET status = 'acknowledged', updated_at = ? WHERE handover_id = ?`).run(nowIso, handover.handover_id);
     }
     const ctx = {
@@ -1892,12 +1938,16 @@ export async function createServiceJob(db, actor, fields = {}) {
   });
 }
 
-export async function updateServiceJob(db, actor, serviceJobId, fields = {}) {
+export async function updateServiceJob(db, actor, serviceJobId, fields = {}, opts = {}) {
   return db.transaction(async (tx) => {
     const existing = await tx.prepare('SELECT * FROM crm_service_jobs WHERE service_job_id = ?').get(serviceJobId);
     if (!existing) return fail(404, 'Service job not found.');
     const nextStatus = fields.status ? String(fields.status) : existing.status;
     if (!SERVICE_JOB_STATUSES.includes(nextStatus)) return fail(400, 'Invalid service job status.');
+    // Completed jobs cannot revert without authorized administrator reopening.
+    if (existing.status === 'completed' && nextStatus !== 'completed' && !opts.canReopen) {
+      return fail(403, 'Only a Platform Administrator can reopen a completed service job.');
+    }
     const scheduledDate = fields.scheduled_date !== undefined ? validDateOnly(fields.scheduled_date) : { ok: true, value: existing.scheduled_date };
     if (!scheduledDate.ok) return fail(400, 'Scheduled date must be a valid date.');
     let assignedUserId = existing.assigned_user_id;
@@ -1928,6 +1978,9 @@ export async function updateServiceJob(db, actor, serviceJobId, fields = {}) {
       .run(title, scopeSummary, assignedUserId, assignedUserName, scheduledDate.value, nextStatus, progressNotes, completionNote, completedAt, completedBy, completedByName, nowIso, serviceJobId);
     if (nextStatus === 'completed' && existing.handover_id) {
       await tx.prepare(`UPDATE crm_handovers SET status = 'completed', updated_at = ? WHERE handover_id = ?`).run(nowIso, existing.handover_id);
+    } else if (existing.status === 'completed' && nextStatus !== 'completed' && existing.handover_id) {
+      // Keep linked handover status synchronized when an admin reopens a completed job.
+      await tx.prepare(`UPDATE crm_handovers SET status = 'acknowledged', updated_at = ? WHERE handover_id = ? AND status = 'completed'`).run(nowIso, existing.handover_id);
     }
     const ctx = { account_id: existing.account_id, property_id: existing.property_id, inquiry_id: existing.inquiry_id, opportunity_id: existing.opportunity_id };
     if (nextStatus !== existing.status || progressNotes !== existing.progress_notes || assignedUserId !== existing.assigned_user_id) {

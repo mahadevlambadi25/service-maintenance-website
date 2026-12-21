@@ -465,6 +465,40 @@ test('Guided CRM Workflow: Lead to Service Completion (Steps 1–13, Revisions, 
     const dqV = (await db.prepare('SELECT crm_version FROM inquiries WHERE inquiry_id = ?').get(dqLead)).crm_version;
     assert.equal((await post(`/admin/api/crm/leads/${dqLead}/update`, { version: dqV, status: 'disqualified' }, rep)).status, 400, 'disqualified requires reason');
     assert.equal((await post(`/admin/api/crm/leads/${dqLead}/update`, { version: dqV, status: 'disqualified', note: 'Outside service area.' }, rep)).status, 200, 'disqualified succeeds with reason');
+
+    // --- Regression tests for all 4 PR #6 pre-merge review findings ---
+    // PR6-1: New proposal blocked on closed_won/closed_lost (409) & consistent manager approval for status='sent' (403 for rep)
+    assert.equal((await post('/admin/api/crm/proposals', { opportunity_id: openOpp, title: 'Rep Direct Send Blocked', amount: 500, status: 'sent' }, rep)).status, 403, 'rep cannot create v1 proposal directly as sent');
+    assert.equal((await post('/admin/api/crm/proposals', { opportunity_id: oppId, title: 'New On Won Blocked', amount: 500, status: 'draft' }, mgr)).status, 409, 'cannot create new proposal on closed_won opp');
+    const fdLost = new FormData();
+    for (const [k, v] of Object.entries({
+      idempotency_key: 'guided-lost-004', name: 'Lost Lead', company: 'Lost Co', email: 'lost@co.example',
+      telephone: '(480) 555-0166', preferred_contact_method: 'telephone', service_needed: 'hvac-mechanical',
+      property_city_or_zip: 'Mesa, AZ 85201', property_type: 'office', description: 'Lost test.', privacy_ack: 'on',
+    })) fdLost.append(k, v);
+    const lostLead = (await (await fetch(`${base}/api/inquiries`, { method: 'POST', body: fdLost })).json()).inquiry_id;
+    await post(`/admin/api/crm/leads/${lostLead}/assign`, { owner_user_id: 'g-rep' }, mgr);
+    const lostOpp = (await (await post(`/admin/api/crm/leads/${lostLead}/opportunity`, { name: 'Lost Deal', estimated_value: 1000 }, rep)).json()).opportunity_id;
+    const lostV = (await db.prepare('SELECT version FROM crm_opportunities WHERE opportunity_id = ?').get(lostOpp)).version;
+    await post(`/admin/api/crm/opportunities/${lostOpp}`, { stage: 'closed_lost', lost_reason: 'price', version: lostV }, rep);
+    assert.equal((await post('/admin/api/crm/proposals', { opportunity_id: lostOpp, title: 'New On Lost Blocked', amount: 500, status: 'draft' }, mgr)).status, 409, 'cannot create proposal on closed_lost opp');
+
+    // PR6-2: Proposal state transition map (Accepted allowed ONLY from Sent or Viewed; Draft -> Accepted blocked 409)
+    assert.equal((await post(`/admin/api/crm/proposals/${rapidA.proposal_id}`, { status: 'accepted' }, rep)).status, 409, 'draft cannot jump directly to accepted');
+    assert.equal((await post(`/admin/api/crm/proposals/${rapidA.proposal_id}`, { status: 'pending_approval' }, rep)).status, 200, 'draft can move to pending_approval');
+    assert.equal((await post(`/admin/api/crm/proposals/${rapidA.proposal_id}`, { status: 'accepted' }, mgr)).status, 409, 'pending_approval cannot jump directly to accepted');
+    assert.equal((await post(`/admin/api/crm/proposals/${rapidA.proposal_id}`, { status: 'sent' }, mgr)).status, 200, 'manager moves pending_approval to sent');
+    assert.equal((await post(`/admin/api/crm/proposals/${rapidA.proposal_id}`, { status: 'accepted' }, rep)).status, 200, 'sent can move to accepted');
+
+    // PR6-3: Service job rejects mismatched handover_id / opportunity_id (400)
+    const wonHo = await db.prepare('SELECT handover_id FROM crm_handovers WHERE opportunity_id = ?').get(oppId);
+    assert.equal((await post('/admin/api/crm/service-jobs', { handover_id: wonHo.handover_id, opportunity_id: openOpp, title: 'Mismatch Job' }, ops)).status, 400, 'mismatched handover and opportunity rejected');
+
+    // PR6-4: Completed service job cannot revert without admin; admin reopen syncs handover status
+    assert.equal((await post(`/admin/api/crm/service-jobs/${jobRes.service_job_id}`, { status: 'scheduled' }, ops)).status, 403, 'ops cannot revert completed job');
+    assert.equal((await post(`/admin/api/crm/service-jobs/${jobRes.service_job_id}`, { status: 'scheduled' }, admin)).status, 200, 'admin can reopen completed job');
+    const reopenedHo = await db.prepare('SELECT status FROM crm_handovers WHERE handover_id = ?').get(wonHo.handover_id);
+    assert.equal(reopenedHo.status, 'acknowledged', 'handover status synced back to acknowledged when job reopened');
   } finally {
     server.close();
     await db.close();

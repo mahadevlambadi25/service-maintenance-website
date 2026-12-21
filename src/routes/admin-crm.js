@@ -574,7 +574,7 @@ async function handleCrmApi(req, res, db, urlObj, pathname, session, acc) {
   if (pathname === '/admin/api/crm/service-jobs' || (m = pathname.match(new RegExp(`^/admin/api/crm/service-jobs/${ID}$`)))) {
     if (!acc.admin && !acc.service) return forbid('Only Operations / Service staff or administrators can manage service delivery jobs.');
     if (m && m[1]) {
-      const r = await Crm.updateServiceJob(db, session, m[1], fields);
+      const r = await Crm.updateServiceJob(db, session, m[1], fields, { canReopen: Boolean(acc.admin) });
       if (r.ok) await audit('update_service_job', 'crm_service_job', m[1], { status: r.status });
       return respond(res, r), true;
     }
@@ -595,7 +595,7 @@ async function handleCrmApi(req, res, db, urlObj, pathname, session, acc) {
     }
     const rel = await authorizeRelated(db, acc, fields);
     if (!rel.ok) return sendJson(res, rel.status, { ok: false, message: rel.message }), true;
-    const r = await Crm.createProposal(db, session, fields);
+    const r = await Crm.createProposal(db, session, fields, { canApprove: acc.admin || acc.team || acc.assign });
     if (r.ok && !r.duplicate) await audit('create_proposal', 'crm_proposal', r.proposal_id, { status: fields.status || 'draft' });
     return respond(res, r), true;
   }

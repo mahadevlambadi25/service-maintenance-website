@@ -436,7 +436,7 @@ function renderProposalsPanel({ proposals = [], relation, defaultTitle = '', def
               ${field(`pr-title-${e(id)}`, 'Proposal title', `<input id="pr-title-${e(id)}" name="title" maxlength="200" required value="${e(defaultTitle)}" placeholder="e.g. Quarterly HVAC Preventive Maintenance">`)}
               <div class="crm-form-grid">
                 ${field(`pr-amt-${e(id)}`, 'Proposal amount (USD, optional if itemized)', `<input id="pr-amt-${e(id)}" name="amount" type="number" min="0" step="0.01">`)}
-                ${field(`pr-status-${e(id)}`, 'Status', `<select id="pr-status-${e(id)}" name="status">${opt('draft', 'Draft', 'draft')}${opt('pending_approval', 'Pending Approval', '')}${opt('sent', 'Sent', '')}</select>`)}
+                ${field(`pr-status-${e(id)}`, 'Status', `<select id="pr-status-${e(id)}" name="status">${opt('draft', 'Draft', 'draft')}${opt('pending_approval', 'Pending Approval', '')}${canApprove ? opt('sent', 'Sent', '') : ''}</select>`)}
                 ${field(`pr-date-${e(id)}`, 'Proposal date', `<input id="pr-date-${e(id)}" name="proposal_date" type="date">`)}
                 ${field(`pr-valid-${e(id)}`, 'Valid until', `<input id="pr-valid-${e(id)}" name="valid_until" type="date">`)}
               </div>

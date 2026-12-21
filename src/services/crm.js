@@ -3,10 +3,20 @@
 // Reuses the existing customer tables (accounts = companies, contacts, properties, inquiries = leads)
 // and adds opportunities, stage history, activities, follow-up tasks and in-app notifications.
 // Every function here is dialect-neutral (SQLite in tests, Neon Postgres in staging/production).
-import { SERVICE_FAMILIES } from '../config.js';
+import { ADMIN_DISPLAY_TZ, BUSINESS_TZ, SERVICE_FAMILIES } from '../config.js';
 import { LEGACY_PROPERTY_TYPE_VALUES, PROPERTY_TYPE_OPTIONS, serviceLabel } from '../content/service-catalog.js';
 import { generateUuid, sha256Hex } from '../lib/crypto.js';
-import { addBusinessDaysPhoenix, phoenixLocalToUtcIso, utcIsoToPhoenixInput } from '../lib/time.js';
+import {
+  addBusinessDaysPhoenix,
+  formatDateTimeInTz,
+  getDateKeyInTz,
+  getTimeZoneAbbr,
+  isValidTimeZone,
+  normalizeUtcIso,
+  phoenixLocalToUtcIso,
+  tzDayBoundsToUtc,
+  utcIsoToPhoenixInput,
+} from '../lib/time.js';
 import { cleanText, isValidEmail, isValidPhone, normalizePhone } from '../lib/validation.js';
 import { recordAnalyticsEvent } from './analytics.js';
 import { AREA_KIND, crmAccess, isEligibleForArea, leadArea } from './crm-access.js';
@@ -151,7 +161,7 @@ function validDateOnly(raw) {
 }
 
 export function phoenixToday(now = new Date()) {
-  return utcIsoToPhoenixInput(now.toISOString()).slice(0, 10);
+  return getDateKeyInTz(now, BUSINESS_TZ);
 }
 
 function addDaysYmd(ymd, days) {
@@ -160,11 +170,13 @@ function addDaysYmd(ymd, days) {
   return d.toISOString().slice(0, 10);
 }
 
-/** Resolves a date-range filter (Phoenix calendar days) into a UTC half-open interval. */
-export function resolveDateRange({ preset = '', from = '', to = '' } = {}, now = new Date()) {
-  const today = phoenixToday(now);
-  let f = /^\d{4}-\d{2}-\d{2}$/.test(String(from)) ? String(from) : '';
-  let t = /^\d{4}-\d{2}-\d{2}$/.test(String(to)) ? String(to) : '';
+/** Resolves a date-range filter (calendar days in the target IANA timezone) into a UTC half-open interval. */
+export function resolveDateRange({ preset = '', from = '', to = '', timeZone = ADMIN_DISPLAY_TZ } = {}, now = new Date()) {
+  const tz = isValidTimeZone(timeZone) ? timeZone : ADMIN_DISPLAY_TZ;
+  const tzAbbr = getTimeZoneAbbr(now, tz);
+  const today = getDateKeyInTz(now, tz);
+  let f = validDateOnly(from).value && /^\d{4}-\d{2}-\d{2}$/.test(String(from).trim()) ? String(from).trim() : '';
+  let t = validDateOnly(to).value && /^\d{4}-\d{2}-\d{2}$/.test(String(to).trim()) ? String(to).trim() : '';
   let p = String(preset || '');
   if (!f && !t) {
     if (p === '7d') f = addDaysYmd(today, -6);
@@ -181,16 +193,19 @@ export function resolveDateRange({ preset = '', from = '', to = '' } = {}, now =
     preset: p,
     from: f,
     to: t,
-    fromIso: f ? phoenixLocalToUtcIso(`${f}T00:00`) : null,
-    toIso: t ? phoenixLocalToUtcIso(`${addDaysYmd(t, 1)}T00:00`) : null,
-    label: f || t ? `${f || 'start'} to ${t || 'today'} (America/Phoenix)` : 'All time',
+    timeZone: tz,
+    tzAbbr,
+    fromIso: f ? tzDayBoundsToUtc(f, tz).startIso : null,
+    toIso: t ? tzDayBoundsToUtc(t, tz).endIso : null,
+    label: f || t ? `${f || 'start'} to ${t || 'today'} (${tzAbbr} · ${tz})` : 'All time',
   };
 }
 
 function inRange(iso, range) {
-  if (!iso) return false;
-  if (range.fromIso && iso < range.fromIso) return false;
-  if (range.toIso && iso >= range.toIso) return false;
+  const norm = normalizeUtcIso(iso);
+  if (!norm) return false;
+  if (range.fromIso && norm < range.fromIso) return false;
+  if (range.toIso && norm >= range.toIso) return false;
   return true;
 }
 
@@ -499,6 +514,17 @@ function buildLeadWhere(filters = {}) {
     where.push('i.account_id = ?');
     params.push(filters.account_id);
   }
+  if (filters.from || filters.to) {
+    const r = resolveDateRange({ from: filters.from, to: filters.to, timeZone: filters.tz || ADMIN_DISPLAY_TZ });
+    if (r.fromIso) {
+      where.push('i.received_at >= ?');
+      params.push(r.fromIso);
+    }
+    if (r.toIso) {
+      where.push('i.received_at < ?');
+      params.push(r.toIso);
+    }
+  }
   if (filters.scope) {
     where.push(filters.scope.sql);
     params.push(...filters.scope.params);
@@ -791,6 +817,17 @@ export async function listOpportunities(db, filters = {}, { page = 1, pageSize =
   if (filters.property_id) {
     where.push('o.property_id = ?');
     params.push(filters.property_id);
+  }
+  if (filters.from || filters.to) {
+    const r = resolveDateRange({ from: filters.from, to: filters.to, timeZone: filters.tz || ADMIN_DISPLAY_TZ });
+    if (r.fromIso) {
+      where.push('i.received_at >= ?');
+      params.push(r.fromIso);
+    }
+    if (r.toIso) {
+      where.push('i.received_at < ?');
+      params.push(r.toIso);
+    }
   }
   if (filters.scope) {
     where.push(filters.scope.sql);
@@ -1140,6 +1177,17 @@ export async function listTasks(db, filters = {}, { page = 1, pageSize = 25 } = 
     if (filters[k]) {
       where.push(`t.${k} = ?`);
       params.push(filters[k]);
+    }
+  }
+  if (filters.from || filters.to) {
+    const r = resolveDateRange({ from: filters.from, to: filters.to, timeZone: filters.tz || ADMIN_DISPLAY_TZ });
+    if (r.fromIso) {
+      where.push('i.received_at >= ?');
+      params.push(r.fromIso);
+    }
+    if (r.toIso) {
+      where.push('i.received_at < ?');
+      params.push(r.toIso);
     }
   }
   if (filters.scope) {
@@ -1776,8 +1824,8 @@ export async function getDashboardMetrics(db, range, { kinds = null } = {}) {
   };
 }
 
-function monthKey(iso) {
-  return utcIsoToPhoenixInput(iso).slice(0, 7);
+function monthKey(iso, timeZone = ADMIN_DISPLAY_TZ) {
+  return getDateKeyInTz(iso, timeZone).slice(0, 7);
 }
 
 export async function getReports(db, { range, owner = '', kinds = null } = {}) {
@@ -1887,8 +1935,14 @@ export async function getReports(db, { range, owner = '', kinds = null } = {}) {
 /**
  * scope: null for administrators (everything), otherwise { lead, opportunity, task } SQL fragments and the user's lead kinds.
  */
-export async function buildExport(db, kind, { range, owner = '', scope = null } = {}) {
-  const phx = (iso) => (iso ? utcIsoToPhoenixInput(iso).replace('T', ' ') : '');
+export async function buildExport(db, kind, { range, owner = '', scope = null, displayTz = ADMIN_DISPLAY_TZ } = {}) {
+  const pTz = isValidTimeZone(displayTz) ? displayTz : ADMIN_DISPLAY_TZ;
+  const sTz = BUSINESS_TZ;
+  const pAbbr = getTimeZoneAbbr(new Date(), pTz);
+  const sAbbr = getTimeZoneAbbr(new Date(), sTz);
+  const fmtPrimary = (iso) => (iso ? formatDateTimeInTz(iso, pTz, { includeTz: true }) : '');
+  const fmtPhoenix = (iso) => (iso ? formatDateTimeInTz(iso, sTz, { includeTz: true }) : '');
+  const fmtUtc = (iso) => normalizeUtcIso(iso) || '';
   const reasons = await getLostReasons(db);
   if (kind === 'leads') {
     const rows = scope
@@ -1897,10 +1951,32 @@ export async function buildExport(db, kind, { range, owner = '', scope = null } 
     const filtered = rows.filter((l) => inRange(l.received_at, range) && (!owner || (owner === 'unassigned' ? !l.owner_user_id : l.owner_user_id === owner)));
     return {
       filename: 'crm-leads.csv',
-      headers: ['Lead Ref', 'Received (America/Phoenix)', 'Type', 'Team', 'Source', 'Classification', 'Status', 'Priority', 'Owner', 'Company', 'Contact', 'Email', 'Phone', 'Property', 'City/ZIP', 'Service', 'Opportunity'],
+      headers: [
+        'Lead Ref',
+        `Received (${pAbbr} - ${pTz})`,
+        `Received (${sAbbr} - ${sTz})`,
+        'Received (UTC ISO 8601)',
+        'Type',
+        'Team',
+        'Source',
+        'Classification',
+        'Status',
+        'Priority',
+        'Owner',
+        'Company',
+        'Contact',
+        'Email',
+        'Phone',
+        'Property',
+        'City/ZIP',
+        'Service',
+        'Opportunity',
+      ],
       rows: filtered.map((l) => [
         displayRef('L', l.inquiry_id),
-        phx(l.received_at),
+        fmtPrimary(l.received_at),
+        fmtPhoenix(l.received_at),
+        fmtUtc(l.received_at),
         KIND_LABELS[l.inquiry_kind] || l.inquiry_kind,
         TEAM_LABELS[leadTeam(l)],
         LEAD_SOURCES[leadSource(l)] || leadSource(l),
@@ -1926,7 +2002,24 @@ export async function buildExport(db, kind, { range, owner = '', scope = null } 
     const filtered = rows.filter((o) => inRange(o.created_at, range) && (!owner || (owner === 'unassigned' ? !o.owner_user_id : o.owner_user_id === owner)));
     return {
       filename: 'crm-opportunities.csv',
-      headers: ['Opportunity Ref', 'Deal Name', 'Stage', 'Estimated Value (USD)', 'Expected Close', 'Owner', 'Company', 'Contact', 'Property', 'Lost Reason', 'Created (America/Phoenix)', 'Closed (America/Phoenix)', 'Lead Ref'],
+      headers: [
+        'Opportunity Ref',
+        'Deal Name',
+        'Stage',
+        'Estimated Value (USD)',
+        'Expected Close',
+        'Owner',
+        'Company',
+        'Contact',
+        'Property',
+        'Lost Reason',
+        `Created (${pAbbr} - ${pTz})`,
+        `Created (${sAbbr} - ${sTz})`,
+        'Created (UTC ISO 8601)',
+        `Closed (${pAbbr} - ${pTz})`,
+        `Closed (${sAbbr} - ${sTz})`,
+        'Lead Ref',
+      ],
       rows: filtered.map((o) => [
         displayRef('O', o.opportunity_id),
         o.name,
@@ -1938,8 +2031,11 @@ export async function buildExport(db, kind, { range, owner = '', scope = null } 
         o.contact_name || '',
         o.prop_label || '',
         o.lost_reason ? reasons.labels[o.lost_reason] || o.lost_reason : '',
-        phx(o.created_at),
-        phx(o.closed_at),
+        fmtPrimary(o.created_at),
+        fmtPhoenix(o.created_at),
+        fmtUtc(o.created_at),
+        fmtPrimary(o.closed_at),
+        fmtPhoenix(o.closed_at),
         o.inquiry_id ? displayRef('L', o.inquiry_id) : '',
       ]),
     };
@@ -1950,8 +2046,8 @@ export async function buildExport(db, kind, { range, owner = '', scope = null } 
       .all();
     return {
       filename: 'crm-contacts.csv',
-      headers: ['Name', 'Job Title', 'Company', 'Email', 'Phone', 'Preferred Contact', 'Marketing Consent', 'Created (America/Phoenix)'],
-      rows: rows.map((c) => [c.name, c.job_title || '', c.org_name || '', c.email || '', c.phone || '', c.preferred_method, Number(c.consent_marketing) ? 'Yes' : 'No', phx(c.created_at)]),
+      headers: ['Name', 'Job Title', 'Company', 'Email', 'Phone', 'Preferred Contact', 'Marketing Consent', `Created (${pAbbr} - ${pTz})`, `Created (${sAbbr} - ${sTz})`],
+      rows: rows.map((c) => [c.name, c.job_title || '', c.org_name || '', c.email || '', c.phone || '', c.preferred_method, Number(c.consent_marketing) ? 'Yes' : 'No', fmtPrimary(c.created_at), fmtPhoenix(c.created_at)]),
     };
   }
   if (kind === 'companies') {
@@ -1960,8 +2056,8 @@ export async function buildExport(db, kind, { range, owner = '', scope = null } 
       .all();
     return {
       filename: 'crm-companies.csv',
-      headers: ['Company', 'Phone', 'Email', 'Website', 'Address', 'Account Owner', 'Created (America/Phoenix)'],
-      rows: rows.map((a) => [a.organization_name, a.phone || '', a.email || '', a.website || '', a.address || '', a.owner_name || '', phx(a.created_at)]),
+      headers: ['Company', 'Phone', 'Email', 'Website', 'Address', 'Account Owner', `Created (${pAbbr} - ${pTz})`, `Created (${sAbbr} - ${sTz})`],
+      rows: rows.map((a) => [a.organization_name, a.phone || '', a.email || '', a.website || '', a.address || '', a.owner_name || '', fmtPrimary(a.created_at), fmtPhoenix(a.created_at)]),
     };
   }
   if (kind === 'properties') {
@@ -1970,8 +2066,8 @@ export async function buildExport(db, kind, { range, owner = '', scope = null } 
       .all();
     return {
       filename: 'crm-properties.csv',
-      headers: ['Property', 'Type', 'City/ZIP', 'Address', 'Company', 'Created (America/Phoenix)'],
-      rows: rows.map((p) => [p.site_label, CRM_PROPERTY_TYPES.find((t) => t.value === p.property_type)?.label || p.property_type, p.city_or_zip, p.address || '', p.org_name || '', phx(p.created_at)]),
+      headers: ['Property', 'Type', 'City/ZIP', 'Address', 'Company', `Created (${pAbbr} - ${pTz})`, `Created (${sAbbr} - ${sTz})`],
+      rows: rows.map((p) => [p.site_label, CRM_PROPERTY_TYPES.find((t) => t.value === p.property_type)?.label || p.property_type, p.city_or_zip, p.address || '', p.org_name || '', fmtPrimary(p.created_at), fmtPhoenix(p.created_at)]),
     };
   }
   if (kind === 'follow-ups') {
@@ -1985,8 +2081,8 @@ export async function buildExport(db, kind, { range, owner = '', scope = null } 
     const filtered = rows.filter((t) => inRange(t.due_at, range) && (!owner || (owner === 'unassigned' ? !t.assigned_user_id : t.assigned_user_id === owner)));
     return {
       filename: 'crm-follow-ups.csv',
-      headers: ['Follow-up', 'Type', 'Priority', 'Status', 'Due (America/Phoenix)', 'Assigned To', 'Company', 'Completed (America/Phoenix)'],
-      rows: filtered.map((t) => [t.title, TASK_TYPES[t.task_type] || t.task_type, PRIORITIES[t.priority] || t.priority, t.status, phx(t.due_at), t.assignee_name || '', t.org_name || '', phx(t.completed_at)]),
+      headers: ['Follow-up', 'Type', 'Priority', 'Status', `Due (${pAbbr} - ${pTz})`, `Due (${sAbbr} - ${sTz})`, 'Assigned To', 'Company', `Completed (${pAbbr} - ${pTz})`, `Completed (${sAbbr} - ${sTz})`],
+      rows: filtered.map((t) => [t.title, TASK_TYPES[t.task_type] || t.task_type, PRIORITIES[t.priority] || t.priority, t.status, fmtPrimary(t.due_at), fmtPhoenix(t.due_at), t.assignee_name || '', t.org_name || '', fmtPrimary(t.completed_at), fmtPhoenix(t.completed_at)]),
     };
   }
   if (kind === 'report-summary') {

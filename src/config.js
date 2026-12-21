@@ -215,6 +215,20 @@ export const BRAND_TOKENS = {
 };
 
 export const BUSINESS_TZ = 'America/Phoenix';
+export const DEFAULT_DISPLAY_TZ = 'Asia/Kolkata';
+
+export function resolveDisplayTimeZone(env = process.env) {
+  const candidate = String(env.ADMIN_DISPLAY_TZ || env.DISPLAY_TZ || DEFAULT_DISPLAY_TZ).trim();
+  if (!candidate) return DEFAULT_DISPLAY_TZ;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: candidate });
+    return candidate;
+  } catch {
+    return DEFAULT_DISPLAY_TZ;
+  }
+}
+
+export const ADMIN_DISPLAY_TZ = resolveDisplayTimeZone();
 
 export const ROLES = {
   PLATFORM_ADMIN: 'Platform Administrator',

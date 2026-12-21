@@ -928,7 +928,27 @@
       addItem('Property Type', lead.property_type);
       addItem('Desired Timing', lead.desired_timing);
       addItem('Pipeline Stage', `${lead.classification} · ${lead.status}`);
-      addItem('Received (Phoenix)', lead.received_at);
+      const formatDualLeadTime = (raw) => {
+        if (!raw) return '—';
+        const trimmed = String(raw).trim();
+        const normalized = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?$/.test(trimmed)
+          ? `${trimmed.replace(' ', 'T')}Z`
+          : trimmed;
+        const d = new Date(normalized);
+        if (Number.isNaN(d.getTime())) return '—';
+        const fmt = (tz, abbr) =>
+          `${new Intl.DateTimeFormat('en-US', {
+            timeZone: tz,
+            year: 'numeric',
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+            hour12: true,
+          }).format(d)} ${abbr}`;
+        return `${fmt('Asia/Kolkata', 'IST')} · ${fmt('America/Phoenix', 'MST')}`;
+      };
+      addItem('Received (IST / MST)', formatDualLeadTime(lead.received_at));
       addItem('Project Description', lead.description, { full: true });
     }
     if (typeof leadDialog.showModal === 'function') leadDialog.showModal();

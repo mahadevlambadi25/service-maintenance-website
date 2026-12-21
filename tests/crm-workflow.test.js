@@ -190,12 +190,34 @@ test('Complete CRM Workflow Simplification (Phases 1–13 E2E)', async (t) => {
     assert.ok(reportsHtml.includes('Lead source performance'));
     assert.ok(reportsHtml.includes('Ravi Rep'));
 
-    // Lead detail page renders next-step banner, quick actions & contact outcome badge
+    // Lead detail page renders simplified header, Next Best Action, requirements & timeline
     const detailHtml = await (await get(`/admin/crm/leads/${leadId}`, rep)).text();
+    assert.ok(detailHtml.includes('Back to Leads'));
+    assert.ok(detailHtml.includes('Next Best Action'));
     assert.ok(detailHtml.includes('Call Customer'));
     assert.ok(detailHtml.includes('Create Proposal'));
     assert.ok(detailHtml.includes('Connected'));
     assert.ok(detailHtml.includes('Assigned by Maya Manager'));
+    assert.ok(detailHtml.includes('Service Handover'));
+
+    // Requirements update persists without assuming budget when blank
+    const reqLead = (await (await submitProposal({ company: 'Apex Offices', email: 'kim@apex.example', idempotency_key: 'wf-req-1' })).json()).inquiry_id;
+    const unassignedHtml = await (await get(`/admin/crm/leads/${reqLead}`, mgr)).text();
+    assert.ok(unassignedHtml.includes('Assign Lead'), 'unassigned lead shows Assign Lead NBA');
+    assert.ok(!unassignedHtml.includes('<dt>Budget</dt>'), 'budget hidden when not provided');
+    await post(`/admin/api/crm/leads/${reqLead}/assign`, { owner_user_id: 'wf-rep' }, mgr);
+    const assignedHtml = await (await get(`/admin/crm/leads/${reqLead}`, rep)).text();
+    assert.ok(assignedHtml.includes('Contact Customer'), 'assigned lead shows Contact Customer NBA');
+    await post('/admin/api/crm/activities', { inquiry_id: reqLead, activity_type: 'call', outcome: 'connected', subject: 'First call', body: 'Needs pricing.' }, rep);
+    const missingReqHtml = await (await get(`/admin/crm/leads/${reqLead}`, rep)).text();
+    assert.ok(missingReqHtml.includes('Complete Requirements'), 'contacted lead with missing fields shows Complete Requirements NBA');
+    const reqV = (await db.prepare('SELECT crm_version FROM inquiries WHERE inquiry_id = ?').get(reqLead)).crm_version;
+    const updReq = await post(`/admin/api/crm/leads/${reqLead}/update`, { version: reqV, update_requirements: '1', property_details: 'Apex Tower Suite 400', site_count: '3', desired_timing: 'Within 30 days', budget: '$18,000', description: 'Quarterly PM across 3 suites.' }, rep);
+    assert.equal(updReq.status, 200);
+    const completeReqHtml = await (await get(`/admin/crm/leads/${reqLead}`, rep)).text();
+    assert.ok(completeReqHtml.includes('Apex Tower Suite 400'));
+    assert.ok(completeReqHtml.includes('$18,000'));
+    assert.ok(completeReqHtml.includes('Create Opportunity'), 'complete requirements lead shows Create Opportunity NBA');
   } finally {
     server.close();
     await db.close();

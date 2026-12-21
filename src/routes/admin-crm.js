@@ -192,6 +192,7 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
     const data = await Crm.getLead(db, m[1]);
     if (!data || !canViewLead(acc, data.lead)) return notFound('Lead'), true;
     const users = await Crm.listCrmUsers(db, { area: leadArea(data.lead) });
+    const lostReasons = data.opportunity?.lost_reason ? await Crm.getLostReasons(db) : null;
     const deliveryRows = acc.admin ? await db.prepare('SELECT target_system, status, updated_at FROM crm_delivery_queue WHERE inquiry_id = ? ORDER BY created_at').all(m[1]) : [];
     const perms = {
       edit: canEditLead(acc, data.lead),
@@ -202,7 +203,7 @@ async function handleCrmPages(req, res, db, urlObj, pathname, session, acc, nonc
     shell(
       `Lead ${Crm.displayRef('L', m[1])}`,
       data.lead.org_name || '',
-      V.renderLeadDetail({ data, csrf, users, currentUserId: me, externalCrmEnabled: isExternalCrmEnabled(), deliveryRows, perms, ...common })
+      V.renderLeadDetail({ data, csrf, users, currentUserId: me, externalCrmEnabled: isExternalCrmEnabled(), deliveryRows, lostReasons, perms, ...common })
     );
     return true;
   }

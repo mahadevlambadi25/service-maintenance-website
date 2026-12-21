@@ -362,19 +362,30 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
   };
 
   const navItems = [
-    { id: 'overview', href: '/admin/', label: 'Dashboard', show: true },
-    { id: 'pages', href: '/admin/pages', label: 'Pages & Content', show: hasPermission(user, PERMISSIONS.VIEW_CONTENT) || hasPermission(user, PERMISSIONS.EDIT_CONTENT) },
-    { id: 'projects', href: '/admin/projects', label: 'Projects & Media', show: hasPermission(user, PERMISSIONS.EDIT_PROJECTS) || hasPermission(user, PERMISSIONS.UPLOAD_PROJECT_MEDIA) || hasPermission(user, PERMISSIONS.PUBLISH_PROJECTS) },
-    { id: 'campaigns', href: '/admin/campaigns', label: 'Seasonal Campaigns', show: hasPermission(user, PERMISSIONS.MANAGE_CAMPAIGNS) || hasPermission(user, PERMISSIONS.PUBLISH_CAMPAIGNS) },
-    { id: 'crm', href: '/admin/crm', label: 'CRM', show: crmAccess(user).any },
-    { id: 'jobs', href: '/admin/jobs', label: 'Careers & Applications', show: hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
-    { id: 'analytics', href: '/admin/analytics', label: 'Analytics & Reports', show: hasPermission(user, PERMISSIONS.VIEW_ANALYTICS) || hasPermission(user, PERMISSIONS.MANAGE_LEADS_CRM) || hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
-    { id: 'reviews', href: '/admin/reviews', label: 'Reviews & Activity', show: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(user, PERMISSIONS.VIEW_AUDIT) },
-    { id: 'users', href: '/admin/users', label: 'Users & Roles', show: hasPermission(user, PERMISSIONS.MANAGE_USERS) },
-    { id: 'settings', href: '/admin/settings', label: 'Settings & Backups', show: hasPermission(user, PERMISSIONS.MANAGE_USERS) || hasPermission(user, PERMISSIONS.MANAGE_SETTINGS) || hasPermission(user, PERMISSIONS.MANAGE_BACKUPS) },
+    { id: 'overview', href: '/admin/', label: 'Dashboard', group: 'Workspace', show: true },
+    { id: 'pages', href: '/admin/pages', label: 'Pages & Content', group: 'Content', show: hasPermission(user, PERMISSIONS.VIEW_CONTENT) || hasPermission(user, PERMISSIONS.EDIT_CONTENT) },
+    { id: 'projects', href: '/admin/projects', label: 'Projects & Media', group: 'Content', show: hasPermission(user, PERMISSIONS.EDIT_PROJECTS) || hasPermission(user, PERMISSIONS.UPLOAD_PROJECT_MEDIA) || hasPermission(user, PERMISSIONS.PUBLISH_PROJECTS) },
+    { id: 'campaigns', href: '/admin/campaigns', label: 'Seasonal Campaigns', group: 'Content', show: hasPermission(user, PERMISSIONS.MANAGE_CAMPAIGNS) || hasPermission(user, PERMISSIONS.PUBLISH_CAMPAIGNS) },
+    { id: 'crm', href: '/admin/crm', label: 'CRM', group: 'Operations', show: crmAccess(user).any },
+    { id: 'jobs', href: '/admin/jobs', label: 'Careers & Applications', group: 'Operations', show: hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
+    { id: 'analytics', href: '/admin/analytics', label: 'Analytics & Reports', group: 'Operations', show: hasPermission(user, PERMISSIONS.VIEW_ANALYTICS) || hasPermission(user, PERMISSIONS.MANAGE_LEADS_CRM) || hasPermission(user, PERMISSIONS.MANAGE_VACANCIES) || hasPermission(user, PERMISSIONS.REVIEW_APPLICATIONS) },
+    { id: 'reviews', href: '/admin/reviews', label: 'Reviews & Activity', group: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) ? 'Content' : 'System', show: hasPermission(user, PERMISSIONS.APPROVE_CONTENT) || hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(user, PERMISSIONS.VIEW_AUDIT) },
+    { id: 'users', href: '/admin/users', label: 'Users & Roles', group: 'System', show: hasPermission(user, PERMISSIONS.MANAGE_USERS) },
+    { id: 'settings', href: '/admin/settings', label: 'Settings & Backups', group: 'System', show: hasPermission(user, PERMISSIONS.MANAGE_USERS) || hasPermission(user, PERMISSIONS.MANAGE_SETTINGS) || hasPermission(user, PERMISSIONS.MANAGE_BACKUPS) },
   ].filter((item) => item.show);
 
   const userRoles = getUserRoles(user);
+  const roleLabelText = userRoles.map(getRoleDisplayLabel).join(' + ');
+  const userInitials = String(user.full_name || 'S')
+    .replace(/\(.*?\)/g, '')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part[0] || '')
+    .join('')
+    .toUpperCase() || 'SM';
+  const showGroupLabels = navItems.length >= 4;
+  let lastGroup = '';
 
   return `<!DOCTYPE html>
 <html lang="en">
@@ -393,11 +404,17 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
   <div class="admin-shell">
     <aside class="admin-sidebar">
       <div class="admin-sidebar__header">
-        <div>
-          <div class="admin-sidebar__brand">Service Maintenance</div>
-          <div class="admin-sidebar__role">
-            <strong>${escapeHtml(user.full_name)}</strong><br>
-            <span>${escapeHtml(userRoles.map(getRoleDisplayLabel).join(' + '))}</span>
+        <div style="min-width:0;flex:1;">
+          <div class="admin-sidebar__brand-row">
+            <img src="/assets/brand-mark.svg" alt="" width="28" height="28" class="admin-sidebar__logo">
+            <div class="admin-sidebar__brand">Service Maintenance</div>
+          </div>
+          <div class="admin-sidebar__user">
+            <span class="admin-sidebar__avatar" aria-hidden="true">${escapeHtml(userInitials)}</span>
+            <div class="admin-sidebar__user-meta">
+              <strong title="${escapeHtml(user.full_name)}">${escapeHtml(user.full_name)}</strong>
+              <span title="${escapeHtml(roleLabelText)}">${escapeHtml(roleLabelText)}</span>
+            </div>
           </div>
         </div>
         <button type="button" id="admin-nav-toggle" class="btn btn--ghost-light admin-mobile-toggle" aria-expanded="false" aria-controls="admin-nav-panel">Menu</button>
@@ -405,10 +422,11 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
       <nav id="admin-nav-panel" class="admin-nav-panel" aria-label="Staff workspace">
         <ul class="admin-nav">
           ${navItems
-      .map(
-        (n) =>
-          `<li><a href="${escapeHtml(n.href)}"${currentSection === n.id ? ' aria-current="page"' : ''}>${navIcons[n.id] || ''}<span>${escapeHtml(n.label)}</span></a></li>`
-      )
+      .map((n) => {
+        const groupHtml = showGroupLabels && n.group !== lastGroup ? `<li class="admin-nav__group-label" role="presentation">${escapeHtml(n.group)}</li>` : '';
+        lastGroup = n.group;
+        return `${groupHtml}<li><a href="${escapeHtml(n.href)}"${currentSection === n.id ? ' aria-current="page"' : ''}>${navIcons[n.id] || ''}<span>${escapeHtml(n.label)}</span></a></li>`;
+      })
       .join('')}
         </ul>
       </nav>
@@ -630,51 +648,153 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
 `;
   }
 
+  const overviewIcons = {
+    pages: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>',
+    review: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+    campaign: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2l3 6 6 .9-4.5 4.3 1.1 6.3L12 16.5 6.4 19.5l1.1-6.3L3 8.9 9 8z"/></svg>',
+    project: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>',
+    jobs: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>',
+    analytics: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>',
+    shield: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+  };
+
+  const isPlatformAdmin = hasPermission(user, PERMISSIONS.MANAGE_USERS) && hasPermission(user, PERMISSIONS.MANAGE_SETTINGS);
+  const isPublisher = hasPermission(user, PERMISSIONS.PUBLISH_CONTENT) || hasPermission(user, PERMISSIONS.APPROVE_CONTENT);
+  const isEditor = hasPermission(user, PERMISSIONS.EDIT_CONTENT) && !isPublisher;
+  const isAnalystOnly = stats.showAnalytics && !stats.showContent && !stats.showHiring && !stats.showCampaigns && !stats.showProjects && !crmWork;
+
+  const workspaceMeta = isPlatformAdmin
+    ? { title: 'Platform Administration', desc: 'Oversee staff access, commercial CRM activity, system settings, and operational activity logs.' }
+    : isPublisher
+      ? { title: 'Reviews & Publishing Workspace', desc: 'Review submitted pages, articles, projects, and campaigns before publishing live to the public site.' }
+      : isEditor
+        ? { title: 'Content Editor Workspace', desc: 'Edit draft website pages, articles, campaigns, and projects, then submit work for review.' }
+        : stats.showHiring && stats.hiringIsOwner
+          ? { title: 'Hiring Owner Workspace', desc: 'Manage job openings, assign reviewers, track pending reviews, and decide on candidates.' }
+          : stats.showHiring
+            ? { title: 'Hiring Reviewer Workspace', desc: 'Evaluate applicants strictly assigned to you and submit factual recommendations.' }
+            : isAnalystOnly
+              ? { title: 'Analytics & Reporting Workspace', desc: 'Monitor anonymous website engagement, inquiry funnels, and content readiness safely without PII.' }
+              : { title: 'Quick actions', desc: 'Jump directly into your authorized tools and daily priorities.' };
+
+  const displayedQuickActions = isPlatformAdmin
+    ? [
+        ...quickActions,
+        { label: 'Open CRM', href: '/admin/crm', primary: false },
+        { label: 'Settings & Backups', href: '/admin/settings', primary: false },
+        { label: 'Reviews & Activity', href: '/admin/reviews', primary: false },
+      ].filter((item, idx, arr) => arr.findIndex((x) => x.href === item.href) === idx)
+    : quickActions;
+
+  const overviewKpis = [];
+  if (stats.showContent) {
+    overviewKpis.push({ icon: overviewIcons.pages, value: stats.livePages, label: 'Live Public Pages', hint: 'Published website routes', href: '/admin/pages?state=Live', cta: 'View pages' });
+    overviewKpis.push({ icon: overviewIcons.review, value: stats.inReviewCount, label: 'Pages In Review', hint: 'Awaiting publisher sign-off', href: isPublisher ? '/admin/reviews' : '/admin/pages?state=In%20review', cta: isPublisher ? 'Open queue' : 'Inspect', accent: Number(stats.inReviewCount) > 0 });
+  }
+  if (stats.showCampaigns) {
+    overviewKpis.push({ icon: overviewIcons.campaign, value: stats.liveCampaigns, label: 'Live Seasonal Campaigns', hint: 'Active in America/Phoenix', href: '/admin/campaigns', cta: 'Campaigns' });
+  }
+  if (stats.showProjects) {
+    overviewKpis.push({ icon: overviewIcons.project, value: stats.liveProjects, label: 'Published Projects', hint: 'Approved public proof', href: '/admin/projects', cta: 'Projects' });
+  }
+  if (stats.showHiring) {
+    overviewKpis.push({
+      icon: overviewIcons.jobs,
+      value: stats.openJobs,
+      label: stats.hiringIsOwner ? 'Published Jobs' : 'Assigned Jobs',
+      hint: stats.hiringIsOwner ? 'Live on the Careers page' : 'Jobs you review',
+      href: stats.hiringIsOwner ? '/admin/jobs?tab=vacancies' : '/admin/jobs?tab=assigned',
+      cta: stats.hiringIsOwner ? 'Manage jobs' : 'View jobs',
+    });
+    overviewKpis.push({
+      icon: overviewIcons.review,
+      value: stats.unassignedApps,
+      label: 'Pending Reviews',
+      hint: stats.hiringIsOwner ? 'Waiting for reviewer feedback' : 'Assigned to you, not yet reviewed',
+      href: '/admin/jobs?tab=applications',
+      cta: 'Applicant inbox',
+      accent: Number(stats.unassignedApps) > 0,
+    });
+  }
+  if (stats.showAnalytics) {
+    overviewKpis.push({ icon: overviewIcons.analytics, value: stats.analyticsEvents || 0, label: 'Website Analytics Events', hint: 'Anonymous visitor measurements', href: '/admin/analytics', cta: 'Open reports' });
+  }
+
+  const kpiGridClass =
+    overviewKpis.length === 4 ? 'kpi-grid kpi-grid--4' :
+    overviewKpis.length === 3 ? 'kpi-grid kpi-grid--3' :
+    overviewKpis.length === 2 ? 'kpi-grid kpi-grid--2' :
+    'kpi-grid';
+
+  const renderSaasKpi = (k) => `<article class="kpi-card kpi-card--saas${k.accent ? ' kpi-card--accent' : ''}">
+    <div class="kpi-card__head">
+      <span class="kpi-card__label">${escapeHtml(k.label)}</span>
+      <span class="kpi-card__icon">${k.icon}</span>
+    </div>
+    <span class="kpi-card__num">${escapeHtml(k.value)}</span>
+    <div class="kpi-card__foot">
+      <span class="kpi-card__hint">${escapeHtml(k.hint)}</span>
+      ${k.href ? `<a href="${escapeHtml(k.href)}" class="kpi-card__link">${escapeHtml(k.cta)} &rarr;</a>` : ''}
+    </div>
+  </article>`;
+
   return `
   ${stats.deliveryIssues > 0
       ? `<div class="status-banner status-banner--warning" role="status"><strong>${escapeHtml(stats.deliveryIssues)} email ${Number(stats.deliveryIssues) === 1 ? 'notification was' : 'notifications were'} not sent.</strong> ${stats.mailConfigured ? 'Please check the delivery history.' : 'Email sending (Microsoft 365) is optional and not set up yet. Staff still see every notification inside the Admin Panel.'} <a href="/admin/settings?section=delivery#delivery-history">View delivery history</a></div>`
       : ''
     }
-  ${quickActions.length > 0
-      ? `<section class="admin-card" aria-label="Quick Actions for Your Role" style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:0.85rem;">
+  ${displayedQuickActions.length > 0
+      ? `<div class="contrib-action-bar" aria-label="Quick Actions for Your Role">
           <div>
-            <h2 style="margin:0;font-size:1.05rem;">Quick actions</h2>
+            <strong style="font-size:0.98rem;color:var(--color-carbon);">${escapeHtml(workspaceMeta.title)}</strong>
+            <p class="muted" style="margin:0.1rem 0 0;font-size:0.84rem;">${escapeHtml(workspaceMeta.desc)}</p>
           </div>
           <div class="admin-action-group">
-            ${quickActions
+            ${displayedQuickActions
         .map(
           (qa) => `<a href="${escapeHtml(qa.href)}" class="btn ${qa.primary ? 'btn--primary' : 'btn--secondary'}">${escapeHtml(qa.label)}</a>`
         )
         .join('')}
           </div>
-        </section>`
+        </div>`
       : ''
     }
 
-  <div class="kpi-grid">
-    ${stats.showContent
-      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.livePages}</span><span class="kpi-card__label">Live Public Pages</span><span class="kpi-card__hint">Published website routes</span></div>
-           <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${stats.inReviewCount}</span><span class="kpi-card__label">Pages In Review</span><span class="kpi-card__hint">Awaiting publisher sign-off</span></div>`
-      : ''
+  ${isAnalystOnly
+      ? `<div class="dashboard-split">
+          <div style="display:flex;flex-direction:column;gap:1.15rem;min-width:0;">
+            ${overviewKpis.map(renderSaasKpi).join('')}
+            <section class="admin-card" style="margin-bottom:0;">
+              <h2 style="margin-top:0;font-size:1.05rem;">Performance Reports by Date Range</h2>
+              <p class="muted" style="margin:0;font-size:0.86rem;">Open anonymous inquiry funnels, UTM attribution channels, campaign engagement, and project readiness snapshots.</p>
+              <div class="role-range-pills">
+                <a href="/admin/analytics?range=7d" class="btn btn--secondary btn--compact">Last 7 Days</a>
+                <a href="/admin/analytics?range=30d" class="btn btn--secondary btn--compact">Last 30 Days</a>
+                <a href="/admin/analytics?range=90d" class="btn btn--secondary btn--compact">Last 90 Days</a>
+                <a href="/admin/analytics?range=all" class="btn btn--primary btn--compact">All Time &rarr;</a>
+              </div>
+            </section>
+          </div>
+          <section class="admin-card" style="margin-bottom:0;">
+            <div class="kpi-card__head" style="margin-bottom:0.65rem;">
+              <h2 style="margin:0;font-size:1.05rem;">Read-Only Data Boundary</h2>
+              <span class="kpi-card__icon">${overviewIcons.shield}</span>
+            </div>
+            <p class="muted" style="font-size:0.86rem;line-height:1.5;margin:0 0 0.85rem;">Your Analyst account is strictly scoped to aggregate, non-identifying performance metrics. Customer contact details, inquiry attachments, and applicant records are never exposed here.</p>
+            <div class="role-quick-grid-2">
+              <a href="/admin/analytics?range=30d" class="contrib-quick-tile">
+                <strong>Inquiry Funnels</strong>
+                <span>By service &amp; catalog category</span>
+              </a>
+              <a href="/admin/analytics?range=all" class="contrib-quick-tile">
+                <strong>Channel Attribution</strong>
+                <span>UTM source / medium totals</span>
+              </a>
+            </div>
+          </section>
+        </div>`
+      : `<div class="${kpiGridClass}">${overviewKpis.map(renderSaasKpi).join('')}</div>`
     }
-    ${stats.showCampaigns
-      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.liveCampaigns}</span><span class="kpi-card__label">Live Seasonal Campaigns</span><span class="kpi-card__hint">Active in America/Phoenix</span></div>`
-      : ''
-    }
-    ${stats.showProjects
-      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.liveProjects}</span><span class="kpi-card__label">Published Projects</span><span class="kpi-card__hint">Approved public proof</span></div>`
-      : ''
-    }
-    ${stats.showHiring
-      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.openJobs}</span><span class="kpi-card__label">${stats.hiringIsOwner ? 'Published Jobs' : 'Assigned Jobs'}</span><span class="kpi-card__hint">${stats.hiringIsOwner ? 'Live on the Careers page' : 'Jobs you review'}</span></div>
-           <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${stats.unassignedApps}</span><span class="kpi-card__label">Pending Reviews</span><span class="kpi-card__hint">${stats.hiringIsOwner ? 'Waiting for reviewer feedback' : 'Assigned to you, not yet reviewed'}</span></div>`
-      : ''
-    }
-    ${stats.showAnalytics
-      ? `<div class="kpi-card"><span class="kpi-card__num">${stats.analyticsEvents || 0}</span><span class="kpi-card__label">Website Analytics Events</span><span class="kpi-card__hint">Anonymous visitor measurements</span></div>`
-      : ''
-    }
-  </div>
 
   ${crmWork && renderMyWorkPanels(crmWork, crmAcc)
       ? `<section class="admin-card dashboard-crm" aria-labelledby="dash-crm-title">
@@ -687,10 +807,16 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
 
   ${stats.showCampaigns || stats.showHiring
       ? `<section class="admin-card">
-            <h2>Expiring Schedules (Next 14 Days)</h2>
+            <div class="admin-card__header">
+              <div>
+                <h2 style="margin:0;">Expiring Schedules (Next 14 Days)</h2>
+                <p class="muted" style="margin:0.15rem 0 0;font-size:0.84rem;">Time-sensitive campaigns or job postings approaching their scheduled end date.</p>
+              </div>
+              <span class="badge ${expiringItems.length > 0 ? 'badge--warn' : 'badge--live'}">${expiringItems.length} expiring</span>
+            </div>
             ${expiringItems.length === 0
-        ? '<div class="admin-empty-state">No scheduled campaigns or vacancies expiring within 14 days for your role.</div>'
-        : `<ul style="margin:0;padding-left:1.15rem;font-size:0.88rem;">
+        ? `<div class="admin-empty-state" style="margin-bottom:${stats.showHiring ? '0.9rem' : '0'};">No scheduled campaigns or vacancies expiring within 14 days for your role.</div>`
+        : `<ul style="margin:0 0 ${stats.showHiring ? '0.9rem' : '0'};padding-left:1.15rem;font-size:0.88rem;">
                     ${expiringItems
           .map(
             (ex) => `<li style="margin-bottom:0.45rem;"><span class="badge badge--warn">${escapeHtml(ex.type)}</span> <a href="${escapeHtml(ex.href)}"><strong>${escapeHtml(ex.title)}</strong></a> &middot; ${escapeHtml(ex.detail)} (${escapeHtml(formatPhoenixDateTime(ex.dueAt, false))})</li>`
@@ -698,13 +824,32 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
           .join('')}
                   </ul>`
       }
+            ${stats.showHiring
+        ? `<div class="role-quick-grid-2">
+            <a href="${stats.hiringIsOwner ? '/admin/jobs?tab=vacancies' : '/admin/jobs?tab=assigned'}" class="contrib-quick-tile">
+              <strong>${stats.hiringIsOwner ? 'Manage Job Openings' : 'My Assigned Jobs'}</strong>
+              <span>${stats.hiringIsOwner ? 'Create, publish, pause, or close roles' : 'Inspect openings assigned to you'}</span>
+            </a>
+            <a href="/admin/jobs?tab=applications" class="contrib-quick-tile contrib-quick-tile--primary">
+              <strong>Applicant Inbox (${escapeHtml(stats.unassignedApps)})</strong>
+              <span>${stats.hiringIsOwner ? 'Track reviews and make final decisions' : 'Review candidates assigned to you'}</span>
+            </a>
+          </div>`
+        : ''
+      }
           </section>`
       : ''
     }
 
   ${pendingReviews.length > 0
       ? `<section class="admin-card">
-          <h2>Items Awaiting Review</h2>
+          <div class="admin-card__header">
+            <div>
+              <h2 style="margin:0;">Items Awaiting Review</h2>
+              <p class="muted" style="margin:0.15rem 0 0;font-size:0.84rem;">Pending editorial submissions ready for inspection.</p>
+            </div>
+            <span class="badge badge--warn">${pendingReviews.length} pending</span>
+          </div>
           <div class="admin-desktop-only">
             <div class="table-scroll" tabindex="0" role="region" aria-label="Items Awaiting Review">
               <table class="data-table">
@@ -712,7 +857,7 @@ export function renderAdminOverview({ user, stats, quickActions = [], pendingRev
                 <tbody>
                   ${pendingReviews
         .map(
-          (r) => `<tr><td><span class="badge badge--warn">${escapeHtml(r.type)}</span></td><td><strong>${escapeHtml(r.title)}</strong></td><td>${escapeHtml(r.owner)}</td><td>${escapeHtml(formatPhoenixDateTime(r.updated_at, false))}</td><td><a href="${escapeHtml(r.href)}" class="btn btn--secondary btn--compact">Open</a></td></tr>`
+          (r) => `<tr><td><span class="badge badge--warn">${escapeHtml(r.type)}</span></td><td><strong>${escapeHtml(r.title)}</strong></td><td>${escapeHtml(r.owner)}</td><td class="audit-time-cell">${escapeHtml(formatPhoenixDateTime(r.updated_at, false))}</td><td><a href="${escapeHtml(r.href)}" class="btn btn--secondary btn--compact">Open</a></td></tr>`
         )
         .join('')}
                 </tbody>
@@ -2500,7 +2645,10 @@ export function renderAdminAnalyticsView({ summary, user = null, range = summary
   <nav class="admin-tabs" aria-label="Analytics date range" style="margin-bottom:1rem;">
     ${['7d', '30d', '90d', 'all'].map((r) => `<a href="/admin/analytics?range=${r}" class="admin-tab${range === r ? ' is-active' : ''}">${rangeLabels[r]}</a>`).join('')}
   </nav>
-  <p class="muted" style="margin-bottom:1.15rem;"><strong>Data boundary:</strong> Reports non-identifying first-party events and durable inquiry totals only. Applicant names, emails, and resume filenames are never shown here. Snapshot reflects stored records as of page load.</p>
+  <div class="admin-scope-banner" role="note">
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+    <span><strong>Data boundary:</strong> Reports non-identifying first-party events and durable inquiry totals only. Applicant names, emails, and resume filenames are never shown here. Snapshot reflects stored records as of page load.</span>
+  </div>
   <section class="admin-card">
     <h2>Inquiry Funnel by Service</h2>
     <div class="table-scroll" tabindex="0" role="region" aria-label="Durable Inquiries Summary">
@@ -2715,12 +2863,12 @@ export function renderAdminReviewsView({ pendingItems = [], logs = [], logsMeta 
                 ${logs
         .map(
           (l) => `<tr>
-                      <td>${escapeHtml(formatPhoenixDateTime(l.created_at, false))}</td>
-                      <td>${escapeHtml(l.actor_name)}<br><small class="muted">${escapeHtml(l.actor_role)}</small></td>
+                      <td class="audit-time-cell">${escapeHtml(formatPhoenixDateTime(l.created_at, false))}</td>
+                      <td class="audit-actor-cell"><strong>${escapeHtml(l.actor_name)}</strong><small class="muted">${escapeHtml(l.actor_role)}</small></td>
                       <td><span class="badge">${escapeHtml(l.domain)}</span></td>
                       <td>${escapeHtml(l.action)}</td>
-                      <td><code>${escapeHtml(l.object_type)}:${escapeHtml(l.object_id)}</code></td>
-                      <td><small class="muted">${escapeHtml(l.details_json)}</small></td>
+                      <td class="audit-object-cell"><code>${escapeHtml(l.object_type)}:${escapeHtml(l.object_id)}</code></td>
+                      <td class="audit-details-cell">${l.details_json ? `<span class="audit-details-pill">${escapeHtml(l.details_json)}</span>` : '<span class="muted">&mdash;</span>'}</td>
                     </tr>`
         )
         .join('')}
@@ -2848,11 +2996,27 @@ export function renderAdminUsersView({
     </div>`;
 
   return `
-  <div class="kpi-grid">
-    <div class="kpi-card"><span class="kpi-card__num">${allUsers.length}</span><span class="kpi-card__label">Total Users</span><span class="kpi-card__hint">${activeCount} active &middot; ${allUsers.length - activeCount} revoked</span></div>
-    <div class="kpi-card"><span class="kpi-card__num">${totalSessions}</span><span class="kpi-card__label">Live Sessions</span><span class="kpi-card__hint">Active signed-in devices</span></div>
-    <div class="kpi-card kpi-card--accent"><span class="kpi-card__num">${pendingSetupCount}</span><span class="kpi-card__label">Awaiting Setup</span><span class="kpi-card__hint">Have not created a password yet</span></div>
-    <div class="kpi-card"><span class="kpi-card__num">${allRoleNames.length}</span><span class="kpi-card__label">Staff Roles</span><span class="kpi-card__hint">Least-privilege access</span></div>
+  <div class="kpi-grid kpi-grid--4">
+    <article class="kpi-card kpi-card--saas">
+      <div class="kpi-card__head"><span class="kpi-card__label">Total Users</span><span class="kpi-card__icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span></div>
+      <span class="kpi-card__num">${allUsers.length}</span>
+      <div class="kpi-card__foot"><span class="kpi-card__hint">${activeCount} active &middot; ${allUsers.length - activeCount} revoked</span></div>
+    </article>
+    <article class="kpi-card kpi-card--saas">
+      <div class="kpi-card__head"><span class="kpi-card__label">Live Sessions</span><span class="kpi-card__icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg></span></div>
+      <span class="kpi-card__num">${totalSessions}</span>
+      <div class="kpi-card__foot"><span class="kpi-card__hint">Active signed-in devices</span></div>
+    </article>
+    <article class="kpi-card kpi-card--saas${pendingSetupCount > 0 ? ' kpi-card--accent' : ''}">
+      <div class="kpi-card__head"><span class="kpi-card__label">Awaiting Setup</span><span class="kpi-card__icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span></div>
+      <span class="kpi-card__num">${pendingSetupCount}</span>
+      <div class="kpi-card__foot"><span class="kpi-card__hint">Have not created a password yet</span></div>
+    </article>
+    <article class="kpi-card kpi-card--saas">
+      <div class="kpi-card__head"><span class="kpi-card__label">Staff Roles</span><span class="kpi-card__icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span></div>
+      <span class="kpi-card__num">${allRoleNames.length}</span>
+      <div class="kpi-card__foot"><span class="kpi-card__hint">Least-privilege access</span><a href="/admin/users?tab=roles" class="kpi-card__link">Matrix &rarr;</a></div>
+    </article>
   </div>
 
   <div class="admin-tabs" style="justify-content:space-between;align-items:center;">
@@ -3331,7 +3495,7 @@ export function renderAdminSettingsView({
             </div>
             <button type="button" class="btn btn--primary js-action-btn" data-url="/admin/api/backups/create">Create backup now</button>
           </div>
-          <dl class="lead-detail-dl crm-dl">
+          <dl class="settings-stat-strip">
             <div><dt>Last backup</dt><dd>${latest ? `${escapeHtml(formatPhoenixDateTime(latest.created_at, false))} <span class="badge ${backupTone}">${escapeHtml(latest.status)}</span>` : '<span class="badge badge--warn">None yet</span>'}</dd></div>
             <div><dt>Last verified backup</dt><dd>${lastVerified ? escapeHtml(formatPhoenixDateTime(lastVerified.created_at, false)) : 'None yet'}</dd></div>
             <div><dt>Backups on record</dt><dd>${escapeHtml(backupRuns.length)}${backupRuns.length >= 20 ? ' (latest 20 shown in history)' : ''}</dd></div>

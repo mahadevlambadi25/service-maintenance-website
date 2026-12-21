@@ -330,31 +330,37 @@ export function renderCrmOverview({ work, metrics, acc }) {
   const actions = [
     a.areas.length ? '<a href="/admin/crm/leads/new" class="btn btn--primary btn--compact">Add lead</a>' : '',
   ].filter(Boolean);
+  const crmIcons = {
+    inquiries: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+    unassigned: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>',
+    overdue: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+    pipeline: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>',
+    won: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
+  };
   let kpiHtml = '';
   if (metrics) {
     const m = metrics;
     const salesScope = a.admin || a.sales;
     const kpis = [
-      { label: 'New inquiries', value: m.totalInquiries, hint: `${m.newBusinessInquiries} new business · ${m.serviceRequests} service requests`, href: a.areas.length ? '/admin/crm/leads' : '', cta: 'Leads' },
-      { label: 'Unassigned leads', value: m.unassignedLeads, hint: 'Open leads without an owner (now)', href: a.areas.length ? '/admin/crm/leads?owner=unassigned' : '', cta: a.admin || a.assign ? 'Assign' : 'View', accent: m.unassignedLeads > 0 },
-      { label: 'Overdue follow-ups', value: m.overdueFollowUps, hint: `${m.openFollowUps} open in total (now)`, href: a.followups ? `/admin/crm/follow-ups?status=overdue${a.admin || a.team ? '&assignee=all' : ''}` : '', cta: 'Follow up', accent: m.overdueFollowUps > 0 },
-      salesScope && { label: 'Open pipeline (estimated)', value: money(m.pipelineValue), hint: `${m.openOpportunities} open opportunities`, href: '/admin/crm/opportunities', cta: 'Pipeline' },
-      salesScope && { label: 'Won / lost deals', value: `${m.wonDeals} / ${m.lostDeals}`, hint: `Closed in this period · conversion ${m.conversionRate === null ? '—' : `${m.conversionRate}%`}`, href: a.admin || a.reports ? '/admin/crm/reports' : '', cta: 'Reports' },
+      { icon: crmIcons.inquiries, label: 'New inquiries', value: m.totalInquiries, hint: `${m.newBusinessInquiries} new business · ${m.serviceRequests} service requests`, href: a.areas.length ? '/admin/crm/leads' : '', cta: 'Leads' },
+      { icon: crmIcons.unassigned, label: 'Unassigned leads', value: m.unassignedLeads, hint: 'Open leads without an owner (now)', href: a.areas.length ? '/admin/crm/leads?owner=unassigned' : '', cta: a.admin || a.assign ? 'Assign' : 'View', accent: m.unassignedLeads > 0 },
+      { icon: crmIcons.overdue, label: 'Overdue follow-ups', value: m.overdueFollowUps, hint: `${m.openFollowUps} open in total (now)`, href: a.followups ? `/admin/crm/follow-ups?status=overdue${a.admin || a.team ? '&assignee=all' : ''}` : '', cta: 'Follow up', accent: m.overdueFollowUps > 0 },
+      salesScope && { icon: crmIcons.pipeline, label: 'Open pipeline (estimated)', value: money(m.pipelineValue), hint: `${m.openOpportunities} open opportunities`, href: '/admin/crm/opportunities', cta: 'Pipeline' },
+      salesScope && { icon: crmIcons.won, label: 'Won / lost deals', value: `${m.wonDeals} / ${m.lostDeals}`, hint: `Closed in this period · conversion ${m.conversionRate === null ? '—' : `${m.conversionRate}%`}`, href: a.admin || a.reports ? '/admin/crm/reports' : '', cta: 'Reports' },
     ].filter(Boolean);
     kpiHtml = `<section class="admin-card crm-team-summary"><div class="admin-card__header"><h2>Team summary</h2><a href="/admin/crm/reports" class="kpi-card__link">Full reports &rarr;</a></div>
       ${dateRangeForm('/admin/crm', m.range)}
       <div class="kpi-grid crm-kpi-grid">${kpis
         .map(
           (k) => `<article class="kpi-card kpi-card--saas${k.accent ? ' kpi-card--accent' : ''}">
-          <div class="kpi-card__head"><span class="kpi-card__label">${e(k.label)}</span></div>
+          <div class="kpi-card__head"><span class="kpi-card__label">${e(k.label)}</span><span class="kpi-card__icon">${k.icon}</span></div>
           <span class="kpi-card__num">${e(k.value)}</span>
           <div class="kpi-card__foot"><span class="kpi-card__hint">${e(k.hint)}</span>${k.href ? `<a href="${e(k.href)}" class="kpi-card__link">${e(k.cta)} &rarr;</a>` : ""}</div>
         </article>`
         )
         .join('')}</div></section>`;
   }
-  return `${renderCrmTabs('overview', { acc })}
-  ${actions.length ? `<div class="admin-action-group crm-page-actions">${actions.join('')}</div>` : ''}
+  return `<div class="crm-tabs-bar">${renderCrmTabs('overview', { acc })}${actions.length ? `<div class="admin-action-group">${actions.join('')}</div>` : ''}</div>
   ${renderMyWorkPanels(work, acc) || (kpiHtml ? '' : '<section class="admin-card"><p class="muted">Nothing to show here yet. Your CRM access does not include an area (Sales leads or Service requests); ask a Platform Administrator if you need one.</p></section>')}
   ${kpiHtml}`;
 }

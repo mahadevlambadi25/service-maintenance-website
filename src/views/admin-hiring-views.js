@@ -23,14 +23,36 @@ const recBadge = (key) => (key ? `<span class="badge ${key === 'shortlist' ? 'ba
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const empty = (text) => `<div class="admin-empty-state">${e(text)}</div>`;
 
-function kpis(cards) {
-  return `<div class="kpi-grid">${cards
+function kpis(cards, gridClass = 'kpi-grid') {
+  const icons = {
+    jobs: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="2"/><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/></svg>',
+    draft: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>',
+    live: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
+    closed: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>',
+    apps: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    pending: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+    done: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
+  };
+  const iconFor = (label) => {
+    const l = String(label || '').toLowerCase();
+    if (l.includes('draft')) return icons.draft;
+    if (l.includes('published')) return icons.live;
+    if (l.includes('closed')) return icons.closed;
+    if (l.includes('pending') || l.includes('progress')) return icons.pending;
+    if (l.includes('completed')) return icons.done;
+    if (l.includes('application')) return icons.apps;
+    return icons.jobs;
+  };
+  return `<div class="${gridClass}">${cards
     .map(
-      (c) => `<div class="kpi-card${c.accent ? ' kpi-card--accent' : ''}">
+      (c) => `<article class="kpi-card kpi-card--saas${c.accent ? ' kpi-card--accent' : ''}">
+        <div class="kpi-card__head">
+          <span class="kpi-card__label">${e(c.label)}</span>
+          <span class="kpi-card__icon">${iconFor(c.label)}</span>
+        </div>
         <span class="kpi-card__num">${e(c.value)}</span>
-        <span class="kpi-card__label">${e(c.label)}</span>
-        ${c.hint ? `<span class="kpi-card__hint">${e(c.hint)}</span>` : ''}
-      </div>`
+        ${c.hint ? `<div class="kpi-card__foot"><span class="kpi-card__hint">${e(c.hint)}</span></div>` : ''}
+      </article>`
     )
     .join('')}</div>`;
 }
@@ -116,7 +138,7 @@ function ownerJobList({ jobs, jobFilters, totalJobs }) {
               <td>${statusBadge(j.status)}${j.publish_at && j.status === 'Scheduled' ? `<br><small class="muted">Publishes ${when(j.publish_at)}</small>` : ''}${j.close_at && ['Open', 'Scheduled'].includes(j.status) ? `<br><small class="muted">Closes ${when(j.close_at)}</small>` : ''}</td>
               <td>${reviewerSummary(j)}</td>
               <td>${e(j.stats.total)} total<br><small class="muted">${e(j.stats.pending)} pending &middot; ${e(j.stats.completed)} reviewed</small></td>
-              <td><div class="admin-action-group"><a href="/admin/jobs?job=${encodeURIComponent(j.requisition_id)}#job-detail" class="btn btn--secondary btn--compact">Manage</a>${jobActions(j)}</div></td>
+              <td class="hiring-actions-cell"><div class="admin-action-group"><a href="/admin/jobs?job=${encodeURIComponent(j.requisition_id)}#job-detail" class="btn btn--secondary btn--compact">Manage</a>${jobActions(j)}</div></td>
             </tr>`
               )
               .join('')}
@@ -569,22 +591,23 @@ export function renderHiringWorkspace(d) {
   const { isOwner, tab, csrfToken } = d;
   const k = d.kpis;
   const strip = isOwner
-    ? kpis([
+    ? `<p class="kpi-section-label">Job Openings Lifecycle</p>${kpis([
         { value: k.totalJobs, label: 'Total Jobs', hint: k.archived ? `${k.archived} archived` : 'All your job openings' },
         { value: k.draft, label: 'Draft Jobs', hint: 'Not public yet' },
         { value: k.published, label: 'Published Jobs', hint: 'Live on the Careers page', accent: true },
         { value: k.closed, label: 'Closed Jobs', hint: 'No longer accepting applications' },
+      ], 'kpi-grid kpi-grid--4')}<p class="kpi-section-label">Applications &amp; Reviews</p>${kpis([
         { value: k.totalApps, label: 'Total Applications', hint: 'Across your jobs' },
-        { value: k.pending, label: 'Pending Reviews', hint: k.unassigned ? `${k.unassigned} waiting for a reviewer` : 'Waiting for reviewer feedback' },
+        { value: k.pending, label: 'Pending Reviews', hint: k.unassigned ? `${k.unassigned} waiting for a reviewer` : 'Waiting for reviewer feedback', accent: k.pending > 0 },
         { value: k.completed, label: 'Completed Reviews', hint: 'Ready for your decision' },
-      ])
+      ], 'kpi-grid kpi-grid--3')}`
     : kpis([
         { value: k.assignedJobs, label: 'Assigned Jobs', hint: 'Jobs you review' },
         { value: k.totalAssigned, label: 'Assigned Applications', hint: 'Assigned to you' },
         { value: k.pending, label: 'Pending Reviews', hint: 'Not started', accent: true },
         { value: k.inProgress, label: 'In Progress', hint: 'Notes saved, review not submitted' },
         { value: k.completed, label: 'Completed Reviews', hint: 'Submitted to the Hiring Owner' },
-      ]);
+      ], 'kpi-grid kpi-grid--5');
 
   let body = '';
   if (tab === 'notifications') {

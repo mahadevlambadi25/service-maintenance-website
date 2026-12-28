@@ -11,6 +11,10 @@ import { processDeliveryQueues, scheduleBackgroundWork } from '../services/deliv
 import { createObjectStore } from '../services/object-store.js';
 import { isUniqueViolation, onLeadCreated, resolveCustomerRecords, resolveRouting } from '../services/crm.js';
 import { autoAssignNewApplication, jobOwnerIds, notifyHiring } from '../services/hiring.js';
+import { searchServices } from '../services/smart-search.js';
+import { renderSearchResults } from '../views/search-views.js';
+import { serviceHref } from '../views/public-pages.js';
+import { getCatalogState } from '../services/catalog-state.js';
 
 function createSignedUploadToken(payload) {
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
@@ -87,6 +91,29 @@ export async function handlePublicApi(req, res, db, urlObj, storagePaths = STORA
     const isHttps = ENV.BASE_URL.startsWith('https://');
     const cookie = `sm_consent=${choice}; Path=/; SameSite=Lax; Max-Age=${180 * 86400}${isHttps ? '; Secure' : ''}`;
     sendJson(res, 200, { ok: true, consent: choice, version: CONSENT_VERSION }, { 'Set-Cookie': cookie });
+    return true;
+  }
+
+  // 1b. Smart Search (PRD v1.0 §4.2): service catalog only, no external services. Returns the same
+  // results HTML as the /search/ page so the home page can show results without a page load.
+  if (pathname === '/api/search' && req.method === 'GET') {
+    const rl = checkRateLimit(`search:${ip}`, 120, 60_000);
+    if (!rl.allowed) {
+      sendJson(res, 429, { ok: false, message: 'Too many searches. Please wait a moment and try again.' });
+      return true;
+    }
+    const result = searchServices(urlObj.searchParams.get('q') || '');
+    const settings = await db.prepare('SELECT * FROM business_settings WHERE id = 1').get();
+    const { launched } = await getCatalogState(db);
+    const hrefFor = (id, slug) => (launched ? slug : serviceHref(id, false));
+    sendJson(res, 200, {
+      ok: true,
+      query: result.query,
+      kind: result.kind,
+      urgent: result.urgent,
+      results: result.results.map((r) => ({ id: r.id, title: r.title, url: hrefFor(r.id, r.slug), quote_url: r.quoteUrl, matched: r.matchedItems })),
+      html: renderSearchResults(result, { settings, hrefFor }),
+    });
     return true;
   }
 

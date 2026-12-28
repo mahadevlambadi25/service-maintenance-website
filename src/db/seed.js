@@ -84,7 +84,7 @@ const SEED_PAGES = [
     title: 'Commercial Property Maintenance, Day Porters & Tenant Improvements | Service Maintenance',
     meta_title: 'Commercial Property Maintenance in Greater Phoenix | Service Maintenance',
     meta_description:
-      'Day porter services, commercial building repairs, and tenant improvements for commercial properties across Greater Phoenix. Roots dating to 1989.',
+      'Day porter services, commercial building repairs, and tenant improvements for commercial properties across Greater Phoenix since 1992.',
     hero_headline: 'Commercial maintenance. Carefully managed.',
     hero_summary:
       'Day porter services, building repairs, and tenant improvements for commercial properties across Greater Phoenix.',
@@ -186,8 +186,8 @@ const SEED_PAGES = [
     is_conditional: 0,
     indexable: 1,
     body_html: `
-      <h2>Accountable Daytime Presence Since 1989</h2>
-      <p>Our roots date to 1989 when Service Maintenance began providing day porter services in Greater Phoenix. Decades of supporting retail centers, multi-tenant offices, and industrial parks have shown that reliable porter care depends on clear site task plans, dependable supervision, and honest communication when maintenance issues appear.</p>
+      <h2>Accountable Daytime Presence</h2>
+      <p>Service Maintenance has provided day porter services in Greater Phoenix for decades. Years of supporting retail centers, multi-tenant offices, and industrial parks have shown that reliable porter care depends on clear site task plans, dependable supervision, and honest communication when maintenance issues appear.</p>
       <h2>Day Porter Services vs. Suite Cleaning and Janitorial Contracts</h2>
       <p>Daytime porter service focuses on visible exterior and shared-property presentation during operating hours—not overnight janitorial contracts or hospital-grade disinfection. While our teams also perform in-house final and suite cleaning for turnovers, each porter agreement clearly defines which tasks are included, which supplies are provided, and what sits outside the agreed schedule.</p>
       <h2>Program Scoping, Supervision & Escalation</h2>
@@ -558,8 +558,8 @@ const SEED_PAGES = [
     title: 'About Service Maintenance',
     meta_title: 'About Service Maintenance (Promptitude Inc.) | Greater Phoenix',
     meta_description:
-      'Learn about Service Maintenance’s roots dating to 1989, leadership transition to Promptitude Inc. in 2020, and our five core operating values.',
-    hero_headline: 'Our roots date to 1989 across Greater Phoenix',
+      'Learn about Service Maintenance’s history since 1992, leadership transition to Promptitude Inc. in 2020, and our five core operating values.',
+    hero_headline: 'Commercial property care across Greater Phoenix since 1992',
     hero_summary:
       'Built on decades of commercial property service—combining dependable in-house care with accountable specialty coordination.',
     cta_label: 'Request a proposal',

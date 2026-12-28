@@ -574,7 +574,9 @@
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.dataset.origText = submitBtn.textContent;
-        submitBtn.textContent = 'Submitting...';
+        submitBtn.textContent = 'Submitting…';
+        submitBtn.classList.add('btn--loading');
+        submitBtn.setAttribute('aria-busy', 'true');
       }
 
       try {
@@ -703,8 +705,78 @@
         if (submitBtn) {
           submitBtn.disabled = false;
           submitBtn.textContent = submitBtn.dataset.origText || 'Submit';
+          submitBtn.classList.remove('btn--loading');
+          submitBtn.removeAttribute('aria-busy');
         }
       }
     });
   }
+
+  // Smart Search (PRD v1.0 §4.2): instant results from /api/search. Without JavaScript, or if the
+  // request fails, the form submits normally to the /search/ page, which shows the same results.
+  for (const box of document.querySelectorAll('[data-smart-search]')) {
+    const form = box.querySelector('form');
+    const input = form && form.querySelector('input[name="q"]');
+    const out = box.querySelector('[data-search-results]');
+    if (!form || !input || !out || typeof fetch !== 'function') continue;
+    let seq = 0;
+    let timer = null;
+    let lastQuery = input.value.trim();
+
+    const run = async (query, { fromSubmit = false } = {}) => {
+      const q = query.trim();
+      if (!q) {
+        out.innerHTML = '';
+        out.removeAttribute('aria-busy');
+        box.classList.remove('is-loading');
+        lastQuery = '';
+        return;
+      }
+      if (q === lastQuery && out.innerHTML && !fromSubmit) return;
+      lastQuery = q;
+      const mine = ++seq;
+      out.setAttribute('aria-busy', 'true');
+      box.classList.add('is-loading');
+      if (!out.innerHTML) out.innerHTML = '<p class="search-results__status"><span class="spinner" aria-hidden="true"></span>Searching our services&hellip;</p>';
+      try {
+        const res = await fetch('/api/search?q=' + encodeURIComponent(q), { headers: { Accept: 'application/json' } });
+        const data = await res.json().catch(() => ({}));
+        if (mine !== seq) return; // a newer search is on its way
+        if (!res.ok || !data.ok) throw new Error(data.message || 'Search is unavailable right now.');
+        out.innerHTML = data.html || '';
+      } catch (err) {
+        if (mine !== seq) return;
+        if (fromSubmit) {
+          form.submit(); // fall back to the full results page
+          return;
+        }
+        out.innerHTML = '<p class="search-results__status">' + (err && err.message ? err.message.replace(/[<>&]/g, '') : 'Search is unavailable right now.') + ' <a href="/search/?q=' + encodeURIComponent(q) + '">Open search results</a></p>';
+      } finally {
+        if (mine === seq) { out.removeAttribute('aria-busy'); box.classList.remove('is-loading'); }
+      }
+    };
+
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      clearTimeout(timer);
+      run(input.value, { fromSubmit: true });
+    });
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      const q = input.value.trim();
+      if (!q) { run(''); return; }
+      if (q.length < 3) return;
+      timer = setTimeout(() => run(q), 350);
+    });
+    box.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-search-suggestion]');
+      if (!chip || !box.contains(chip)) return;
+      e.preventDefault();
+      input.value = chip.dataset.searchSuggestion || chip.textContent;
+      clearTimeout(timer);
+      run(input.value, { fromSubmit: true });
+      input.focus();
+    });
+  }
+
 })();

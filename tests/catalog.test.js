@@ -310,7 +310,11 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
     ).run();
 
     const home = await text('/');
-    assert.ok(home.includes('id="recurring-programs"'));
+    // PRD v1.0 home page: Smart Search hero, concise About Us, featured services (recurring programs live on /services/)
+    assert.ok(home.includes('data-smart-search'), 'smart search on home');
+    assert.ok(home.includes('What can we help you with?'));
+    assert.ok(home.includes('href="/services/" class="btn btn--secondary">View All Services'));
+    assert.equal(/>\s*\d{2}\s+(Day Porter|HVAC)/.test(home), false, 'no numbered service listings on home');
     assert.ok(home.includes('submenu-services'));
     assert.ok(home.includes('nav-sub-toggle'));
     assert.equal(home.includes('Three core pillars'), false);
@@ -363,7 +367,8 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
     assert.ok(form.includes('<option value="property-maintenance-engineering" selected'));
 
     const projects = await text('/projects/');
-    assert.ok(projects.includes('04 General Property Maintenance'));
+    assert.ok(projects.includes('>General Property Maintenance &amp; Building Engineer Services<'));
+    assert.equal(projects.includes('04 General Property Maintenance'), false, 'no numbered labels in public project filter');
 
     const pdf = Buffer.from(await (await get('/credentials/capabilities.pdf')).arrayBuffer()).toString('latin1');
     assert.ok(pdf.includes('2. Service Categories'));

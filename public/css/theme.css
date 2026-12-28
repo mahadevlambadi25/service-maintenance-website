@@ -1,0 +1,179 @@
+/*
+ * Public site theme layer (PRD v1.0). Loaded only by the public layout (src/views/layout.js),
+ * after tokens.css and main.css. Admin pages do not load this file.
+ *
+ * Colours: the original coffee brand palette defined in tokens.css is used unchanged
+ * (Limestone #F4F0E8, Bone #E4DCCE, Carbon #24251F, Oxide #6B3026 / hover #53231B,
+ * Bronze #9B815D, Muted Stone #625F55, Elevated surface #FAF8F3). This file sets NO brand
+ * colours; it only keeps the shape, spacing and responsive refinements made for the public site.
+ */
+:root {
+  --radius: 8px;
+  --radius-lg: 12px;
+}
+
+/* ---------- Typography & shape ---------- */
+h1, h2, h3 { letter-spacing: -0.012em; }
+h1 { font-weight: 500; }
+.eyebrow { letter-spacing: 0.14em; }
+.eyebrow::before { inline-size: 1.75rem; block-size: 1px; }
+.btn { border-radius: 8px; letter-spacing: 0.015em; }
+.primary-nav__link { letter-spacing: 0.01em; }
+.primary-nav__link:hover,
+.primary-nav__link[aria-current="page"] { text-decoration-thickness: 2px; }
+.nav-dropdown-menu { border-radius: 0 10px 10px 0; }
+.header-info-trigger,
+.header-phone { border-radius: 8px; }
+.hero--search.hero--photo { padding-block: clamp(3rem, 6vw, 5.5rem) clamp(3.5rem, 6.5vw, 6rem); }
+.hero-urgent-card { border-radius: 14px; }
+.smart-search__row { border-radius: 12px; }
+.smart-search__submit { border-radius: 8px; }
+.service-icon { border-radius: 10px; }
+.service-card,
+.catalog-card,
+.project-card { border-radius: 14px; }
+.cta-banner,
+.quote-call-band { border-radius: 16px; }
+.field input,
+.field select,
+.field textarea { border-radius: 8px; }
+
+/* ---------- Consistency fixes ---------- */
+/* Completed Projects filter: the Apply button matches the 54px select boxes on the same baseline */
+#main-content search form > .btn { min-height: 54px; align-self: flex-end; }
+@media (max-width: 599.98px) {
+  #main-content search form > .field { flex: 1 1 100%; min-width: 0 !important; }
+  #main-content search form > .btn { flex: 1 1 100%; }
+}
+/* Long service tags on project cards: tighter pills that wrap cleanly */
+.project-card__tags li { line-height: 1.35; padding: 0.25rem 0.6rem; border-radius: 8px; }
+/* Properties: even gap between the property-type grid and the portfolio panel on tablet */
+@media (min-width: 768px) and (max-width: 1099.98px) {
+  .properties-grid--five { margin-bottom: 2.5rem; }
+  .prop-portfolio { margin-top: 0; }
+}
+
+/* =====================================================================
+   UX & responsive refinements (public pages only)
+   Breakpoints: desktop >= 1200, laptop 960-1199, tablet 600-959, mobile < 600.
+   ===================================================================== */
+
+/* ---------- Header & navigation ---------- */
+/* Narrow desktop (960-1259px): tighter spacing so logo, menu and phone button always fit on one row */
+@media (min-width: 960px) and (max-width: 1259.98px) {
+  .site-header__inner { column-gap: 0.75rem; }
+  .primary-nav__list { gap: 0.8rem; }
+  .primary-nav__link { font-size: 0.9rem; }
+  .header-phone { padding-inline: 0.6rem; }
+}
+.nav-toggle { min-height: 44px; min-width: 64px; border-radius: 8px; }
+
+/* ---------- Hero heading & Smart Search ---------- */
+.hero--search .hero--photo__content > h1 { text-wrap: balance; margin-bottom: 0.85rem; }
+.hero--search .smart-search { max-width: 44rem; }
+.smart-search__row { min-height: 60px; padding: 6px 6px 6px 16px; }
+.smart-search__row input[type="search"] { font-size: 1.05rem; min-height: 48px; }
+.smart-search__submit { min-height: 48px; padding-inline: 1.75rem; font-size: 1rem; }
+.smart-search__chip { min-height: 36px; padding: 0.3rem 0.85rem; }
+@media (max-width: 959.98px) {
+  /* touch screens: every chip and tag is at least 44px tall */
+  .smart-search__chip,
+  .catalog-jump a,
+  .project-facts__services a { min-height: 44px; padding-inline: 0.95rem; }
+}
+
+/* Urgent assistance card: the two secondary links sit side by side as separate tap targets */
+.hero-urgent-card__more { line-height: 1.4; }
+.hero-urgent-card__more a { display: inline-block; white-space: nowrap; padding-block: 0.66rem; }
+.hero-urgent-card__call { min-height: 52px; font-size: 1rem; }
+
+/* ---------- Buttons ---------- */
+.btn { min-height: 46px; }
+.btn--compact,
+.featured-services__actions .btn { min-height: 42px; }
+@media (max-width: 959.98px) {
+  .btn--compact,
+  .featured-services__actions .btn,
+  .search-result__actions .btn { min-height: 46px; }
+}
+
+/* ---------- About section ---------- */
+.about-facts > div {
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--color-oxide);
+  border-radius: 10px;
+  box-shadow: var(--shadow-xs);
+  padding: 0.9rem 1.1rem;
+}
+#main-content table caption { text-align: left; caption-side: top; color: var(--color-muted-stone); padding-bottom: 0.6rem; }
+
+/* ---------- Service cards ---------- */
+/* Featured services: 2 columns on laptop/tablet so the card actions stay on one row */
+@media (min-width: 760px) and (max-width: 1199.98px) {
+  .grid-3.featured-services { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.featured-services__actions { flex-wrap: wrap; row-gap: 0.6rem; }
+/* Card title links: larger tap area without changing the layout */
+.service-card h3 a,
+.catalog-card__title a { display: inline-block; padding-block: 0.6rem; margin-block: -0.6rem; }
+.service-card h3,
+.catalog-card h3,
+.prop-card-pro__title,
+.project-card h3 { overflow-wrap: break-word; }
+
+/* ---------- Properties ---------- */
+.prop-card-pro__link { min-height: 44px; }
+.prop-card-pro { border-radius: 14px; }
+
+/* ---------- Careers: page heading matches every other page ---------- */
+.careers-hero-card__content h1 { font-size: clamp(2.15rem, 1.45rem + 2.65vw, 3.75rem); line-height: 1.1; }
+
+/* ---------- Footer ---------- */
+@media (max-width: 599.98px) {
+  .footer-grid--ref { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 1.25rem; }
+  .footer-grid--ref > :first-child { grid-column: 1 / -1; }
+}
+@media (min-width: 600px) and (max-width: 1199.98px) {
+  .footer-grid--ref { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2.25rem 1.75rem; }
+  .footer-grid--ref > :first-child { grid-column: 1 / -1; max-width: 40rem; }
+}
+@media (min-width: 600px) and (max-width: 899.98px) {
+  .footer-grid--ref { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.footer-links { line-height: 1.45; }
+@media (max-width: 959.98px) {
+  .site-footer .footer-links { gap: 0.1rem; }
+  .site-footer .footer-links a { display: inline-block; padding-block: 0.62rem; }
+  /* plain-text rows (address, hours) get the same vertical rhythm as the link rows */
+  .site-footer .footer-links li:not(:has(> a, > button)) { padding-block: 0.62rem; }
+}
+.footer-bottom { line-height: 1.6; }
+
+/* ---------- Mobile sticky Call / Quote bar ---------- */
+.mobile-sticky-cta .btn { min-height: 46px; }
+
+/* ---------- Mobile: page-level action buttons stack full width ---------- */
+@media (max-width: 599.98px) {
+  #main-content .hero__actions > .btn { flex: 1 1 100%; justify-content: center; }
+}
+/* Mobile menu: every item and sub-menu toggle is at least 44px tall */
+@media (max-width: 959.98px) {
+  .primary-nav a,
+  .primary-nav button { min-height: 44px; }
+}
+
+/* Space between the header and the first content on every public page.
+   Target VISIBLE gap (header bottom edge -> top of the first letters, measured in screenshots):
+   48px desktop (half an inch), 36px tablet, 24px mobile. Padding is 8px smaller because the
+   first text line has ~8px of built-in space above the letters (line spacing + font ascent). */
+#main-content > section:first-child { padding-top: 16px; }
+@media (min-width: 600px) { #main-content > section:first-child { padding-top: 28px; } }
+@media (min-width: 960px) { #main-content > section:first-child { padding-top: 40px; } }
+/* Pages that open directly with the large page heading (Privacy, Accessibility): the big heading
+   has ~3px more space above its letters on desktop, so the section starts 3px higher. */
+@media (min-width: 960px) { #main-content > section:first-child:has(> .container > h1:first-child) { padding-top: 37px; } }
+/* The eyebrow label is inline-flex, so as the first item it sat inside a full text line box
+   that added ~10px above it. Block-level flex keeps the same look without that hidden space. */
+#main-content > section:first-child .eyebrow:first-child,
+#main-content > section:first-child .hero--photo__content > .eyebrow:first-child { display: flex; width: fit-content; }

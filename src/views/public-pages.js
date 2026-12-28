@@ -11,15 +11,39 @@ import {
   LEGACY_SERVICE_FAMILIES,
   LEGACY_SERVICE_MAP,
   PROPERTY_TYPE_OPTIONS,
+  FEATURED_SERVICE_IDS,
   getCategoryById,
+  publicServiceLabel,
+  relatedServiceCategories,
   resolveServiceId,
-  serviceLabel,
 } from '../content/service-catalog.js';
+import { renderSmartSearchBox } from './search-views.js';
+
+const PHONE_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>';
+
+/** Compact closing call-to-action band: Request a Quote + Call (business hours from settings). */
+function renderQuoteCallBand(settings, { heading = 'Tell us what your property needs' } = {}) {
+  return `<section class="section quote-call-band-section" aria-labelledby="quote-call-title">
+    <div class="container">
+      <div class="quote-call-band">
+        <div>
+          <h2 id="quote-call-title">${escapeHtml(heading)}</h2>
+          <p>Request a quote online, or call our team ${settings.hours_display ? `(${escapeHtml(settings.hours_display)})` : ''}.</p>
+        </div>
+        <div class="quote-call-band__actions">
+          <a href="/request-proposal/" class="btn btn--primary btn--lg">Request a Quote</a>
+          <a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary btn--lg" data-track="phone_click">${PHONE_ICON} Call ${escapeHtml(settings.phone_display)}</a>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
 
 /** Service options shown in public quote selectors: catalog after launch, pre-catalog before. */
 export function publicServiceOptions(catalogLaunched) {
+  // Public listings never show catalog numbers (PRD v1.0 §4.1); admin keeps the numbered labels.
   return catalogLaunched
-    ? [...CATALOG_SERVICE_FAMILIES, ...GENERAL_SERVICE_FAMILIES]
+    ? [...CATALOG_SERVICE_FAMILIES.map((f) => ({ ...f, label: f.label.replace(/^\d{2}\s+/, '') })), ...GENERAL_SERVICE_FAMILIES]
     : [...LEGACY_SERVICE_FAMILIES.filter((f) => !f.conditional), ...GENERAL_SERVICE_FAMILIES];
 }
 
@@ -35,7 +59,7 @@ export function serviceHref(id, catalogLaunched) {
   return legacyFamily ? legacyFamily.route : '/services/';
 }
 import { escapeHtml, sanitizeRichHtml, formatPublicAddress } from '../lib/sanitize.js';
-import { renderBeforeAfterPair, renderBreadcrumbs, renderFaqAccordion, isRepresentativeCredit, renderProjectCoverMedia, renderResponsivePicture, renderStaticPhoto, renderSeasonalFeatureSlot } from './components.js';
+import { renderBeforeAfterPair, renderBreadcrumbs, renderFaqAccordion, isRepresentativeCredit, renderProjectCoverMedia, renderResponsivePicture, renderStaticPhoto, renderSeasonalFeatureSlot, serviceIcon } from './components.js';
 
 // Home "Our Services" block after Master Service Catalog launch.
 function renderCatalogHomeServices() {
@@ -110,7 +134,106 @@ function renderLegacyHomeServices({ buildingEngineerLive }) {
 `;
 }
 
+// PRD v1.0 §4.1 home page: Smart Search hero, a concise About Us and featured services. Everything
+// else that used to sit on the home page lives on its own page (Services, Properties, Projects,
+// Credentials, FAQ on Services) and is reached from the navigation.
+function renderSearchHomePage({ settings, seasonalFeature }) {
+  const featured = FEATURED_SERVICE_IDS.map(getCategoryById).filter(Boolean);
+  const tel = escapeHtml(settings.phone_e164);
+  const phone = escapeHtml(settings.phone_display);
+  return `
+  <section class="hero hero--photo hero--search" aria-labelledby="hero-title">
+    <div class="container hero--photo__grid">
+      <div class="hero--photo__content">
+        <span class="eyebrow">Commercial Property Services &mdash; Greater Phoenix</span>
+        <h1 id="hero-title">What can we help you with?</h1>
+        <p class="hero__lead">Search our services to check that we handle it, then request a quote or call our team.</p>
+        ${renderSmartSearchBox({ id: 'home-search' })}
+        <div class="hero__trust-pills" aria-label="Company summary">
+          <span class="hero__trust-pill">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            In-House &amp; Coordinated Trades
+          </span>
+          <span class="hero__trust-pill">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="7"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></svg>
+            Arizona ROC Licensed
+          </span>
+          <span class="hero__trust-pill">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            Based in Tempe, AZ
+          </span>
+        </div>
+      </div>
+
+      <aside class="hero-scope-card hero-urgent-card" aria-labelledby="urgent-title">
+        <div class="hero-urgent-card__head">
+          <span class="hero-urgent-card__icon" aria-hidden="true">${PHONE_ICON}</span>
+          <h2 id="urgent-title">Urgent property issue?</h2>
+        </div>
+        <p>No forms needed. Call our team now and tell us what is happening at your property.</p>
+        <a href="tel:${tel}" class="btn btn--primary hero-urgent-card__call" data-track="phone_click">${PHONE_ICON} Call ${phone}</a>
+        ${settings.hours_display ? `<p class="hero-urgent-card__hours">Office hours: ${escapeHtml(settings.hours_display)}</p>` : ''}
+        <p class="hero-urgent-card__more"><a href="/request-proposal/">Request a quote</a> &middot; <a href="/request-service/">Existing client service request</a></p>
+      </aside>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="about-title">
+    <div class="container ref-split">
+      <div>
+        <span class="eyebrow">About Us</span>
+        <h2 id="about-title">${escapeHtml(CLOSING_STATEMENT.heading)}</h2>
+        <dl class="about-facts">
+          <div><dt>Since 1992</dt><dd>Commercial property services</dd></div>
+          <div><dt>Licensed</dt><dd>Arizona ROC licensed general contractor</dd></div>
+          <div><dt>Tempe, AZ</dt><dd>Serving Greater Phoenix</dd></div>
+        </dl>
+      </div>
+      <div>
+        <p class="section-header__lead" style="margin-top:0;">${escapeHtml(COMPANY_INTRO)}</p>
+        <p style="margin:1rem 0 0;font-weight:600;">Properties we serve</p>
+        <ul class="recurring-list recurring-list--plain home-served-list" role="list">${PROPERTIES_SERVED.map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>
+        <p style="margin:1rem 0 0;"><a href="/about/" style="font-weight:600;">More about our company &rarr;</a></p>
+      </div>
+    </div>
+  </section>
+
+  ${renderSeasonalFeatureSlot(seasonalFeature)}
+
+  <section class="section section--bone" aria-labelledby="featured-title">
+    <div class="container">
+      <div class="section-head-row">
+        <div>
+          <span class="eyebrow">Featured Services</span>
+          <h2 id="featured-title">Services for commercial properties</h2>
+          <p class="section-header__lead">A few of the services we provide. Every service we offer is listed on our services page.</p>
+        </div>
+        <a href="/services/" class="btn btn--secondary">View All Services &rarr;</a>
+      </div>
+      <div class="grid-3 featured-services">
+        ${featured
+          .map(
+            (c) => `<article class="service-card">
+          ${serviceIcon(c.id)}
+          <h3><a href="${escapeHtml(c.slug)}">${escapeHtml(c.title)}</a></h3>
+          <p>${escapeHtml(c.summary)}</p>
+          <div class="featured-services__actions">
+            <a href="${escapeHtml(c.slug)}" class="service-card__link">View Details &rarr;</a>
+            <a href="/request-proposal/?service=${escapeHtml(c.id)}" class="btn btn--secondary btn--compact">Request a Quote</a>
+          </div>
+        </article>`
+          )
+          .join('')}
+      </div>
+    </div>
+  </section>
+
+  ${renderQuoteCallBand(settings, { heading: 'Need help with your property?' })}
+  `;
+}
+
 export function renderHomePage({ rev, settings, approvedProjects, seasonalFeature, buildingEngineerLive = false, catalogLaunched = false }) {
+  if (catalogLaunched) return renderSearchHomePage({ settings, seasonalFeature });
   const serviceOptions = publicServiceOptions(catalogLaunched);
   const homeFaqs = [
     {
@@ -154,7 +277,7 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
           </span>
           <span class="hero__trust-pill">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-            Based in Tempe, AZ (Roots to 1989)
+            Based in Tempe, AZ
           </span>
         </div>
       </div>
@@ -335,12 +458,12 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
           <span class="eyebrow">Why Choose Us</span>
           <h2 id="diff-title">A reliable partner for your commercial property</h2>
         </div>
-        <a href="/about/" style="font-weight:600;white-space:nowrap;">Our Company Story (Since 1989) &rarr;</a>
+        <a href="/about/" style="font-weight:600;white-space:nowrap;">Our Company Story &rarr;</a>
       </div>
       <div class="why-strip">
         <div class="why-item">
           <span class="why-item__icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
-          <strong>Our roots date to 1989</strong>
+          <strong>Serving Greater Phoenix since 1992</strong>
         </div>
         <div class="why-item">
           <span class="why-item__icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
@@ -380,7 +503,7 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
           <span aria-hidden="true">&rarr;</span>
         </a>
         <a href="/about/" class="doc-tile">
-          <div><strong>Company Continuity</strong><span>Founded 1989 &middot; Promptitude Inc.</span></div>
+          <div><strong>Company Continuity</strong><span>Company history &middot; Promptitude Inc.</span></div>
           <span aria-hidden="true">&rarr;</span>
         </a>
         <a href="/service-area/" class="doc-tile">
@@ -413,10 +536,10 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
         <div>
           ${
             catalogLaunched
-              ? `<span class="eyebrow" style="color:#E4DCCE;">Single Point of Contact</span>
+              ? `<span class="eyebrow" style="color:var(--color-bone);">Single Point of Contact</span>
           <h2 id="final-cta-title">${escapeHtml(CLOSING_STATEMENT.heading)}</h2>
           <p style="margin-bottom:0;color:rgba(244,240,232,0.88);">${escapeHtml(CLOSING_STATEMENT.body)}</p>`
-              : `<span class="eyebrow" style="color:#E4DCCE;">Get Started</span>
+              : `<span class="eyebrow" style="color:var(--color-bone);">Get Started</span>
           <h2 id="final-cta-title">Tell us about your Greater Phoenix property</h2>
           <p style="margin-bottom:0;color:rgba(244,240,232,0.88);">Share your service need and property location—no automated estimate or minimum project size is required.</p>`
           }
@@ -444,7 +567,6 @@ export function renderCategoryLinkGrid({ excludeId = '' } = {}) {
       .map(
         (c) => `<li>
           <a href="${escapeHtml(c.slug)}" class="catalog-link">
-            <span class="catalog-link__num" aria-hidden="true">${escapeHtml(c.num)}</span>
             <span class="catalog-link__title">${escapeHtml(c.title)}</span>
           </a>
         </li>`
@@ -491,7 +613,7 @@ function renderClosingStatement() {
     <div class="container">
       <div class="cta-banner">
         <div>
-          <span class="eyebrow" style="color:#E4DCCE;">Single Point of Contact</span>
+          <span class="eyebrow" style="color:var(--color-bone);">Single Point of Contact</span>
           <h2 id="closing-title">${escapeHtml(CLOSING_STATEMENT.heading)}</h2>
           <p style="margin-bottom:0;color:rgba(244,240,232,0.88);">${escapeHtml(CLOSING_STATEMENT.body)}</p>
         </div>
@@ -601,7 +723,7 @@ function renderLegacyServiceOverviewPage({ buildingEngineerLive }) {
   </section>`;
 }
 
-export function renderServiceOverviewPage({ buildingEngineerLive = false, catalogLaunched = false } = {}) {
+export function renderServiceOverviewPage({ buildingEngineerLive = false, catalogLaunched = false, settings = null } = {}) {
   if (!catalogLaunched) return renderLegacyServiceOverviewPage({ buildingEngineerLive });
   const serviceFaqs = [
     {
@@ -632,21 +754,27 @@ export function renderServiceOverviewPage({ buildingEngineerLive = false, catalo
         <p class="section-header__lead">${escapeHtml(COMPANY_INTRO)}</p>
         <div class="hero__actions" style="margin-top:1rem;">
           <a href="/request-proposal/" class="btn btn--primary">Request a Quote</a>
+          ${settings ? `<a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary" data-track="phone_click">${PHONE_ICON} Call ${escapeHtml(settings.phone_display)}</a>` : ''}
           <a href="#recurring-programs" class="btn btn--secondary">Recurring Service Programs</a>
         </div>
       </div>
 
+      <nav class="catalog-jump" aria-label="Jump to a service category">
+        <span class="catalog-jump__label">Jump to:</span>
+        <ul class="catalog-jump__list" role="list">${SERVICE_CATEGORIES.map((c) => `<li><a href="#cat-${escapeHtml(c.num)}">${escapeHtml(c.shortTitle)}</a></li>`).join('')}</ul>
+      </nav>
+
       <div class="catalog-grid">
         ${SERVICE_CATEGORIES.map(
           (c) => `<article class="catalog-card" id="cat-${escapeHtml(c.num)}">
-            <span class="catalog-card__num">${escapeHtml(c.num)}</span>
+            ${serviceIcon(c.id)}
             <h2 class="catalog-card__title"><a href="${escapeHtml(c.slug)}">${escapeHtml(c.title)}</a></h2>
             <p>${escapeHtml(c.summary)}</p>
             <ul class="catalog-card__subs" role="list">
               ${c.sections.map((sec) => `<li>${escapeHtml(sec.heading)}</li>`).join('')}
             </ul>
             <div class="catalog-card__actions">
-              <a href="${escapeHtml(c.slug)}" class="service-card__link">View services &rarr;</a>
+              <a href="${escapeHtml(c.slug)}" class="service-card__link">View Details &rarr;</a>
               <a href="/request-proposal/?service=${escapeHtml(c.id)}" class="btn btn--secondary btn--compact">Request a Quote</a>
             </div>
           </article>`
@@ -696,7 +824,7 @@ export function renderServiceDetailPage({ page, rev, contextualCampaign, related
       ])}
       <div class="hero__grid">
         <div>
-          <span class="eyebrow">${category ? `Service Category ${escapeHtml(category.num)}` : 'Greater Phoenix Commercial Service'}</span>
+          <span class="eyebrow">${category ? 'Commercial Property Service' : 'Greater Phoenix Commercial Service'}</span>
           <h1>${escapeHtml(rev.hero_headline)}</h1>
           <p style="font-size:1.12rem;color:var(--color-muted-stone);">${escapeHtml(rev.hero_summary)}</p>
           <div class="hero__actions">
@@ -766,6 +894,7 @@ export function renderServiceDetailPage({ page, rev, contextualCampaign, related
           <h2>Tell us what your property needs</h2>
           <p>Share the property location and the work required. One-time and recurring service are both available.</p>
           <a href="${escapeHtml(quoteRoute)}" class="btn btn--primary" style="width:100%;justify-content:center;">Request a Quote</a>
+          <a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary service-aside__call" style="width:100%;justify-content:center;" data-track="phone_click">${PHONE_ICON} Call ${escapeHtml(settings.phone_display)}</a>
           <hr style="border:none;border-top:1px solid rgba(36,37,31,0.18);margin:1.25rem 0;">
           ${
             category
@@ -829,8 +958,28 @@ export function renderServiceDetailPage({ page, rev, contextualCampaign, related
     catalogLaunched
       ? `<section class="section" aria-labelledby="other-services-title">
           <div class="container">
-            <h2 id="other-services-title">Other services</h2>
-            ${renderCategoryLinkGrid({ excludeId: category ? category.id : '' })}
+            <div class="section-head-row">
+              <div>
+                <span class="eyebrow">Related Services</span>
+                <h2 id="other-services-title">Often requested together</h2>
+              </div>
+              <a href="/services/" class="btn btn--secondary">View All Services &rarr;</a>
+            </div>
+            <div class="grid-3 related-services">
+              ${relatedServiceCategories(category ? category.id : '')
+                .map(
+                  (c) => `<article class="service-card">
+                ${serviceIcon(c.id)}
+                <h3><a href="${escapeHtml(c.slug)}">${escapeHtml(c.title)}</a></h3>
+                <p>${escapeHtml(c.summary)}</p>
+                <div class="featured-services__actions">
+                  <a href="${escapeHtml(c.slug)}" class="service-card__link">View Details &rarr;</a>
+                  <a href="/request-proposal/?service=${escapeHtml(c.id)}" class="btn btn--secondary btn--compact">Request a Quote</a>
+                </div>
+              </article>`
+                )
+                .join('')}
+            </div>
           </div>
         </section>
 
@@ -1143,12 +1292,12 @@ export function renderPropertyPage({ page, rev }) {
   </section>`;
 }
 
-export function renderProjectsArchivePage({ projects, filterService, filterProperty, availableServices, availableProperties }) {
+export function renderProjectsArchivePage({ projects, filterService, filterProperty, availableServices, availableProperties, catalogLaunched = false }) {
   const hasFilters = availableServices.length > 0 || availableProperties.length > 0;
   return `
   <section class="section">
     <div class="container">
-      ${renderBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'Projects', href: '/projects/' }])}
+      ${renderBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'Completed Projects', href: '/projects/' }])}
       <span class="eyebrow">Completed Work Archive</span>
       <h1>Completed commercial projects</h1>
       <p style="font-size:1.1rem;color:var(--color-muted-stone);">Only verified completed projects with approved naming and media rights are published here.</p>
@@ -1191,13 +1340,26 @@ export function renderProjectsArchivePage({ projects, filterService, filterPrope
           : `<div class="grid-3" style="margin-top:1.75rem;">
               ${projects
                 .map(
-                  (p) => `<article class="panel project-card">
-                    ${renderProjectCoverMedia(p)}
-                    <span class="eyebrow">${escapeHtml(p.property_type)} &middot; ${escapeHtml(p.city_region)}</span>
-                    <h2><a href="/projects/${escapeHtml(p.slug)}/">${escapeHtml(p.title)}</a></h2>
-                    <p style="font-size:0.94rem;">${escapeHtml(p.agreed_scope)}</p>
-                    <p class="muted" style="font-size:0.85rem;margin-bottom:0;">Completed: ${escapeHtml(p.completion_date || 'Documented')}</p>
-                  </article>`
+                  (p) => {
+                    const services = projectServiceLinks(p, catalogLaunched).map((sv) => sv.label);
+                    const baCount = Number(p.ba_pair_count || 0);
+                    return `<article class="project-card">
+                    <div class="project-card__media">
+                      ${renderProjectCoverMedia(p)}
+                      ${baCount > 0 ? `<span class="project-card__badge">Before &amp; after photos</span>` : ''}
+                    </div>
+                    <div class="project-card__body">
+                      <p class="project-card__meta">${escapeHtml(p.property_type)} &middot; ${escapeHtml(p.city_region)}</p>
+                      <h2 class="project-card__title"><a href="/projects/${escapeHtml(p.slug)}/">${escapeHtml(p.title)}</a></h2>
+                      <p class="project-card__scope">${escapeHtml(p.agreed_scope)}</p>
+                      ${services.length ? `<ul class="project-card__tags" role="list">${services.slice(0, 3).map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>` : ''}
+                      <div class="project-card__foot">
+                        <span>Completed ${escapeHtml(p.completion_date || 'Documented')}</span>
+                        <a href="/projects/${escapeHtml(p.slug)}/" class="service-card__link" aria-label="View project: ${escapeHtml(p.title)}">View project &rarr;</a>
+                      </div>
+                    </div>
+                  </article>`;
+                  }
                 )
                 .join('')}
             </div>`
@@ -1206,93 +1368,154 @@ export function renderProjectsArchivePage({ projects, filterService, filterPrope
   </section>`;
 }
 
-export function renderProjectDetailPage({ project, pairs, gallery, isPreview = false, catalogLaunched = false }) {
-  let related = [];
-  try { related = JSON.parse(project.related_services_json || '[]'); } catch { related = []; }
+/** Public service links for a project's related services: catalog category names (no numbers)
+ * once the catalog is launched, de-duplicated when several legacy ids map to one category. */
+function projectServiceLinks(project, catalogLaunched) {
+  let ids = [];
+  try { ids = JSON.parse(project.related_services_json || '[]'); } catch { ids = []; }
+  const seen = new Set();
+  const out = [];
+  for (const id of ids) {
+    const category = catalogLaunched ? getCategoryById(resolveServiceId(id)) : null;
+    const href = serviceHref(id, catalogLaunched);
+    const label = category ? category.title : publicServiceLabel(id);
+    if (seen.has(href)) continue;
+    seen.add(href);
+    out.push({ href, label });
+  }
+  return out;
+}
+
+export function renderProjectDetailPage({ project, pairs, gallery, isPreview = false, catalogLaunched = false, settings = null }) {
+  const services = projectServiceLinks(project, catalogLaunched);
+  const clientNote =
+    project.naming_decision === 'named' && project.client_name_internal
+      ? `Client: ${escapeHtml(project.client_name_internal)}`
+      : 'Client identity anonymized per project disclosure settings.';
+  const story = [
+    ['The challenge', project.challenge],
+    ['Agreed scope', project.agreed_scope],
+    ['Work completed', project.completed_work],
+    ['Verified result', project.verified_result],
+  ].filter(([, v]) => String(v || '').trim());
+  const facts = [
+    ['Property type', project.property_type],
+    ['Location', project.city_region],
+    ['Completed', project.completion_date],
+    ['Delivery role', project.delivery_role],
+    ['Self-performed', project.self_performed_notes],
+    ['Coordinated specialists', project.coordinated_notes],
+    ['Operating constraints', project.operating_constraints],
+  ].filter(([, v]) => String(v || '').trim());
+  const hasCover = project.cover_derivative_key || (isPreview && project.cover_asset_id);
 
   return `
-  <section class="section" data-project-id="${escapeHtml(project.project_id)}">
+  <section class="section project-detail" data-project-id="${escapeHtml(project.project_id)}">
     <div class="container">
       ${renderBreadcrumbs([
         { label: 'Home', href: '/' },
-        { label: 'Projects', href: '/projects/' },
+        { label: 'Completed Projects', href: '/projects/' },
         { label: project.title, href: `/projects/${project.slug}/` },
       ])}
-      <span class="eyebrow">${escapeHtml(project.property_type)} &middot; ${escapeHtml(project.city_region)} &middot; Completed ${escapeHtml(project.completion_date || 'Verified')}</span>
-      <h1>${escapeHtml(project.title)}</h1>
-      <p class="muted">${project.naming_decision === 'named' && project.client_name_internal ? `Client: ${escapeHtml(project.client_name_internal)}` : 'Client identity anonymized per project disclosure settings.'}</p>
+      <header class="project-detail__header">
+        <span class="eyebrow">Completed Project</span>
+        <h1>${escapeHtml(project.title)}</h1>
+        <ul class="project-detail__meta" role="list">
+          ${project.property_type ? `<li>${escapeHtml(project.property_type)}</li>` : ''}
+          ${project.city_region ? `<li>${escapeHtml(project.city_region)}</li>` : ''}
+          <li>Completed ${escapeHtml(project.completion_date || 'Verified')}</li>
+        </ul>
+        <p class="project-detail__client">${clientNote}</p>
+      </header>
 
-      ${
-        project.cover_derivative_key || (isPreview && project.cover_asset_id)
-          ? renderProjectCoverMedia(project, {
-              variant: 'hero',
-              loading: 'eager',
-              previewAssetId: isPreview && project.cover_asset_id ? project.cover_asset_id : null,
-            })
-          : ''
-      }
-
-      <div class="grid-2" style="margin-top:1.75rem;">
-        <div class="panel">
-          <h2>Scope &amp; Delivery</h2>
-          <p><strong>Challenge:</strong> ${escapeHtml(project.challenge)}</p>
-          <p><strong>Agreed Scope:</strong> ${escapeHtml(project.agreed_scope)}</p>
-          <p><strong>Delivery Role:</strong> ${escapeHtml(project.delivery_role)}</p>
-          <p><strong>Self-Performed Elements:</strong> ${escapeHtml(project.self_performed_notes)}</p>
-          <p><strong>Coordinated Specialists:</strong> ${escapeHtml(project.coordinated_notes)}</p>
-        </div>
-        <div class="panel panel--light">
-          <h2>Execution &amp; Verified Outcome</h2>
-          <p><strong>Operating Constraints:</strong> ${escapeHtml(project.operating_constraints)}</p>
-          <p><strong>Completed Work:</strong> ${escapeHtml(project.completed_work)}</p>
-          <p><strong>Verified Result:</strong> ${escapeHtml(project.verified_result)}</p>
+      <div class="project-detail__layout">
+        <div class="project-detail__main">
           ${
-            related.length > 0
-              ? `<p><strong>Related Services:</strong> ${related
-                  .map((s) => `<a href="${escapeHtml(serviceHref(s, catalogLaunched))}">${escapeHtml(serviceLabel(s))}</a>`)
-                  .join(', ')}</p>`
+            hasCover
+              ? renderProjectCoverMedia(project, {
+                  variant: 'hero',
+                  loading: 'eager',
+                  previewAssetId: isPreview && project.cover_asset_id ? project.cover_asset_id : null,
+                })
               : ''
           }
-          <a href="/request-proposal/" class="btn btn--primary" style="margin-top:0.5rem;">Discuss a similar scope</a>
+
+          ${
+            story.length
+              ? `<section class="project-story" aria-labelledby="story-heading">
+                  <h2 id="story-heading">Project overview</h2>
+                  <div class="project-story__grid">
+                    ${story
+                      .map(
+                        ([label, value], i) => `<div class="project-story__item">
+                        <span class="project-story__step" aria-hidden="true">${i + 1}</span>
+                        <h3>${label}</h3>
+                        <p>${escapeHtml(value)}</p>
+                      </div>`
+                      )
+                      .join('')}
+                  </div>
+                </section>`
+              : ''
+          }
+
+          ${
+            pairs.length > 0
+              ? `<section class="project-section" aria-labelledby="ba-heading">
+                  <h2 id="ba-heading">Before &amp; After Documentation</h2>
+                  <p class="muted">Labeled static comparisons are shown side-by-side on wider screens and stacked Before then After on mobile.</p>
+                  ${pairs.map((pair, idx) => renderBeforeAfterPair(pair, idx, isPreview)).join('')}
+                </section>`
+              : ''
+          }
+
+          ${
+            gallery.length > 0
+              ? `<section class="project-section" aria-labelledby="gallery-heading">
+                  <h2 id="gallery-heading">Project Gallery</h2>
+                  <div class="project-gallery">
+                    ${gallery
+                      .map((g) => {
+                        const src = isPreview ? `/admin/api/media/preview/${g.asset_id}` : `/media/${g.public_derivative_key}`;
+                        return `<figure class="ba-figure">
+                          <div class="gallery-media">${renderResponsivePicture({
+                            src,
+                            variantsJson: isPreview ? null : g.variants_json,
+                            alt: g.alt_text || project.title,
+                            width: g.width || 800,
+                            height: g.height || 600,
+                            focalX: g.focal_x ?? 50,
+                            focalY: g.focal_y ?? 50,
+                          })}${isRepresentativeCredit(g.credit) ? '<span class="project-cover__label">Representative image</span>' : ''}</div>
+                          ${g.caption ? `<figcaption>${escapeHtml(g.caption)}</figcaption>` : ''}
+                        </figure>`;
+                      })
+                      .join('')}
+                  </div>
+                </section>`
+              : ''
+          }
         </div>
+
+        <aside class="project-facts" aria-labelledby="facts-heading">
+          <h2 id="facts-heading">Project facts</h2>
+          <dl class="project-facts__list">
+            ${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}
+          </dl>
+          ${
+            services.length
+              ? `<p class="project-facts__label">Related services</p>
+                <ul class="project-facts__services" role="list">${services.map((sv) => `<li><a href="${escapeHtml(sv.href)}">${escapeHtml(sv.label)}</a></li>`).join('')}</ul>`
+              : ''
+          }
+          <div class="project-facts__actions">
+            <a href="/request-proposal/" class="btn btn--primary">Discuss a similar scope</a>
+            ${settings ? `<a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary" data-track="phone_click">${PHONE_ICON} Call ${escapeHtml(settings.phone_display)}</a>` : ''}
+          </div>
+        </aside>
       </div>
 
-      ${
-        pairs.length > 0
-          ? `<section style="margin-top:2.5rem;" aria-labelledby="ba-heading">
-              <h2 id="ba-heading">Before &amp; After Documentation</h2>
-              <p class="muted">Labeled static comparisons are shown side-by-side on wider screens and stacked Before then After on mobile.</p>
-              ${pairs.map((pair, idx) => renderBeforeAfterPair(pair, idx, isPreview)).join('')}
-            </section>`
-          : ''
-      }
-
-      ${
-        gallery.length > 0
-          ? `<section style="margin-top:2.5rem;" aria-labelledby="gallery-heading">
-              <h2 id="gallery-heading">Project Gallery</h2>
-              <div class="grid-3">
-                ${gallery
-                  .map((g) => {
-                    const src = isPreview ? `/admin/api/media/preview/${g.asset_id}` : `/media/${g.public_derivative_key}`;
-                    return `<figure class="ba-figure">
-                      <div class="gallery-media">${renderResponsivePicture({
-                        src,
-                        variantsJson: isPreview ? null : g.variants_json,
-                        alt: g.alt_text || project.title,
-                        width: g.width || 800,
-                        height: g.height || 600,
-                        focalX: g.focal_x ?? 50,
-                        focalY: g.focal_y ?? 50,
-                      })}${isRepresentativeCredit(g.credit) ? '<span class="project-cover__label">Representative image</span>' : ''}</div>
-                      ${g.caption ? `<figcaption>${escapeHtml(g.caption)}</figcaption>` : ''}
-                    </figure>`;
-                  })
-                  .join('')}
-              </div>
-            </section>`
-          : ''
-      }
+      <p class="project-detail__back"><a href="/projects/">&larr; All completed projects</a></p>
     </div>
   </section>`;
 }
@@ -1303,7 +1526,7 @@ export function renderAboutPage({ settings }) {
     <div class="container">
       ${renderBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'About', href: '/about/' }])}
       <span class="eyebrow">Company Story &amp; Values</span>
-      <h1>Our roots date to 1989 across Greater Phoenix</h1>
+      <h1>Commercial property care across Greater Phoenix since 1992</h1>
       <p style="font-size:1.12rem;color:var(--color-muted-stone);">Service Maintenance is the trading name of <strong>${escapeHtml(settings.legal_entity)}</strong>, delivering recurring property care, commercial repairs, and tenant improvements.</p>
 
       <h2 style="margin-top:2rem;">Company Milestones</h2>
@@ -1313,7 +1536,6 @@ export function renderAboutPage({ settings }) {
           <tr><th scope="col">Year</th><th scope="col">Milestone</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">1989</th><td>Patrick Voita founded Service Maintenance, initially providing commercial day porter services.</td></tr>
           <tr><th scope="row">1992</th><td>The original Service Maintenance Inc. was incorporated.</td></tr>
           <tr><th scope="row">2006</th><td>Greg Vandenberg joined as co-owner and general manager and helped expand commercial tenant improvement work.</td></tr>
           <tr><th scope="row">2020</th><td>Promptitude Inc. acquired the business on June 29 and expanded larger tenant improvement capabilities while maintaining recurring care and repairs.</td></tr>
@@ -1340,7 +1562,9 @@ export function renderAboutPage({ settings }) {
         </div>
       </div>
     </div>
-  </section>`;
+  </section>
+
+  ${settings ? renderQuoteCallBand(settings) : ''}`;
 }
 
 export function renderCredentialsPage({ settings }) {
@@ -2009,7 +2233,7 @@ export function renderCareersOverviewPage({ openJobs, settings }) {
           <span class="eyebrow">Build Your Career in Commercial Care</span>
           <h1>Commercial property maintenance careers in Greater Phoenix</h1>
           <p class="section-header__lead">
-            Join a dependable Arizona commercial services company with roots tracing back to 1989. We maintain long-term commercial office, industrial, and retail accounts with consistent schedules, supportive field supervision, and clear operational standards.
+            Join a dependable Arizona commercial services company serving Greater Phoenix since 1992. We maintain long-term commercial office, industrial, and retail accounts with consistent schedules, supportive field supervision, and clear operational standards.
           </p>
           <div class="careers-hero-card__actions">
             <a href="#openings" class="btn btn--primary">View Open Positions (${openJobs.length})</a>
@@ -2018,8 +2242,8 @@ export function renderCareersOverviewPage({ openJobs, settings }) {
         </div>
         <div class="careers-hero-card__stats">
           <div class="careers-stat-pill">
-            <strong>1989</strong>
-            <span>Company Roots</span>
+            <strong>1992</strong>
+            <span>Serving Since</span>
           </div>
           <div class="careers-stat-pill">
             <strong>W2</strong>

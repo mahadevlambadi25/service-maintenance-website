@@ -104,7 +104,9 @@ test('Full PRD P0 Acceptance Register Integration Suite', async (t) => {
     const homeHtml = await home.text();
     assert.ok(homeHtml.includes('Commercial maintenance. Carefully managed.'));
     assert.ok(homeHtml.includes('Promptitude Inc.'));
-    assert.ok(homeHtml.includes('Our roots date to 1989'));
+    // PRD v1.0 §4.5: the "roots date to 1989" claim is wrong; the catalog's "since 1992" is used instead.
+    assert.equal(homeHtml.includes('1989'), false);
+    assert.ok(homeHtml.includes('Serving Greater Phoenix since 1992'));
     assert.ok(homeHtml.includes('(480) 423-9196'));
     assert.equal(homeHtml.includes('lowest turnover'), false);
 

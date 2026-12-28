@@ -201,3 +201,29 @@ export function renderBeforeAfterPair(pair, index, isPreview = false) {
     </div>
   </article>`;
 }
+
+/** Decorative line icons for the 15 catalog categories (aria-hidden; no content meaning). */
+const SERVICE_ICON_PATHS = {
+  'cleaning-day-porter': '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 17l.7 1.8 1.8.7-1.8.7L19 22l-.7-1.8-1.8-.7 1.8-.7z"/>',
+  'pressure-washing': '<path d="M12 2.7l5.7 5.6a8 8 0 1 1-11.4 0z"/>',
+  'parking-lot-garage': '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/>',
+  'property-maintenance-engineering': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  'asphalt-concrete-masonry': '<rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 9.3h18M3 14.7h18M9 4v5.3M15 9.3v5.4M9 14.7V20"/>',
+  'electrical-lighting': '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  'plumbing-sewer-drainage': '<path d="M4 3v6a4 4 0 0 0 4 4h8a4 4 0 0 1 4 4v4"/><path d="M2 3h4M18 21h4"/>',
+  'hvac-mechanical': '<path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9L4.9 19.1"/>',
+  'roofing-waterproofing': '<path d="M2 12l10-8 10 8"/><path d="M5 10v10h14V10"/>',
+  'painting-drywall-flooring': '<rect x="3" y="3" width="15" height="6" rx="1"/><path d="M18 6h3v5h-9v3"/><rect x="10" y="14" width="4" height="7" rx="1"/>',
+  'doors-windows-security-it': '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+  'welding-fencing-structures': '<path d="M5 21V7l2-3 2 3v14M15 21V7l2-3 2 3v14M2 10h20M2 16h20"/>',
+  'construction-tenant-improvements': '<path d="M2 18h20"/><path d="M4 18v-5a8 8 0 0 1 16 0v5"/><path d="M10 5.3V10M14 5.3V10"/>',
+  'fire-safety-pest-specialty': '<path d="M12 2s5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3 1-6 1-8.5z"/>',
+  'bulk-trash-restoration-emergency': '<rect x="1" y="6" width="14" height="11" rx="1"/><path d="M15 10h4l3 3v4h-7"/><circle cx="5.5" cy="18.5" r="1.5"/><circle cx="18.5" cy="18.5" r="1.5"/>',
+};
+
+export function serviceIcon(id, size = 22) {
+  const p = SERVICE_ICON_PATHS[id];
+  if (!p) return '';
+  return `<span class="service-icon" aria-hidden="true"><svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg></span>`;
+}
+

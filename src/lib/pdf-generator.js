@@ -57,7 +57,7 @@ export function generateCapabilitiesPdf(settings, { catalogLaunched = false } = 
   });
 
   const historyText =
-    'Our roots date to 1989 when Patrick Voita founded Service Maintenance providing day porter services. Original incorporation occurred in 1992, tenant improvement capabilities expanded under co-owner and general manager Greg Vandenberg starting in 2006, and Promptitude Inc. acquired the business on June 29, 2020.';
+    'Service Maintenance has provided commercial property services since 1992, when the original Service Maintenance Inc. was incorporated. Tenant improvement capabilities expanded under co-owner and general manager Greg Vandenberg starting in 2006, and Promptitude Inc. acquired the business on June 29, 2020.';
 
   addHeading('1. Company Overview & Continuity');
   if (catalogLaunched) {
@@ -67,7 +67,7 @@ export function generateCapabilitiesPdf(settings, { catalogLaunched = false } = 
 
     addHeading('2. Service Categories');
     for (const c of SERVICE_CATEGORIES) {
-      addBody(`${c.num}  ${c.title}: ${c.sections.map((sec) => sec.heading).join('; ')}.`);
+      addBody(`${c.title}: ${c.sections.map((sec) => sec.heading).join('; ')}.`);
     }
     addBody('Recurring service programs are available with customized schedules based on property needs, client requirements and applicable regulations.');
 

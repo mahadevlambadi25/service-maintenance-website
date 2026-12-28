@@ -136,6 +136,11 @@ test('Project cover image: admin management and public display', async (t) => {
     const detail = await publicDetail();
     assert.match(detail, /project-cover project-cover--hero/);
     assert.ok(detail.includes(`/media/${a.public_derivative_key}`));
+    // Professional detail layout: overview steps from the project's own fields, facts sidebar, quote + call
+    assert.ok(detail.includes('Project overview') && detail.includes('Signage upgrade scope'));
+    assert.ok(detail.includes('Project facts') && detail.includes('<dt>Property type</dt><dd>Retail Centers</dd>'));
+    const facts = detail.slice(detail.indexOf('class="project-facts"'));
+    assert.ok(facts.includes('Discuss a similar scope') && facts.includes('href="tel:'), 'facts sidebar has quote + call actions');
     const res = await fetch(`${base}/projects/`);
     assert.match(res.headers.get('cache-control') || '', /max-age=60/);
   });

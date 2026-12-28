@@ -2,13 +2,13 @@ import crypto from 'node:crypto';
 import { RECURRING_PROGRAMS_ANCHOR, SERVICE_CATEGORIES } from '../content/service-catalog.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ENV, ROOT_DIR } from '../config.js';
+import { ENV, ROOT_DIR, isProductionEnvironment } from '../config.js';
 import { escapeHtml, formatPublicAddress } from '../lib/sanitize.js';
 
 function computeAssetVersion() {
   try {
     const hash = crypto.createHash('sha1');
-    for (const rel of ['public/css/tokens.css', 'public/css/main.css', 'public/js/app.js']) {
+    for (const rel of ['public/css/tokens.css', 'public/css/main.css', 'public/css/theme.css', 'public/js/app.js']) {
       hash.update(fs.readFileSync(path.join(ROOT_DIR, rel)));
     }
     return hash.digest('hex').slice(0, 10);
@@ -17,7 +17,13 @@ function computeAssetVersion() {
   }
 }
 
-const ASSET_VERSION = computeAssetVersion();
+// Production: hashed once at startup (files never change at runtime).
+// Local dev: re-hashed per page so CSS/JS edits get a new ?v= and browsers never show a stale cached copy.
+const STARTUP_ASSET_VERSION = computeAssetVersion();
+const IS_PRODUCTION_RUNTIME = isProductionEnvironment();
+function currentAssetVersion() {
+  return IS_PRODUCTION_RUNTIME ? STARTUP_ASSET_VERSION : computeAssetVersion();
+}
 
 export function buildJsonLdOrganization(settings) {
   return {
@@ -71,6 +77,7 @@ export function renderPublicLayout({
   catalogLaunched = false,
   bodyHtml,
 }) {
+  const ASSET_VERSION = currentAssetVersion();
   const canonicalUrl = `${ENV.BASE_URL}${canonicalPath}`;
   const jsonLdBlocks = [buildJsonLdOrganization(settings), ...extraJsonLd];
   const currentYear = new Date().getFullYear();
@@ -84,9 +91,9 @@ export function renderPublicLayout({
         collapsible: true,
         submenuId: 'submenu-services',
         children: [
-          { href: '/services/', label: 'All Services' },
+          { href: '/services/', label: 'View All Services' },
           { href: RECURRING_PROGRAMS_ANCHOR, label: 'Recurring Service Programs' },
-          ...SERVICE_CATEGORIES.map((c) => ({ href: c.slug, label: `${c.num} ${c.shortTitle}` })),
+          ...SERVICE_CATEGORIES.map((c) => ({ href: c.slug, label: c.shortTitle })),
         ],
       }
     : { href: '/services/', label: 'Services' };
@@ -94,7 +101,7 @@ export function renderPublicLayout({
   const navItems = [
     servicesNavItem,
     { href: '/properties/', label: 'Properties' },
-    { href: '/projects/', label: 'Projects' },
+    { href: '/projects/', label: 'Completed Projects' },
     { href: '/about/', label: 'About' },
     { href: '/credentials/', label: 'Credentials' },
     {
@@ -127,6 +134,7 @@ export function renderPublicLayout({
   <link rel="icon" type="image/svg+xml" href="/assets/brand-mark.svg">
   <link rel="stylesheet" href="/css/tokens.css?v=${ASSET_VERSION}">
   <link rel="stylesheet" href="/css/main.css?v=${ASSET_VERSION}">
+  <link rel="stylesheet" href="/css/theme.css?v=${ASSET_VERSION}">
   ${jsonLdBlocks
     .map(
       (obj) =>
@@ -300,7 +308,7 @@ export function renderPublicLayout({
               <span class="footer-sub">Commercial Property Care</span>
             </div>
           </div>
-          <p>${escapeHtml(settings.trading_name)} is the trading name of <strong>${escapeHtml(settings.legal_entity)}</strong>. ${
+          <p class="footer-about">${escapeHtml(settings.trading_name)} is the trading name of <strong>${escapeHtml(settings.legal_entity)}</strong>. ${
             catalogLaunched
               ? 'Commercial property maintenance, repair and improvement services: recurring maintenance, one-time repairs, preventative maintenance and commercial improvement projects.'
               : 'Commercial recurring care, repairs, and tenant improvements across Greater Phoenix.'
@@ -342,7 +350,7 @@ export function renderPublicLayout({
         <div>
           <h2 class="footer-heading">Company &amp; Resources</h2>
           <ul class="footer-links">
-            <li><a href="/about/">About Us (Roots to 1989)</a></li>
+            <li><a href="/about/">About Us</a></li>
             <li><a href="/projects/">Completed Projects</a></li>
             <li><a href="/credentials/">Credentials &amp; ROC Licenses</a></li>
             <li><a href="/credentials/capabilities.pdf" download="Service-Maintenance-Capabilities.pdf" data-track="download_capabilities">Capabilities Statement (PDF)</a></li>
@@ -378,12 +386,12 @@ export function renderPublicLayout({
     consentState === 'undecided'
       ? `<aside class="consent-bar" id="consent-banner" aria-label="Cookie and analytics preferences">
           <div class="consent-bar__inner">
-            <p style="margin:0;font-size:0.9rem;color:#F4F0E8;">
-              We use strictly necessary storage for security and form reliability. Optional first-party analytics remain off until you choose. <a href="/privacy/" style="color:#F4F0E8;">Privacy policy</a>.
+            <p style="margin:0;font-size:0.9rem;color:var(--color-limestone);">
+              We use strictly necessary storage for security and form reliability. Optional first-party analytics remain off until you choose. <a href="/privacy/" style="color:var(--color-limestone);">Privacy policy</a>.
             </p>
             <div class="consent-bar__actions">
               <button type="button" class="btn btn--ghost-light" data-consent-action="essential_only">Reject Optional</button>
-              <button type="button" class="btn btn--secondary" style="background:#E4DCCE;border-color:#E4DCCE;" id="consent-customize-btn">Preferences</button>
+              <button type="button" class="btn btn--secondary" style="background:var(--color-bone);border-color:var(--color-bone);" id="consent-customize-btn">Preferences</button>
               <button type="button" class="btn btn--primary" data-consent-action="analytics_accepted">Accept Analytics</button>
             </div>
           </div>

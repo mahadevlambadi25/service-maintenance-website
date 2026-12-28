@@ -16,7 +16,6 @@ import {
   publicServiceLabel,
   relatedServiceCategories,
   resolveServiceId,
-  serviceLabel,
 } from '../content/service-catalog.js';
 import { renderSmartSearchBox } from './search-views.js';
 
@@ -1293,12 +1292,12 @@ export function renderPropertyPage({ page, rev }) {
   </section>`;
 }
 
-export function renderProjectsArchivePage({ projects, filterService, filterProperty, availableServices, availableProperties }) {
+export function renderProjectsArchivePage({ projects, filterService, filterProperty, availableServices, availableProperties, catalogLaunched = false }) {
   const hasFilters = availableServices.length > 0 || availableProperties.length > 0;
   return `
   <section class="section">
     <div class="container">
-      ${renderBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'Projects', href: '/projects/' }])}
+      ${renderBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'Completed Projects', href: '/projects/' }])}
       <span class="eyebrow">Completed Work Archive</span>
       <h1>Completed commercial projects</h1>
       <p style="font-size:1.1rem;color:var(--color-muted-stone);">Only verified completed projects with approved naming and media rights are published here.</p>
@@ -1342,8 +1341,7 @@ export function renderProjectsArchivePage({ projects, filterService, filterPrope
               ${projects
                 .map(
                   (p) => {
-                    let services = [];
-                    try { services = JSON.parse(p.related_services_json || '[]'); } catch { services = []; }
+                    const services = projectServiceLinks(p, catalogLaunched).map((sv) => sv.label);
                     const baCount = Number(p.ba_pair_count || 0);
                     return `<article class="project-card">
                     <div class="project-card__media">
@@ -1354,7 +1352,7 @@ export function renderProjectsArchivePage({ projects, filterService, filterPrope
                       <p class="project-card__meta">${escapeHtml(p.property_type)} &middot; ${escapeHtml(p.city_region)}</p>
                       <h2 class="project-card__title"><a href="/projects/${escapeHtml(p.slug)}/">${escapeHtml(p.title)}</a></h2>
                       <p class="project-card__scope">${escapeHtml(p.agreed_scope)}</p>
-                      ${services.length ? `<ul class="project-card__tags" role="list">${[...new Set(services.map((sid) => publicServiceLabel(sid)))].slice(0, 3).map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>` : ''}
+                      ${services.length ? `<ul class="project-card__tags" role="list">${services.slice(0, 3).map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>` : ''}
                       <div class="project-card__foot">
                         <span>Completed ${escapeHtml(p.completion_date || 'Documented')}</span>
                         <a href="/projects/${escapeHtml(p.slug)}/" class="service-card__link" aria-label="View project: ${escapeHtml(p.title)}">View project &rarr;</a>
@@ -1370,93 +1368,154 @@ export function renderProjectsArchivePage({ projects, filterService, filterPrope
   </section>`;
 }
 
-export function renderProjectDetailPage({ project, pairs, gallery, isPreview = false, catalogLaunched = false }) {
-  let related = [];
-  try { related = JSON.parse(project.related_services_json || '[]'); } catch { related = []; }
+/** Public service links for a project's related services: catalog category names (no numbers)
+ * once the catalog is launched, de-duplicated when several legacy ids map to one category. */
+function projectServiceLinks(project, catalogLaunched) {
+  let ids = [];
+  try { ids = JSON.parse(project.related_services_json || '[]'); } catch { ids = []; }
+  const seen = new Set();
+  const out = [];
+  for (const id of ids) {
+    const category = catalogLaunched ? getCategoryById(resolveServiceId(id)) : null;
+    const href = serviceHref(id, catalogLaunched);
+    const label = category ? category.title : publicServiceLabel(id);
+    if (seen.has(href)) continue;
+    seen.add(href);
+    out.push({ href, label });
+  }
+  return out;
+}
+
+export function renderProjectDetailPage({ project, pairs, gallery, isPreview = false, catalogLaunched = false, settings = null }) {
+  const services = projectServiceLinks(project, catalogLaunched);
+  const clientNote =
+    project.naming_decision === 'named' && project.client_name_internal
+      ? `Client: ${escapeHtml(project.client_name_internal)}`
+      : 'Client identity anonymized per project disclosure settings.';
+  const story = [
+    ['The challenge', project.challenge],
+    ['Agreed scope', project.agreed_scope],
+    ['Work completed', project.completed_work],
+    ['Verified result', project.verified_result],
+  ].filter(([, v]) => String(v || '').trim());
+  const facts = [
+    ['Property type', project.property_type],
+    ['Location', project.city_region],
+    ['Completed', project.completion_date],
+    ['Delivery role', project.delivery_role],
+    ['Self-performed', project.self_performed_notes],
+    ['Coordinated specialists', project.coordinated_notes],
+    ['Operating constraints', project.operating_constraints],
+  ].filter(([, v]) => String(v || '').trim());
+  const hasCover = project.cover_derivative_key || (isPreview && project.cover_asset_id);
 
   return `
-  <section class="section" data-project-id="${escapeHtml(project.project_id)}">
+  <section class="section project-detail" data-project-id="${escapeHtml(project.project_id)}">
     <div class="container">
       ${renderBreadcrumbs([
         { label: 'Home', href: '/' },
-        { label: 'Projects', href: '/projects/' },
+        { label: 'Completed Projects', href: '/projects/' },
         { label: project.title, href: `/projects/${project.slug}/` },
       ])}
-      <span class="eyebrow">${escapeHtml(project.property_type)} &middot; ${escapeHtml(project.city_region)} &middot; Completed ${escapeHtml(project.completion_date || 'Verified')}</span>
-      <h1>${escapeHtml(project.title)}</h1>
-      <p class="muted">${project.naming_decision === 'named' && project.client_name_internal ? `Client: ${escapeHtml(project.client_name_internal)}` : 'Client identity anonymized per project disclosure settings.'}</p>
+      <header class="project-detail__header">
+        <span class="eyebrow">Completed Project</span>
+        <h1>${escapeHtml(project.title)}</h1>
+        <ul class="project-detail__meta" role="list">
+          ${project.property_type ? `<li>${escapeHtml(project.property_type)}</li>` : ''}
+          ${project.city_region ? `<li>${escapeHtml(project.city_region)}</li>` : ''}
+          <li>Completed ${escapeHtml(project.completion_date || 'Verified')}</li>
+        </ul>
+        <p class="project-detail__client">${clientNote}</p>
+      </header>
 
-      ${
-        project.cover_derivative_key || (isPreview && project.cover_asset_id)
-          ? renderProjectCoverMedia(project, {
-              variant: 'hero',
-              loading: 'eager',
-              previewAssetId: isPreview && project.cover_asset_id ? project.cover_asset_id : null,
-            })
-          : ''
-      }
-
-      <div class="grid-2" style="margin-top:1.75rem;">
-        <div class="panel">
-          <h2>Scope &amp; Delivery</h2>
-          <p><strong>Challenge:</strong> ${escapeHtml(project.challenge)}</p>
-          <p><strong>Agreed Scope:</strong> ${escapeHtml(project.agreed_scope)}</p>
-          <p><strong>Delivery Role:</strong> ${escapeHtml(project.delivery_role)}</p>
-          <p><strong>Self-Performed Elements:</strong> ${escapeHtml(project.self_performed_notes)}</p>
-          <p><strong>Coordinated Specialists:</strong> ${escapeHtml(project.coordinated_notes)}</p>
-        </div>
-        <div class="panel panel--light">
-          <h2>Execution &amp; Verified Outcome</h2>
-          <p><strong>Operating Constraints:</strong> ${escapeHtml(project.operating_constraints)}</p>
-          <p><strong>Completed Work:</strong> ${escapeHtml(project.completed_work)}</p>
-          <p><strong>Verified Result:</strong> ${escapeHtml(project.verified_result)}</p>
+      <div class="project-detail__layout">
+        <div class="project-detail__main">
           ${
-            related.length > 0
-              ? `<p><strong>Related Services:</strong> ${related
-                  .map((s) => `<a href="${escapeHtml(serviceHref(s, catalogLaunched))}">${escapeHtml(publicServiceLabel(s))}</a>`)
-                  .join(', ')}</p>`
+            hasCover
+              ? renderProjectCoverMedia(project, {
+                  variant: 'hero',
+                  loading: 'eager',
+                  previewAssetId: isPreview && project.cover_asset_id ? project.cover_asset_id : null,
+                })
               : ''
           }
-          <a href="/request-proposal/" class="btn btn--primary" style="margin-top:0.5rem;">Discuss a similar scope</a>
+
+          ${
+            story.length
+              ? `<section class="project-story" aria-labelledby="story-heading">
+                  <h2 id="story-heading">Project overview</h2>
+                  <div class="project-story__grid">
+                    ${story
+                      .map(
+                        ([label, value], i) => `<div class="project-story__item">
+                        <span class="project-story__step" aria-hidden="true">${i + 1}</span>
+                        <h3>${label}</h3>
+                        <p>${escapeHtml(value)}</p>
+                      </div>`
+                      )
+                      .join('')}
+                  </div>
+                </section>`
+              : ''
+          }
+
+          ${
+            pairs.length > 0
+              ? `<section class="project-section" aria-labelledby="ba-heading">
+                  <h2 id="ba-heading">Before &amp; After Documentation</h2>
+                  <p class="muted">Labeled static comparisons are shown side-by-side on wider screens and stacked Before then After on mobile.</p>
+                  ${pairs.map((pair, idx) => renderBeforeAfterPair(pair, idx, isPreview)).join('')}
+                </section>`
+              : ''
+          }
+
+          ${
+            gallery.length > 0
+              ? `<section class="project-section" aria-labelledby="gallery-heading">
+                  <h2 id="gallery-heading">Project Gallery</h2>
+                  <div class="project-gallery">
+                    ${gallery
+                      .map((g) => {
+                        const src = isPreview ? `/admin/api/media/preview/${g.asset_id}` : `/media/${g.public_derivative_key}`;
+                        return `<figure class="ba-figure">
+                          <div class="gallery-media">${renderResponsivePicture({
+                            src,
+                            variantsJson: isPreview ? null : g.variants_json,
+                            alt: g.alt_text || project.title,
+                            width: g.width || 800,
+                            height: g.height || 600,
+                            focalX: g.focal_x ?? 50,
+                            focalY: g.focal_y ?? 50,
+                          })}${isRepresentativeCredit(g.credit) ? '<span class="project-cover__label">Representative image</span>' : ''}</div>
+                          ${g.caption ? `<figcaption>${escapeHtml(g.caption)}</figcaption>` : ''}
+                        </figure>`;
+                      })
+                      .join('')}
+                  </div>
+                </section>`
+              : ''
+          }
         </div>
+
+        <aside class="project-facts" aria-labelledby="facts-heading">
+          <h2 id="facts-heading">Project facts</h2>
+          <dl class="project-facts__list">
+            ${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${escapeHtml(v)}</dd></div>`).join('')}
+          </dl>
+          ${
+            services.length
+              ? `<p class="project-facts__label">Related services</p>
+                <ul class="project-facts__services" role="list">${services.map((sv) => `<li><a href="${escapeHtml(sv.href)}">${escapeHtml(sv.label)}</a></li>`).join('')}</ul>`
+              : ''
+          }
+          <div class="project-facts__actions">
+            <a href="/request-proposal/" class="btn btn--primary">Discuss a similar scope</a>
+            ${settings ? `<a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary" data-track="phone_click">${PHONE_ICON} Call ${escapeHtml(settings.phone_display)}</a>` : ''}
+          </div>
+        </aside>
       </div>
 
-      ${
-        pairs.length > 0
-          ? `<section style="margin-top:2.5rem;" aria-labelledby="ba-heading">
-              <h2 id="ba-heading">Before &amp; After Documentation</h2>
-              <p class="muted">Labeled static comparisons are shown side-by-side on wider screens and stacked Before then After on mobile.</p>
-              ${pairs.map((pair, idx) => renderBeforeAfterPair(pair, idx, isPreview)).join('')}
-            </section>`
-          : ''
-      }
-
-      ${
-        gallery.length > 0
-          ? `<section style="margin-top:2.5rem;" aria-labelledby="gallery-heading">
-              <h2 id="gallery-heading">Project Gallery</h2>
-              <div class="grid-3">
-                ${gallery
-                  .map((g) => {
-                    const src = isPreview ? `/admin/api/media/preview/${g.asset_id}` : `/media/${g.public_derivative_key}`;
-                    return `<figure class="ba-figure">
-                      <div class="gallery-media">${renderResponsivePicture({
-                        src,
-                        variantsJson: isPreview ? null : g.variants_json,
-                        alt: g.alt_text || project.title,
-                        width: g.width || 800,
-                        height: g.height || 600,
-                        focalX: g.focal_x ?? 50,
-                        focalY: g.focal_y ?? 50,
-                      })}${isRepresentativeCredit(g.credit) ? '<span class="project-cover__label">Representative image</span>' : ''}</div>
-                      ${g.caption ? `<figcaption>${escapeHtml(g.caption)}</figcaption>` : ''}
-                    </figure>`;
-                  })
-                  .join('')}
-              </div>
-            </section>`
-          : ''
-      }
+      <p class="project-detail__back"><a href="/projects/">&larr; All completed projects</a></p>
     </div>
   </section>`;
 }
@@ -1503,7 +1562,9 @@ export function renderAboutPage({ settings }) {
         </div>
       </div>
     </div>
-  </section>`;
+  </section>
+
+  ${settings ? renderQuoteCallBand(settings) : ''}`;
 }
 
 export function renderCredentialsPage({ settings }) {

@@ -199,3 +199,54 @@ Fix for a local or dev database only (never production):
 - **Not deployed:** this branch is not merged and not deployed.
 - **Production changes:** none. The audit and the database checks were read-only.
 - **Before UAT:** deploy a staging preview, run the same browser checks against it, then request approval to release.
+
+## 8. UI refinements and final PRD review (2026-12-28)
+
+### UI work on this branch
+
+- **Home:** the search box is the focal point, with a search icon and popular searches. The urgent-call card shows office hours. About Us has three facts already stated on the site. Service cards have icons and "View Details". The page ends with a Request a Quote and Call band.
+- **Services:** a "Jump to" category bar, category icons, "View Details", and a Call button.
+- **Service pages:**
+  - A Call button sits under Request a Quote in the sidebar.
+  - The 14-link list is replaced by three related services, drawn only from existing catalog categories (`RELATED_SERVICE_IDS`).
+- **Completed projects:**
+  - **Project cards:** cover image, service tags and "View project".
+  - **Before-and-after badge:** shown only when approved before-and-after photo pairs exist.
+  - **Detail page:** header facts, a four-step project overview (challenge, scope, work completed, result), a facts sidebar with quote and call actions, before-and-after photos, then the gallery.
+  - **Service names:** catalog names without numbers, with duplicate legacy ids merged.
+- **Smart Search:** matching words highlighted, result cards with icons, a loading spinner, popular searches when nothing matches, and a prominent urgent notice.
+- **Consistency:**
+  - Breadcrumbs line up with page content.
+  - Card and panel corners match.
+  - Panel headings are smaller.
+  - Footer type is calmer.
+  - Card grids use two columns on tablets (760–979px).
+- **Forms:** a spinner on the submit button, three compact step indicators on mobile, and full-width buttons on mobile.
+
+### Form submission check (test-only data)
+
+The quote and existing-client service forms were tested in a real browser at 1440px and 375px. The test used a temporary SQLite database, deleted afterwards. Neon and S3 were switched off and outside delivery was disabled. All submitted data was clearly labelled as a test. The check confirmed:
+
+- the service is preselected from search links
+- every field has a label
+- empty submissions show the error summary and field messages
+- each step advances once valid
+- the submit button shows a loading state
+- the thank-you page shows a reference number
+- each submission is stored once, in the temporary database only
+- there are no JavaScript errors
+
+Result: 28 of 28 checks passed.
+
+### PRD v1.0 review
+
+| PRD item | Status |
+| --- | --- |
+| 4.1 Smart Search hero, concise About, popular services, View All Services, Completed Projects nav, dropdown hover fix, no duplicates, no numbers | Done |
+| 4.2 Smart Search: context-aware, PRD examples, catalog only, quote and call, unavailable services, broad and specific, urgent | Done (no paid AI) |
+| 4.3 AI chatbot | Phase 2: needs pricing approval |
+| 4.4 Full catalog; Completed Projects shows real work only, with before-and-after support | Catalog done; before-and-after supported. Real projects need client content (see [PRD_V1_CLIENT_CONTENT.md](PRD_V1_CLIENT_CONTENT.md)). |
+| 4.5 Remove incorrect information, fix capitalization, keep the design | Done in code. Production CMS text still needs editing (see [PRD_V1_CMS_CHANGES.md](PRD_V1_CMS_CHANGES.md)). |
+| 4.5 Official logo; conversion-focused copy | Waiting on client content |
+| 6 No paid or unapproved features | Followed |
+| Release | Not merged or deployed; waiting on approval |

@@ -600,6 +600,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
           filterProperty,
           availableServices,
           availableProperties,
+          catalogLaunched,
         }),
       })
     );
@@ -648,7 +649,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
           title: project.meta_title || `${project.title} | Service Maintenance`,
           metaDescription: project.meta_description || project.agreed_scope,
           canonicalPath: `/projects/${project.slug}/`,
-          bodyHtml: Pages.renderProjectDetailPage({ project, pairs, gallery, catalogLaunched }),
+          bodyHtml: Pages.renderProjectDetailPage({ project, pairs, gallery, catalogLaunched, settings }),
         })
       );
       return true;

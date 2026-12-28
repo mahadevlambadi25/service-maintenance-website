@@ -66,7 +66,11 @@ function sendHtml(res, statusCode, html, headers = {}) {
 async function getApprovedProjectsList(db, { service = '', property = '', matchEquivalent = false } = {}) {
   let rows = await db
     .prepare(
-      `SELECT p.*, m.public_derivative_key as cover_derivative_key, m.variants_json as cover_variants_json, m.alt_text as cover_alt, m.focal_x as cover_focal_x, m.focal_y as cover_focal_y, m.credit as cover_credit
+      `SELECT p.*, m.public_derivative_key as cover_derivative_key, m.variants_json as cover_variants_json, m.alt_text as cover_alt, m.focal_x as cover_focal_x, m.focal_y as cover_focal_y, m.credit as cover_credit,
+              (SELECT COUNT(*) FROM project_before_after_pairs bp
+                 JOIN media_assets ba ON ba.asset_id = bp.before_asset_id AND ba.rights_status = 'approved'
+                 JOIN media_assets aa ON aa.asset_id = bp.after_asset_id AND aa.rights_status = 'approved'
+               WHERE bp.project_id = p.project_id) AS ba_pair_count
        FROM projects p
        LEFT JOIN media_assets m ON m.asset_id = p.cover_asset_id AND m.rights_status = 'approved' AND m.is_public_published = 1
        WHERE p.editorial_state = 'Approved' AND p.activation_state = 'Live' AND p.is_private_test = 0
@@ -365,7 +369,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
           metaDescription: rev.meta_description,
           canonicalPath: page.slug,
           extraJsonLd: [buildJsonLdBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'Services', href: '/services/' }])],
-          bodyHtml: Pages.renderServiceOverviewPage({ buildingEngineerLive, catalogLaunched }),
+          bodyHtml: Pages.renderServiceOverviewPage({ buildingEngineerLive, catalogLaunched, settings }),
         });
         sendHtml(res, 200, html);
         return true;

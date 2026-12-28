@@ -167,4 +167,21 @@ test('SMART SEARCH routes, home page and navigation (PRD v1.0 §4.1–4.2)', asy
     const page = await text(`/search/?q=${encodeURIComponent('"><img src=x onerror=alert(1)>')}`);
     assert.equal(page.includes('<img src=x'), false);
   });
+
+  await t.test('UI: highlighted matches, no-match suggestions, related services, quote + call actions', async () => {
+    const roof = await (await fetch(`${base}/api/search?q=roof%20cleaning`)).json();
+    assert.match(roof.html, /<mark>cleaning<\/mark>/i, 'matching words are highlighted');
+    assert.match(roof.html, /View Details/);
+    const amp = await (await fetch(`${base}/api/search?q=amp`)).json();
+    assert.equal(/&<mark>|<mark>amp;/.test(amp.html), false, 'highlighting never breaks HTML entities');
+    const none = await (await fetch(`${base}/api/search?q=dog%20grooming`)).json();
+    assert.ok(none.html.includes('data-search-suggestion="AC not working"'), 'no-match answer suggests searches');
+    const hvac = await text('/services/hvac-mechanical/');
+    assert.ok(hvac.includes('Often requested together') && hvac.includes('/services/electrical-lighting/'), 'related services');
+    assert.ok(hvac.includes('service-aside__call') && hvac.includes('href="tel:'), 'service sidebar has a Call button');
+    const home = await text('/');
+    assert.ok(home.includes('quote-call-band') && home.includes('Request a Quote'), 'home closes with quote + call');
+    const services = await text('/services/');
+    assert.ok(services.includes('catalog-jump') && (services.match(/View Details/g) || []).length >= 15, 'catalog: jump bar + View Details');
+  });
 });

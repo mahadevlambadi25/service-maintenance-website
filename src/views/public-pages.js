@@ -13,10 +13,32 @@ import {
   PROPERTY_TYPE_OPTIONS,
   FEATURED_SERVICE_IDS,
   getCategoryById,
+  publicServiceLabel,
+  relatedServiceCategories,
   resolveServiceId,
   serviceLabel,
 } from '../content/service-catalog.js';
 import { renderSmartSearchBox } from './search-views.js';
+
+const PHONE_ICON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z"/></svg>';
+
+/** Compact closing call-to-action band: Request a Quote + Call (business hours from settings). */
+function renderQuoteCallBand(settings, { heading = 'Tell us what your property needs' } = {}) {
+  return `<section class="section quote-call-band-section" aria-labelledby="quote-call-title">
+    <div class="container">
+      <div class="quote-call-band">
+        <div>
+          <h2 id="quote-call-title">${escapeHtml(heading)}</h2>
+          <p>Request a quote online, or call our team ${settings.hours_display ? `(${escapeHtml(settings.hours_display)})` : ''}.</p>
+        </div>
+        <div class="quote-call-band__actions">
+          <a href="/request-proposal/" class="btn btn--primary btn--lg">Request a Quote</a>
+          <a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary btn--lg" data-track="phone_click">${PHONE_ICON} Call ${escapeHtml(settings.phone_display)}</a>
+        </div>
+      </div>
+    </div>
+  </section>`;
+}
 
 /** Service options shown in public quote selectors: catalog after launch, pre-catalog before. */
 export function publicServiceOptions(catalogLaunched) {
@@ -38,7 +60,7 @@ export function serviceHref(id, catalogLaunched) {
   return legacyFamily ? legacyFamily.route : '/services/';
 }
 import { escapeHtml, sanitizeRichHtml, formatPublicAddress } from '../lib/sanitize.js';
-import { renderBeforeAfterPair, renderBreadcrumbs, renderFaqAccordion, isRepresentativeCredit, renderProjectCoverMedia, renderResponsivePicture, renderStaticPhoto, renderSeasonalFeatureSlot } from './components.js';
+import { renderBeforeAfterPair, renderBreadcrumbs, renderFaqAccordion, isRepresentativeCredit, renderProjectCoverMedia, renderResponsivePicture, renderStaticPhoto, renderSeasonalFeatureSlot, serviceIcon } from './components.js';
 
 // Home "Our Services" block after Master Service Catalog launch.
 function renderCatalogHomeServices() {
@@ -145,9 +167,13 @@ function renderSearchHomePage({ settings, seasonalFeature }) {
       </div>
 
       <aside class="hero-scope-card hero-urgent-card" aria-labelledby="urgent-title">
-        <h2 id="urgent-title">Urgent property issue?</h2>
+        <div class="hero-urgent-card__head">
+          <span class="hero-urgent-card__icon" aria-hidden="true">${PHONE_ICON}</span>
+          <h2 id="urgent-title">Urgent property issue?</h2>
+        </div>
         <p>No forms needed. Call our team now and tell us what is happening at your property.</p>
-        <a href="tel:${tel}" class="btn btn--primary hero-urgent-card__call" data-track="phone_click">Call ${phone}</a>
+        <a href="tel:${tel}" class="btn btn--primary hero-urgent-card__call" data-track="phone_click">${PHONE_ICON} Call ${phone}</a>
+        ${settings.hours_display ? `<p class="hero-urgent-card__hours">Office hours: ${escapeHtml(settings.hours_display)}</p>` : ''}
         <p class="hero-urgent-card__more"><a href="/request-proposal/">Request a quote</a> &middot; <a href="/request-service/">Existing client service request</a></p>
       </aside>
     </div>
@@ -158,6 +184,11 @@ function renderSearchHomePage({ settings, seasonalFeature }) {
       <div>
         <span class="eyebrow">About Us</span>
         <h2 id="about-title">${escapeHtml(CLOSING_STATEMENT.heading)}</h2>
+        <dl class="about-facts">
+          <div><dt>Since 1992</dt><dd>Commercial property services</dd></div>
+          <div><dt>Licensed</dt><dd>Arizona ROC licensed general contractor</dd></div>
+          <div><dt>Tempe, AZ</dt><dd>Serving Greater Phoenix</dd></div>
+        </dl>
       </div>
       <div>
         <p class="section-header__lead" style="margin-top:0;">${escapeHtml(COMPANY_INTRO)}</p>
@@ -184,10 +215,11 @@ function renderSearchHomePage({ settings, seasonalFeature }) {
         ${featured
           .map(
             (c) => `<article class="service-card">
+          ${serviceIcon(c.id)}
           <h3><a href="${escapeHtml(c.slug)}">${escapeHtml(c.title)}</a></h3>
           <p>${escapeHtml(c.summary)}</p>
           <div class="featured-services__actions">
-            <a href="${escapeHtml(c.slug)}" class="service-card__link">View service &rarr;</a>
+            <a href="${escapeHtml(c.slug)}" class="service-card__link">View Details &rarr;</a>
             <a href="/request-proposal/?service=${escapeHtml(c.id)}" class="btn btn--secondary btn--compact">Request a Quote</a>
           </div>
         </article>`
@@ -196,6 +228,8 @@ function renderSearchHomePage({ settings, seasonalFeature }) {
       </div>
     </div>
   </section>
+
+  ${renderQuoteCallBand(settings, { heading: 'Need help with your property?' })}
   `;
 }
 
@@ -690,7 +724,7 @@ function renderLegacyServiceOverviewPage({ buildingEngineerLive }) {
   </section>`;
 }
 
-export function renderServiceOverviewPage({ buildingEngineerLive = false, catalogLaunched = false } = {}) {
+export function renderServiceOverviewPage({ buildingEngineerLive = false, catalogLaunched = false, settings = null } = {}) {
   if (!catalogLaunched) return renderLegacyServiceOverviewPage({ buildingEngineerLive });
   const serviceFaqs = [
     {
@@ -721,20 +755,27 @@ export function renderServiceOverviewPage({ buildingEngineerLive = false, catalo
         <p class="section-header__lead">${escapeHtml(COMPANY_INTRO)}</p>
         <div class="hero__actions" style="margin-top:1rem;">
           <a href="/request-proposal/" class="btn btn--primary">Request a Quote</a>
+          ${settings ? `<a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary" data-track="phone_click">${PHONE_ICON} Call ${escapeHtml(settings.phone_display)}</a>` : ''}
           <a href="#recurring-programs" class="btn btn--secondary">Recurring Service Programs</a>
         </div>
       </div>
 
+      <nav class="catalog-jump" aria-label="Jump to a service category">
+        <span class="catalog-jump__label">Jump to:</span>
+        <ul class="catalog-jump__list" role="list">${SERVICE_CATEGORIES.map((c) => `<li><a href="#cat-${escapeHtml(c.num)}">${escapeHtml(c.shortTitle)}</a></li>`).join('')}</ul>
+      </nav>
+
       <div class="catalog-grid">
         ${SERVICE_CATEGORIES.map(
           (c) => `<article class="catalog-card" id="cat-${escapeHtml(c.num)}">
+            ${serviceIcon(c.id)}
             <h2 class="catalog-card__title"><a href="${escapeHtml(c.slug)}">${escapeHtml(c.title)}</a></h2>
             <p>${escapeHtml(c.summary)}</p>
             <ul class="catalog-card__subs" role="list">
               ${c.sections.map((sec) => `<li>${escapeHtml(sec.heading)}</li>`).join('')}
             </ul>
             <div class="catalog-card__actions">
-              <a href="${escapeHtml(c.slug)}" class="service-card__link">View services &rarr;</a>
+              <a href="${escapeHtml(c.slug)}" class="service-card__link">View Details &rarr;</a>
               <a href="/request-proposal/?service=${escapeHtml(c.id)}" class="btn btn--secondary btn--compact">Request a Quote</a>
             </div>
           </article>`
@@ -854,6 +895,7 @@ export function renderServiceDetailPage({ page, rev, contextualCampaign, related
           <h2>Tell us what your property needs</h2>
           <p>Share the property location and the work required. One-time and recurring service are both available.</p>
           <a href="${escapeHtml(quoteRoute)}" class="btn btn--primary" style="width:100%;justify-content:center;">Request a Quote</a>
+          <a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary service-aside__call" style="width:100%;justify-content:center;" data-track="phone_click">${PHONE_ICON} Call ${escapeHtml(settings.phone_display)}</a>
           <hr style="border:none;border-top:1px solid rgba(36,37,31,0.18);margin:1.25rem 0;">
           ${
             category
@@ -917,8 +959,28 @@ export function renderServiceDetailPage({ page, rev, contextualCampaign, related
     catalogLaunched
       ? `<section class="section" aria-labelledby="other-services-title">
           <div class="container">
-            <h2 id="other-services-title">Other services</h2>
-            ${renderCategoryLinkGrid({ excludeId: category ? category.id : '' })}
+            <div class="section-head-row">
+              <div>
+                <span class="eyebrow">Related Services</span>
+                <h2 id="other-services-title">Often requested together</h2>
+              </div>
+              <a href="/services/" class="btn btn--secondary">View All Services &rarr;</a>
+            </div>
+            <div class="grid-3 related-services">
+              ${relatedServiceCategories(category ? category.id : '')
+                .map(
+                  (c) => `<article class="service-card">
+                ${serviceIcon(c.id)}
+                <h3><a href="${escapeHtml(c.slug)}">${escapeHtml(c.title)}</a></h3>
+                <p>${escapeHtml(c.summary)}</p>
+                <div class="featured-services__actions">
+                  <a href="${escapeHtml(c.slug)}" class="service-card__link">View Details &rarr;</a>
+                  <a href="/request-proposal/?service=${escapeHtml(c.id)}" class="btn btn--secondary btn--compact">Request a Quote</a>
+                </div>
+              </article>`
+                )
+                .join('')}
+            </div>
           </div>
         </section>
 
@@ -1279,13 +1341,27 @@ export function renderProjectsArchivePage({ projects, filterService, filterPrope
           : `<div class="grid-3" style="margin-top:1.75rem;">
               ${projects
                 .map(
-                  (p) => `<article class="panel project-card">
-                    ${renderProjectCoverMedia(p)}
-                    <span class="eyebrow">${escapeHtml(p.property_type)} &middot; ${escapeHtml(p.city_region)}</span>
-                    <h2><a href="/projects/${escapeHtml(p.slug)}/">${escapeHtml(p.title)}</a></h2>
-                    <p style="font-size:0.94rem;">${escapeHtml(p.agreed_scope)}</p>
-                    <p class="muted" style="font-size:0.85rem;margin-bottom:0;">Completed: ${escapeHtml(p.completion_date || 'Documented')}</p>
-                  </article>`
+                  (p) => {
+                    let services = [];
+                    try { services = JSON.parse(p.related_services_json || '[]'); } catch { services = []; }
+                    const baCount = Number(p.ba_pair_count || 0);
+                    return `<article class="project-card">
+                    <div class="project-card__media">
+                      ${renderProjectCoverMedia(p)}
+                      ${baCount > 0 ? `<span class="project-card__badge">Before &amp; after photos</span>` : ''}
+                    </div>
+                    <div class="project-card__body">
+                      <p class="project-card__meta">${escapeHtml(p.property_type)} &middot; ${escapeHtml(p.city_region)}</p>
+                      <h2 class="project-card__title"><a href="/projects/${escapeHtml(p.slug)}/">${escapeHtml(p.title)}</a></h2>
+                      <p class="project-card__scope">${escapeHtml(p.agreed_scope)}</p>
+                      ${services.length ? `<ul class="project-card__tags" role="list">${[...new Set(services.map((sid) => publicServiceLabel(sid)))].slice(0, 3).map((l) => `<li>${escapeHtml(l)}</li>`).join('')}</ul>` : ''}
+                      <div class="project-card__foot">
+                        <span>Completed ${escapeHtml(p.completion_date || 'Documented')}</span>
+                        <a href="/projects/${escapeHtml(p.slug)}/" class="service-card__link" aria-label="View project: ${escapeHtml(p.title)}">View project &rarr;</a>
+                      </div>
+                    </div>
+                  </article>`;
+                  }
                 )
                 .join('')}
             </div>`
@@ -1337,7 +1413,7 @@ export function renderProjectDetailPage({ project, pairs, gallery, isPreview = f
           ${
             related.length > 0
               ? `<p><strong>Related Services:</strong> ${related
-                  .map((s) => `<a href="${escapeHtml(serviceHref(s, catalogLaunched))}">${escapeHtml(serviceLabel(s))}</a>`)
+                  .map((s) => `<a href="${escapeHtml(serviceHref(s, catalogLaunched))}">${escapeHtml(publicServiceLabel(s))}</a>`)
                   .join(', ')}</p>`
               : ''
           }

@@ -300,7 +300,7 @@ export function renderPublicLayout({
               <span class="footer-sub">Commercial Property Care</span>
             </div>
           </div>
-          <p>${escapeHtml(settings.trading_name)} is the trading name of <strong>${escapeHtml(settings.legal_entity)}</strong>. ${
+          <p class="footer-about">${escapeHtml(settings.trading_name)} is the trading name of <strong>${escapeHtml(settings.legal_entity)}</strong>. ${
             catalogLaunched
               ? 'Commercial property maintenance, repair and improvement services: recurring maintenance, one-time repairs, preventative maintenance and commercial improvement projects.'
               : 'Commercial recurring care, repairs, and tenant improvements across Greater Phoenix.'

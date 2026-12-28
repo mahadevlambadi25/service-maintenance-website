@@ -574,7 +574,9 @@
       if (submitBtn) {
         submitBtn.disabled = true;
         submitBtn.dataset.origText = submitBtn.textContent;
-        submitBtn.textContent = 'Submitting...';
+        submitBtn.textContent = 'Submitting…';
+        submitBtn.classList.add('btn--loading');
+        submitBtn.setAttribute('aria-busy', 'true');
       }
 
       try {
@@ -703,6 +705,8 @@
         if (submitBtn) {
           submitBtn.disabled = false;
           submitBtn.textContent = submitBtn.dataset.origText || 'Submit';
+          submitBtn.classList.remove('btn--loading');
+          submitBtn.removeAttribute('aria-busy');
         }
       }
     });
@@ -724,6 +728,7 @@
       if (!q) {
         out.innerHTML = '';
         out.removeAttribute('aria-busy');
+        box.classList.remove('is-loading');
         lastQuery = '';
         return;
       }
@@ -731,7 +736,8 @@
       lastQuery = q;
       const mine = ++seq;
       out.setAttribute('aria-busy', 'true');
-      if (!out.innerHTML) out.innerHTML = '<p class="search-results__status">Searching&hellip;</p>';
+      box.classList.add('is-loading');
+      if (!out.innerHTML) out.innerHTML = '<p class="search-results__status"><span class="spinner" aria-hidden="true"></span>Searching our services&hellip;</p>';
       try {
         const res = await fetch('/api/search?q=' + encodeURIComponent(q), { headers: { Accept: 'application/json' } });
         const data = await res.json().catch(() => ({}));
@@ -746,7 +752,7 @@
         }
         out.innerHTML = '<p class="search-results__status">' + (err && err.message ? err.message.replace(/[<>&]/g, '') : 'Search is unavailable right now.') + ' <a href="/search/?q=' + encodeURIComponent(q) + '">Open search results</a></p>';
       } finally {
-        if (mine === seq) out.removeAttribute('aria-busy');
+        if (mine === seq) { out.removeAttribute('aria-busy'); box.classList.remove('is-loading'); }
       }
     };
 
@@ -762,15 +768,15 @@
       if (q.length < 3) return;
       timer = setTimeout(() => run(q), 350);
     });
-    for (const chip of box.querySelectorAll('[data-search-suggestion]')) {
-      chip.addEventListener('click', (e) => {
-        e.preventDefault();
-        input.value = chip.dataset.searchSuggestion || chip.textContent;
-        clearTimeout(timer);
-        run(input.value, { fromSubmit: true });
-        input.focus();
-      });
-    }
+    box.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-search-suggestion]');
+      if (!chip || !box.contains(chip)) return;
+      e.preventDefault();
+      input.value = chip.dataset.searchSuggestion || chip.textContent;
+      clearTimeout(timer);
+      run(input.value, { fromSubmit: true });
+      input.focus();
+    });
   }
 
 })();

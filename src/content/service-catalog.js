@@ -722,6 +722,37 @@ export function publicServiceLabel(id) {
   return serviceLabel(id).replace(/^\d{2}\s+/, '');
 }
 
+/** "Related services" shown on each catalog service page: three adjacent trades a property
+ * manager commonly needs alongside that service. Only existing catalog categories are referenced
+ * (no new service claims). Unknown ids fall back to the next categories in catalog order. */
+export const RELATED_SERVICE_IDS = {
+  'cleaning-day-porter': ['pressure-washing', 'parking-lot-garage', 'bulk-trash-restoration-emergency'],
+  'pressure-washing': ['cleaning-day-porter', 'parking-lot-garage', 'roofing-waterproofing'],
+  'parking-lot-garage': ['asphalt-concrete-masonry', 'pressure-washing', 'electrical-lighting'],
+  'property-maintenance-engineering': ['hvac-mechanical', 'electrical-lighting', 'plumbing-sewer-drainage'],
+  'asphalt-concrete-masonry': ['parking-lot-garage', 'welding-fencing-structures', 'construction-tenant-improvements'],
+  'electrical-lighting': ['hvac-mechanical', 'property-maintenance-engineering', 'doors-windows-security-it'],
+  'plumbing-sewer-drainage': ['hvac-mechanical', 'property-maintenance-engineering', 'bulk-trash-restoration-emergency'],
+  'hvac-mechanical': ['electrical-lighting', 'plumbing-sewer-drainage', 'property-maintenance-engineering'],
+  'roofing-waterproofing': ['painting-drywall-flooring', 'pressure-washing', 'bulk-trash-restoration-emergency'],
+  'painting-drywall-flooring': ['construction-tenant-improvements', 'roofing-waterproofing', 'property-maintenance-engineering'],
+  'doors-windows-security-it': ['welding-fencing-structures', 'electrical-lighting', 'property-maintenance-engineering'],
+  'welding-fencing-structures': ['doors-windows-security-it', 'asphalt-concrete-masonry', 'parking-lot-garage'],
+  'construction-tenant-improvements': ['painting-drywall-flooring', 'electrical-lighting', 'plumbing-sewer-drainage'],
+  'fire-safety-pest-specialty': ['property-maintenance-engineering', 'doors-windows-security-it', 'electrical-lighting'],
+  'bulk-trash-restoration-emergency': ['roofing-waterproofing', 'plumbing-sewer-drainage', 'cleaning-day-porter'],
+};
+
+export function relatedServiceCategories(id, count = 3) {
+  const picked = (RELATED_SERVICE_IDS[id] || []).map((rid) => SERVICE_CATEGORIES.find((c) => c.id === rid)).filter(Boolean);
+  const idx = SERVICE_CATEGORIES.findIndex((c) => c.id === id);
+  for (let i = 1; picked.length < count && i < SERVICE_CATEGORIES.length; i++) {
+    const c = SERVICE_CATEGORIES[(Math.max(idx, 0) + i) % SERVICE_CATEGORIES.length];
+    if (c.id !== id && !picked.includes(c)) picked.push(c);
+  }
+  return picked.slice(0, count);
+}
+
 /** Featured services on the home page (PRD v1.0 §4.1). These cover the PRD's example needs:
  * cleaning, HVAC/AC, plumbing, roof cleaning and carports, plus pressure washing. */
 export const FEATURED_SERVICE_IDS = [

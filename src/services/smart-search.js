@@ -100,6 +100,15 @@ const tokenize = (text) => normalizeQuery(text).split(' ').filter(Boolean);
 const stems = (text) => tokenize(text).map(stem);
 const containsPhrase = (normText, phrase) => ` ${normText} `.includes(` ${phrase} `);
 
+/** Word stems to highlight in results: the specific words the visitor typed plus the catalog terms of
+ * any everyday-wording concept they used ("AC" -> hvac, cooling, heating). Display only. */
+export function highlightStems(rawQuery) {
+  const norm = normalizeQuery(rawQuery);
+  const out = new Set(tokenize(norm).filter((w) => !STOPWORDS.has(w) && !INTENT_WORDS.has(w)).map(stem).filter((w) => w.length >= 2));
+  for (const c of CONCEPTS) if (c.triggers.some((t) => containsPhrase(norm, normalizeQuery(t)))) for (const t of c.terms) out.add(stem(t));
+  return [...out];
+}
+
 // ---------------------------------------------------------------- index (built once)
 const INDEX = SERVICE_CATEGORIES.map((c) => {
   const items = [];

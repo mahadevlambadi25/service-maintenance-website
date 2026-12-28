@@ -424,6 +424,14 @@ a:hover { color: var(--pc-green-hover); text-decoration-color: currentColor; }
   .primary-nav button { min-height: 44px; }
 }
 
-/* Space between the header and the first content on every public page:
-   about 1cm (~38px) less than the default section spacing (86px -> 48px at 1440px). */
-#main-content > section:first-child { padding-top: clamp(1.5rem, 3.3vw, 3rem); }
+/* Space between the header and the first content on every public page.
+   Target visible gap (header bottom -> first breadcrumb / eyebrow / heading):
+   48px desktop (half an inch), 36px tablet, 24px mobile. Padding is 2px less because
+   the first text line adds ~2px of line spacing above the letters. */
+#main-content > section:first-child { padding-top: 22px; }
+@media (min-width: 600px) { #main-content > section:first-child { padding-top: 34px; } }
+@media (min-width: 960px) { #main-content > section:first-child { padding-top: 46px; } }
+/* The eyebrow label is inline-flex, so as the first item it sat inside a full text line box
+   that added ~10px above it. Block-level flex keeps the same look without that hidden space. */
+#main-content > section:first-child .eyebrow:first-child,
+#main-content > section:first-child .hero--photo__content > .eyebrow:first-child { display: flex; width: fit-content; }

@@ -423,3 +423,7 @@ a:hover { color: var(--pc-green-hover); text-decoration-color: currentColor; }
   .primary-nav a,
   .primary-nav button { min-height: 44px; }
 }
+
+/* Space between the header and the first content on every public page:
+   about 1cm (~38px) less than the default section spacing (86px -> 48px at 1440px). */
+#main-content > section:first-child { padding-top: clamp(1.5rem, 3.3vw, 3rem); }

@@ -251,22 +251,33 @@ Result: 28 of 28 checks passed.
 | 6 No paid or unapproved features | Followed |
 | Release | Not merged or deployed; waiting on approval |
 
-## 9. Colour theme update (2026-12-28)
+## 9. Premium Corporate + Modern Luxury styling (2026-12-28)
 
-The public site now uses a Dark Green + Sky Blue + Warm White theme, replacing the
-burgundy and bronze accents.
+The public site uses a Deep Charcoal Green + Sage + Pure White palette. This replaces
+the earlier burgundy/bronze and the interim sky-blue themes. Layout, sections, content,
+routes, forms, search and data are unchanged (PRD v1.0 section 2.2: the current layout
+is approved; no new design system).
 
-- All theme rules live in `public/css/theme.css`, loaded only by the public layout
-  (`src/views/layout.js`) after `tokens.css` and `main.css`. Admin pages do not load it,
-  so the admin UI is unchanged. Removing that one `<link>` restores the previous look.
-- Palette: Dark Green `#064E3B` (primary buttons, links, footer, CTA band),
-  Sky Blue `#38BDF8` (accent lines, borders, active navigation, highlights),
-  Deep Sky Blue `#0284C7` (icons, focus rings), Light Sky Blue `#E0F2FE` (subtle
-  backgrounds, hover states), page background `#FFFCF5`, cards `#FFFFFF`,
-  text `#17212B` / `#475569`.
-- Sky Blue is never used for readable text (contrast is too low on white). The urgent
-  search notice uses a separate orange alert colour so it still reads as urgent.
-- Layout, content, routes, forms, search and data are unchanged. The logo was not
-  recoloured (waiting on the official client logo).
-- Checks: 130 tests pass (1 skipped), build OK, 92/92 browser checks, 27/27 form checks
-  on a throwaway database, no horizontal overflow on 15 public pages at 768 and 375px.
+- All theme rules are in `public/css/theme.css`, loaded only by the public layout
+  (`src/views/layout.js`) after `tokens.css` and `main.css`. Admin pages do not load
+  it, so admin styling is unchanged. Removing that one `<link>` restores the old look.
+- Brand colours (and their transparencies) only: Deep Charcoal Green `#182A27`
+  (headings, main text, buttons, navigation, home hero, footer, call-to-action band),
+  Sage Green `#789486` (accent lines, borders, icons only, because it is too light
+  for text), Light Sage `#DCE5E1` (subtle section backgrounds, hover states, tags),
+  Pure White `#FFFFFF` (all page backgrounds, cards, fields), Secondary Text `#4F5F58`.
+  Error/alert states keep the existing status colours, so the urgent search notice
+  still stands out.
+- Home hero: the existing licensed building photo under a deep green overlay, with
+  white headline and a white search bar. The urgent Call card sits on top as a white card.
+- Fixes: Completed Projects "Apply filters" now lines up exactly with the dropdowns
+  (54px). Project service tags wrap cleanly. The Properties tablet "empty block" was a
+  lazy-loaded photo captured too early by the screenshot tool; the image loads
+  correctly (705 x 396 at 768px). Tablet spacing above the portfolio panel was evened out.
+- The cookie bar's inline cream text colour now uses the background token (white here).
+- Not changed: the logo (waiting on the official logo), heading font, business copy.
+  Mixed title-case headings such as "How We Protect Active Commercial Facilities" are
+  CMS/business copy and are left for client review.
+- Checks: 130 tests pass (1 skipped), build OK, 92/92 browser checks, 27/27 form
+  checks on a throwaway SQLite database. 17 public pages at 1440/768/375px: no broken
+  images, no horizontal scrolling, no console errors.

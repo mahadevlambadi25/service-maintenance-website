@@ -379,8 +379,8 @@ export function renderPublicLayout({
     consentState === 'undecided'
       ? `<aside class="consent-bar" id="consent-banner" aria-label="Cookie and analytics preferences">
           <div class="consent-bar__inner">
-            <p style="margin:0;font-size:0.9rem;color:#F4F0E8;">
-              We use strictly necessary storage for security and form reliability. Optional first-party analytics remain off until you choose. <a href="/privacy/" style="color:#F4F0E8;">Privacy policy</a>.
+            <p style="margin:0;font-size:0.9rem;color:var(--color-limestone);">
+              We use strictly necessary storage for security and form reliability. Optional first-party analytics remain off until you choose. <a href="/privacy/" style="color:var(--color-limestone);">Privacy policy</a>.
             </p>
             <div class="consent-bar__actions">
               <button type="button" class="btn btn--ghost-light" data-consent-action="essential_only">Reject Optional</button>

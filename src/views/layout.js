@@ -8,7 +8,7 @@ import { escapeHtml, formatPublicAddress } from '../lib/sanitize.js';
 function computeAssetVersion() {
   try {
     const hash = crypto.createHash('sha1');
-    for (const rel of ['public/css/tokens.css', 'public/css/main.css', 'public/js/app.js']) {
+    for (const rel of ['public/css/tokens.css', 'public/css/main.css', 'public/css/theme.css', 'public/js/app.js']) {
       hash.update(fs.readFileSync(path.join(ROOT_DIR, rel)));
     }
     return hash.digest('hex').slice(0, 10);
@@ -127,6 +127,7 @@ export function renderPublicLayout({
   <link rel="icon" type="image/svg+xml" href="/assets/brand-mark.svg">
   <link rel="stylesheet" href="/css/tokens.css?v=${ASSET_VERSION}">
   <link rel="stylesheet" href="/css/main.css?v=${ASSET_VERSION}">
+  <link rel="stylesheet" href="/css/theme.css?v=${ASSET_VERSION}">
   ${jsonLdBlocks
     .map(
       (obj) =>
@@ -383,7 +384,7 @@ export function renderPublicLayout({
             </p>
             <div class="consent-bar__actions">
               <button type="button" class="btn btn--ghost-light" data-consent-action="essential_only">Reject Optional</button>
-              <button type="button" class="btn btn--secondary" style="background:#E4DCCE;border-color:#E4DCCE;" id="consent-customize-btn">Preferences</button>
+              <button type="button" class="btn btn--secondary" style="background:var(--color-bone);border-color:var(--color-bone);" id="consent-customize-btn">Preferences</button>
               <button type="button" class="btn btn--primary" data-consent-action="analytics_accepted">Accept Analytics</button>
             </div>
           </div>

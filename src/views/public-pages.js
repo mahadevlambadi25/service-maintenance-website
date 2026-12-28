@@ -536,12 +536,12 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
         <div>
           ${
             catalogLaunched
-              ? `<span class="eyebrow" style="color:#E4DCCE;">Single Point of Contact</span>
+              ? `<span class="eyebrow" style="color:var(--color-bone);">Single Point of Contact</span>
           <h2 id="final-cta-title">${escapeHtml(CLOSING_STATEMENT.heading)}</h2>
-          <p style="margin-bottom:0;color:rgba(244,240,232,0.88);">${escapeHtml(CLOSING_STATEMENT.body)}</p>`
-              : `<span class="eyebrow" style="color:#E4DCCE;">Get Started</span>
+          <p style="margin-bottom:0;color:rgba(255,255,255,0.88);">${escapeHtml(CLOSING_STATEMENT.body)}</p>`
+              : `<span class="eyebrow" style="color:var(--color-bone);">Get Started</span>
           <h2 id="final-cta-title">Tell us about your Greater Phoenix property</h2>
-          <p style="margin-bottom:0;color:rgba(244,240,232,0.88);">Share your service need and property location—no automated estimate or minimum project size is required.</p>`
+          <p style="margin-bottom:0;color:rgba(255,255,255,0.88);">Share your service need and property location—no automated estimate or minimum project size is required.</p>`
           }
         </div>
         <form class="cta-banner__form" method="GET" action="/request-proposal/">
@@ -613,9 +613,9 @@ function renderClosingStatement() {
     <div class="container">
       <div class="cta-banner">
         <div>
-          <span class="eyebrow" style="color:#E4DCCE;">Single Point of Contact</span>
+          <span class="eyebrow" style="color:var(--color-bone);">Single Point of Contact</span>
           <h2 id="closing-title">${escapeHtml(CLOSING_STATEMENT.heading)}</h2>
-          <p style="margin-bottom:0;color:rgba(244,240,232,0.88);">${escapeHtml(CLOSING_STATEMENT.body)}</p>
+          <p style="margin-bottom:0;color:rgba(255,255,255,0.88);">${escapeHtml(CLOSING_STATEMENT.body)}</p>
         </div>
         <div class="hero__actions" style="margin-top:0;">
           <a href="/request-proposal/" class="btn btn--secondary" style="background:var(--color-limestone);color:var(--color-carbon);border-color:var(--color-limestone);">Request a Quote &rarr;</a>

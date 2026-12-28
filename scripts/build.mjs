@@ -33,6 +33,7 @@ JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'vercel.json'), 'utf8'));
 const requiredPublicAssets = [
   'public/css/tokens.css',
   'public/css/main.css',
+  'public/css/theme.css',
   'public/css/admin.css',
   'public/js/app.js',
   'public/js/admin.js',

@@ -1,0 +1,260 @@
+/*
+ * Public site theme: Dark Green + Sky Blue + Warm White.
+ * Loaded only by the public layout (src/views/layout.js), after tokens.css and
+ * main.css. Admin pages do not load this file, so the admin UI is unchanged.
+ *
+ *   Primary Dark Green  #064E3B   primary buttons, links, important sections
+ *   Sky Blue            #38BDF8   highlights, icon accents, borders, active nav
+ *   Deep Sky Blue       #0284C7   icons, focus rings (non-text, >= 3:1)
+ *   Light Sky Blue      #E0F2FE   subtle backgrounds and hover states
+ *   Background          #FFFCF5   warm white page background
+ *   Card Background     #FFFFFF
+ *   Main Text           #17212B
+ *   Secondary Text      #475569
+ *
+ * Sky Blue (#38BDF8) is ~2.1:1 on white, so it is never used for readable text.
+ */
+:root {
+  --color-limestone: #FFFCF5;
+  --color-surface-elevated: #FFFFFF;
+  --color-bone: #E0F2FE;
+  --color-carbon: #17212B;
+  --color-oxide: #064E3B;
+  --color-oxide-hover: #043B2D;
+  --color-bronze: #38BDF8;
+  --color-muted-stone: #475569;
+
+  --color-green: #064E3B;
+  --color-green-hover: #043B2D;
+  --color-green-soft: #ECFDF5;
+  --color-sky: #38BDF8;
+  --color-sky-deep: #0284C7;
+  --color-sky-light: #E0F2FE;
+  --color-sky-faint: #F0F9FF;
+
+  --radius: 8px;
+  --radius-lg: 14px;
+
+  --border-subtle: rgba(23, 33, 43, 0.1);
+  --border-medium: rgba(23, 33, 43, 0.18);
+  --border-bronze: rgba(56, 189, 248, 0.55);
+
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 8px 24px rgba(15, 23, 42, 0.06);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.07), 0 18px 40px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 18px 48px rgba(6, 78, 59, 0.18);
+}
+
+/* ---------- Base ---------- */
+body { background-color: #FFFCF5; color: #17212B; }
+a { text-decoration-color: rgba(6, 78, 59, 0.35); }
+a:hover { color: var(--color-green-hover); }
+:focus-visible,
+.field input:focus-visible,
+.field select:focus-visible,
+.field textarea:focus-visible { outline-color: var(--color-sky-deep); }
+::selection { background: rgba(56, 189, 248, 0.3); }
+
+.eyebrow { color: var(--color-green); }
+.eyebrow::before { background: var(--color-sky); block-size: 3px; border-radius: 2px; }
+
+.section--bone {
+  background: linear-gradient(180deg, var(--color-sky-faint) 0%, var(--color-sky-light) 100%);
+  border-color: rgba(56, 189, 248, 0.25);
+}
+.section--carbon { background-color: var(--color-green); border-top-color: var(--color-sky); }
+.section--carbon .muted { color: rgba(224, 242, 254, 0.82); }
+.panel { background-color: var(--color-sky-faint); border-color: rgba(56, 189, 248, 0.28); }
+
+/* ---------- Buttons ---------- */
+.btn { border-radius: 10px; }
+.btn--primary { background-color: var(--color-green); border-color: var(--color-green); color: #FFFFFF; }
+.btn--primary:hover,
+.btn--primary:focus-visible { background-color: var(--color-green-hover); border-color: var(--color-green-hover); color: #FFFFFF; box-shadow: 0 8px 20px rgba(6, 78, 59, 0.22); }
+.btn--secondary { background-color: #FFFFFF; color: var(--color-green); border-color: rgba(6, 78, 59, 0.55); }
+.btn--secondary:hover,
+.btn--secondary:focus-visible { background-color: var(--color-sky-light); border-color: var(--color-sky-deep); color: var(--color-green); }
+.btn--ghost-light { background-color: rgba(255, 255, 255, 0.06); border-color: rgba(224, 242, 254, 0.7); }
+.btn--ghost-light:hover { background-color: #FFFFFF; border-color: #FFFFFF; color: var(--color-green); }
+
+/* ---------- Header & navigation ---------- */
+.site-header {
+  background-color: rgba(255, 255, 255, 0.95);
+  border-bottom: 1px solid rgba(56, 189, 248, 0.25);
+  box-shadow: 0 1px 0 rgba(15, 23, 42, 0.03), 0 6px 18px rgba(15, 23, 42, 0.04);
+}
+.primary-nav__link:hover,
+.primary-nav__link[aria-current="page"] {
+  color: var(--color-green);
+  text-decoration-color: var(--color-sky);
+  text-decoration-thickness: 3px;
+}
+.nav-item-dropdown:hover .dropdown-icon,
+.nav-item-dropdown:focus-within .dropdown-icon { color: var(--color-sky-deep); }
+.nav-dropdown-menu { border-left-color: var(--color-sky); border-radius: 0 12px 12px 0; }
+.nav-dropdown-item:hover,
+.nav-dropdown-item:focus-visible { background-color: var(--color-sky-light); color: var(--color-green); }
+.header-info-trigger { background: var(--color-sky-faint); border-color: rgba(56, 189, 248, 0.35); }
+.header-phone { background: var(--color-green); border-color: var(--color-green); color: #FFFFFF; border-radius: 10px; }
+.header-phone svg { color: var(--color-sky); }
+.header-phone:hover { background: var(--color-green-hover); border-color: var(--color-green-hover); color: #FFFFFF; }
+.nav-toggle:hover { background: var(--color-sky-light); }
+.notice-strip { background-color: var(--color-green); border-bottom-color: var(--color-sky); }
+.skip-link { background: var(--color-green); }
+
+/* ---------- Hero ---------- */
+.hero {
+  background-image:
+    linear-gradient(to right, rgba(56, 189, 248, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.08) 1px, transparent 1px);
+}
+.hero__content { background: rgba(255, 252, 245, 0.9); }
+.hero__media { border-top-color: var(--color-sky); }
+.hero--photo {
+  background-image:
+    linear-gradient(95deg, rgba(255, 252, 245, 0.98) 0%, rgba(255, 252, 245, 0.94) 42%, rgba(240, 249, 255, 0.55) 72%, rgba(224, 242, 254, 0.12) 100%),
+    url("/assets/hero-building-1600.jpg");
+  background-image:
+    linear-gradient(95deg, rgba(255, 252, 245, 0.98) 0%, rgba(255, 252, 245, 0.94) 42%, rgba(240, 249, 255, 0.55) 72%, rgba(224, 242, 254, 0.12) 100%),
+    image-set(url("/assets/hero-building-1600.webp") type("image/webp"), url("/assets/hero-building-1600.jpg") type("image/jpeg"));
+  border-bottom-color: rgba(56, 189, 248, 0.3);
+}
+@media (max-width: 959px) {
+  .hero--photo {
+    background-image:
+      linear-gradient(180deg, rgba(255, 252, 245, 0.97) 0%, rgba(255, 252, 245, 0.93) 60%, rgba(240, 249, 255, 0.86) 100%),
+      url("/assets/hero-building-960.jpg");
+    background-image:
+      linear-gradient(180deg, rgba(255, 252, 245, 0.97) 0%, rgba(255, 252, 245, 0.93) 60%, rgba(240, 249, 255, 0.86) 100%),
+      image-set(url("/assets/hero-building-960.webp") type("image/webp"), url("/assets/hero-building-960.jpg") type("image/jpeg"));
+  }
+}
+.hero__trust-pill svg,
+.hero__trust-item svg { color: var(--color-sky-deep); }
+.hero__trust-item { background: rgba(255, 255, 255, 0.88); border-left-color: var(--color-sky); }
+.hero-scope-card { background: rgba(255, 255, 255, 0.97); }
+
+/* Call Now / urgent assistance card */
+.hero-urgent-card { border-top: 4px solid var(--color-sky); border-radius: 16px; box-shadow: var(--shadow-md); }
+.hero-urgent-card__icon { background: var(--color-sky-light); color: var(--color-sky-deep); }
+
+/* ---------- Smart Search ---------- */
+.smart-search__row { background: #FFFFFF; border-color: rgba(56, 189, 248, 0.45); border-radius: 14px; box-shadow: 0 10px 30px rgba(2, 132, 199, 0.08); }
+.smart-search__row:focus-within { border-color: var(--color-sky-deep); box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.22), var(--shadow-sm); }
+.smart-search__icon { color: var(--color-sky-deep); }
+.smart-search__row input[type="search"]::placeholder { color: #64748B; }
+.smart-search__submit { border-radius: 10px; }
+.smart-search__chip { background: #FFFFFF; border-color: rgba(56, 189, 248, 0.45); color: var(--color-carbon); }
+.smart-search__chip:hover,
+.smart-search__chip:focus-visible { background: var(--color-sky-light); border-color: var(--color-sky-deep); color: var(--color-green); }
+.search-result mark,
+.search-result__summary mark { background: rgba(56, 189, 248, 0.25); color: inherit; }
+.search-urgent { background: #FFF7ED; border-color: rgba(194, 65, 12, 0.35); border-left: 4px solid #C2410C; }
+.search-urgent__icon { background: #C2410C; }
+
+/* ---------- Cards, icons & service listings ---------- */
+.service-icon,
+.service-card__icon,
+.quick-strip__icon,
+.why-item__icon { background: var(--color-sky-light); border: 1px solid rgba(56, 189, 248, 0.4); color: var(--color-sky-deep); }
+.service-icon { border-radius: 12px; }
+.service-card,
+.catalog-card,
+.project-card,
+.card { border-color: rgba(23, 33, 43, 0.08); background: #FFFFFF; }
+.service-card,
+.catalog-card,
+.project-card { border-radius: 16px; }
+@media (prefers-reduced-motion: no-preference) {
+  .service-card:hover,
+  .catalog-card:hover,
+  .project-card:hover { border-color: rgba(56, 189, 248, 0.55); box-shadow: 0 6px 16px rgba(15, 23, 42, 0.06), 0 22px 44px rgba(2, 132, 199, 0.1); }
+}
+.service-card__link,
+.catalog-card a.service-card__link { color: var(--color-green); }
+.featured-services__actions { border-top-color: rgba(56, 189, 248, 0.25); }
+.catalog-card__num,
+.pillar-num,
+.next-steps-list__num,
+.project-story__step { background: var(--color-sky-light); border-color: rgba(56, 189, 248, 0.4); color: var(--color-green); }
+.catalog-card__subs li,
+.project-card__tags li,
+.deliverable-tag { background: var(--color-sky-faint); border: 1px solid rgba(56, 189, 248, 0.3); color: var(--color-carbon); }
+.catalog-jump a { border-color: rgba(56, 189, 248, 0.45); background: #FFFFFF; }
+.catalog-jump a:hover,
+.catalog-jump a:focus-visible { background: var(--color-sky-light); border-color: var(--color-sky-deep); color: var(--color-green); }
+.project-card__badge { background: var(--color-green); color: #FFFFFF; }
+.process-step,
+.editorial-block--bronze { border-top-color: var(--color-sky); }
+.process-step__num,
+.ref-process-card__num,
+.careers-process-num { background: var(--color-green); color: #FFFFFF; }
+.recurring-list li::before { background: var(--color-sky); }
+.seasonal-feature { background-color: var(--color-sky-faint); border-left-color: var(--color-green); }
+.prop-card-pro:hover,
+.job-card-pro:hover { border-color: rgba(56, 189, 248, 0.6); }
+.prop-card-pro__media--pending { background: linear-gradient(135deg, #064E3B 0%, #0B3B4F 100%); }
+.prop-card-pro__placeholder-icon { color: var(--color-sky); }
+.doc-tile:hover,
+.quick-strip__item:hover,
+.faq-item summary:hover { background-color: var(--color-sky-faint); }
+.faq-item[open] summary { background-color: var(--color-sky-light); }
+.data-table th { background: var(--color-sky-light); }
+.data-table tbody tr:hover td { background-color: var(--color-sky-faint); }
+
+/* About section facts */
+.about-facts > div { border-left-color: var(--color-sky); background: linear-gradient(90deg, rgba(224, 242, 254, 0.75), rgba(255, 255, 255, 0)); }
+
+/* Project detail */
+.project-facts { border-top-color: var(--color-sky); }
+.project-facts__services a:hover,
+.project-facts__services a:focus-visible { background: var(--color-sky-light); border-color: var(--color-sky-deep); color: var(--color-green); }
+.ba-figure__label { background: var(--color-carbon); }
+.ba-figure__label--after { background: var(--color-green); }
+.next-steps-card,
+.prop-ops-card { border-top-color: var(--color-sky); }
+
+/* ---------- Forms & dropdowns ---------- */
+.field input,
+.field select,
+.field textarea { background-color: #FFFFFF; border-radius: 10px; }
+.field input:hover,
+.field select:hover,
+.field textarea:hover { border-color: rgba(2, 132, 199, 0.5); }
+.field input:focus-visible,
+.field select:focus-visible,
+.field textarea:focus-visible { border-color: var(--color-sky-deep); box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.2); }
+.field input[type="file"]::file-selector-button { background: var(--color-sky-light); }
+.field input[type="file"]::file-selector-button:hover { background: var(--color-green); color: #FFFFFF; }
+.choice-row:hover { background-color: var(--color-sky-faint); }
+.choice-row:has(> :checked) { background-color: var(--color-sky-light); border-color: var(--color-sky-deep); }
+.proposal-stepper__num { background: var(--color-sky-light); color: var(--color-green); }
+.proposal-stepper__item[data-state="active"] { border-color: var(--color-sky-deep); background: #FFFFFF; }
+.proposal-stepper__item[data-state="active"] .proposal-stepper__num { background: var(--color-green); color: #FFFFFF; }
+.proposal-stepper__item[data-state="done"] { background: var(--color-sky-faint); border-color: rgba(56, 189, 248, 0.45); }
+.proposal-stepper__item[data-state="done"] .proposal-stepper__num { background: var(--color-sky-deep); color: #FFFFFF; }
+
+/* ---------- CTA bands ---------- */
+.cta-banner { background: radial-gradient(120% 140% at 100% 0%, rgba(56, 189, 248, 0.22) 0%, rgba(56, 189, 248, 0) 55%), linear-gradient(125deg, #064E3B 0%, #043B2D 100%); border-radius: 18px; }
+.cta-banner .eyebrow { color: var(--color-sky-light); }
+.cta-banner .eyebrow::before { background: var(--color-sky); }
+.cta-banner__form select { border-color: rgba(224, 242, 254, 0.45); background: #FFFFFF; }
+.quote-call-band { border-radius: 18px; border-color: rgba(56, 189, 248, 0.35); background: linear-gradient(110deg, #FFFFFF 0%, var(--color-sky-faint) 100%); border-left: 4px solid var(--color-sky); }
+
+/* ---------- Footer, consent bar, mobile CTA ---------- */
+.site-footer { background-color: var(--color-green); border-top: 4px solid var(--color-sky); color: rgba(255, 255, 255, 0.92); }
+.site-footer a { color: #E0F2FE; text-decoration-color: rgba(224, 242, 254, 0.3); }
+.site-footer a:hover { color: #FFFFFF; text-decoration-color: var(--color-sky); }
+.footer-heading { color: #FFFFFF; border-bottom-color: rgba(56, 189, 248, 0.45); }
+.footer-sub,
+.footer-about,
+.footer-links { color: rgba(224, 242, 254, 0.82); }
+.footer-about strong { color: #FFFFFF; }
+.footer-bottom { border-top-color: rgba(224, 242, 254, 0.2); color: rgba(224, 242, 254, 0.78); }
+.site-footer .btn--secondary { background: transparent; color: #FFFFFF; border-color: rgba(224, 242, 254, 0.6); }
+.site-footer .btn--secondary:hover { background: #FFFFFF; color: var(--color-green); }
+.consent-bar { background: var(--color-green); border-top-color: var(--color-sky); box-shadow: 0 -8px 28px rgba(6, 78, 59, 0.25); }
+.consent-bar .btn--secondary { background: var(--color-sky-light); border-color: var(--color-sky-light); color: var(--color-green); }
+.consent-bar .btn--primary { background: #FFFFFF; border-color: #FFFFFF; color: var(--color-green); }
+.consent-bar .btn--primary:hover { background: var(--color-sky-light); border-color: var(--color-sky-light); color: var(--color-green); }
+.mobile-sticky-cta { background: rgba(255, 255, 255, 0.96); border-top-color: rgba(56, 189, 248, 0.35); }

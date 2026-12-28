@@ -250,3 +250,23 @@ Result: 28 of 28 checks passed.
 | 4.5 Official logo; conversion-focused copy | Waiting on client content |
 | 6 No paid or unapproved features | Followed |
 | Release | Not merged or deployed; waiting on approval |
+
+## 9. Colour theme update (2026-12-28)
+
+The public site now uses a Dark Green + Sky Blue + Warm White theme, replacing the
+burgundy and bronze accents.
+
+- All theme rules live in `public/css/theme.css`, loaded only by the public layout
+  (`src/views/layout.js`) after `tokens.css` and `main.css`. Admin pages do not load it,
+  so the admin UI is unchanged. Removing that one `<link>` restores the previous look.
+- Palette: Dark Green `#064E3B` (primary buttons, links, footer, CTA band),
+  Sky Blue `#38BDF8` (accent lines, borders, active navigation, highlights),
+  Deep Sky Blue `#0284C7` (icons, focus rings), Light Sky Blue `#E0F2FE` (subtle
+  backgrounds, hover states), page background `#FFFCF5`, cards `#FFFFFF`,
+  text `#17212B` / `#475569`.
+- Sky Blue is never used for readable text (contrast is too low on white). The urgent
+  search notice uses a separate orange alert colour so it still reads as urgent.
+- Layout, content, routes, forms, search and data are unchanged. The logo was not
+  recoloured (waiting on the official client logo).
+- Checks: 130 tests pass (1 skipped), build OK, 92/92 browser checks, 27/27 form checks
+  on a throwaway database, no horizontal overflow on 15 public pages at 768 and 375px.

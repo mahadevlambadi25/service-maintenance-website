@@ -307,3 +307,17 @@ APIs, data or form logic changed.
   inline phone link wrapping inside a sentence on Careers, which is normal text flow.
 - Checks: 130 tests pass (1 skipped), build OK, 92/92 browser checks, 27/27 form checks on a
   throwaway SQLite database.
+
+### 9.2 Header-to-content spacing (2026-12-28)
+
+- Visible gap from the bottom of the header to the first letters of page content, measured
+  from screenshot pixels on 15 public pages: 48px at 1440 (half an inch), 36px at 768 and
+  24px at 375 (within 1-2px everywhere). The section padding is 40/28/16px because the
+  first text line has ~8px of built-in space above its letters; pages that open with the
+  large heading (Privacy, Accessibility) use 37px on desktop. The thank-you card edge
+  starts at the same padding.
+- Why the earlier change looked unchanged locally: the dev server stamped CSS links with a
+  version computed once at startup, and CSS is cached for an hour, so the browser kept the
+  old stylesheet. `src/views/layout.js` now recomputes that version on each page outside
+  production (production still computes it once at startup), so CSS edits show up after a
+  normal refresh.

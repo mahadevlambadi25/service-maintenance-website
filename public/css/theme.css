@@ -425,12 +425,15 @@ a:hover { color: var(--pc-green-hover); text-decoration-color: currentColor; }
 }
 
 /* Space between the header and the first content on every public page.
-   Target visible gap (header bottom -> first breadcrumb / eyebrow / heading):
-   48px desktop (half an inch), 36px tablet, 24px mobile. Padding is 2px less because
-   the first text line adds ~2px of line spacing above the letters. */
-#main-content > section:first-child { padding-top: 22px; }
-@media (min-width: 600px) { #main-content > section:first-child { padding-top: 34px; } }
-@media (min-width: 960px) { #main-content > section:first-child { padding-top: 46px; } }
+   Target VISIBLE gap (header bottom edge -> top of the first letters, measured in screenshots):
+   48px desktop (half an inch), 36px tablet, 24px mobile. Padding is 8px smaller because the
+   first text line has ~8px of built-in space above the letters (line spacing + font ascent). */
+#main-content > section:first-child { padding-top: 16px; }
+@media (min-width: 600px) { #main-content > section:first-child { padding-top: 28px; } }
+@media (min-width: 960px) { #main-content > section:first-child { padding-top: 40px; } }
+/* Pages that open directly with the large page heading (Privacy, Accessibility): the big heading
+   has ~3px more space above its letters on desktop, so the section starts 3px higher. */
+@media (min-width: 960px) { #main-content > section:first-child:has(> .container > h1:first-child) { padding-top: 37px; } }
 /* The eyebrow label is inline-flex, so as the first item it sat inside a full text line box
    that added ~10px above it. Block-level flex keeps the same look without that hidden space. */
 #main-content > section:first-child .eyebrow:first-child,

@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { RECURRING_PROGRAMS_ANCHOR, SERVICE_CATEGORIES } from '../content/service-catalog.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ENV, ROOT_DIR } from '../config.js';
+import { ENV, ROOT_DIR, isProductionEnvironment } from '../config.js';
 import { escapeHtml, formatPublicAddress } from '../lib/sanitize.js';
 
 function computeAssetVersion() {
@@ -17,7 +17,13 @@ function computeAssetVersion() {
   }
 }
 
-const ASSET_VERSION = computeAssetVersion();
+// Production: hashed once at startup (files never change at runtime).
+// Local dev: re-hashed per page so CSS/JS edits get a new ?v= and browsers never show a stale cached copy.
+const STARTUP_ASSET_VERSION = computeAssetVersion();
+const IS_PRODUCTION_RUNTIME = isProductionEnvironment();
+function currentAssetVersion() {
+  return IS_PRODUCTION_RUNTIME ? STARTUP_ASSET_VERSION : computeAssetVersion();
+}
 
 export function buildJsonLdOrganization(settings) {
   return {
@@ -71,6 +77,7 @@ export function renderPublicLayout({
   catalogLaunched = false,
   bodyHtml,
 }) {
+  const ASSET_VERSION = currentAssetVersion();
   const canonicalUrl = `${ENV.BASE_URL}${canonicalPath}`;
   const jsonLdBlocks = [buildJsonLdOrganization(settings), ...extraJsonLd];
   const currentYear = new Date().getFullYear();

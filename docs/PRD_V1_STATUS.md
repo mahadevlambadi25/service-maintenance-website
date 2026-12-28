@@ -136,6 +136,8 @@ A model-based search (embeddings or an LLM) would cost money, so it would need t
 
 ## 4. Production content still to change in the CMS
 
+The step-by-step checklist for editors is in [PRD_V1_CMS_CHANGES.md](PRD_V1_CMS_CHANGES.md).
+
 Code cannot change these. They are stored CMS revisions in the production database. A Content Editor edits them and an Approver publishes, as usual.
 
 | Page | Field | Contains | Visible? |
@@ -166,6 +168,8 @@ No pricing confirmation or client cost approval for the chatbot appears in the p
 - model hosting, at a cost to be approved
 
 ## 6. Client information still required
+
+The version to send to the client is in [PRD_V1_CLIENT_CONTENT.md](PRD_V1_CLIENT_CONTENT.md).
 
 1. **Official logo:** replaces the placeholder mark (PRD 4.5).
 2. **Real completed projects:** before-and-after photos, scope and client permission for each (PRD 4.4).

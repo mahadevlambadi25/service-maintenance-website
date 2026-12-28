@@ -494,7 +494,8 @@ test('QA: full platform walkthrough (isolated database)', async (t) => {
     assert.ok((await text('/')).includes('Three core pillars'));
     assert.equal((await get('/services/day-porter/')).status, 200);
     assert.equal((await post(`/admin/api/pages/${CATALOG_PAGE_IDS[3]}/publish`, publisher)).status, 200);
-    assert.ok((await text('/')).includes('id="recurring-programs"'));
+    assert.ok((await text('/')).includes('data-smart-search'));
+    assert.ok((await text('/services/')).includes('id="recurring-programs"'));
     await crawl('after-rollback-and-relaunch');
   });
 

@@ -8,13 +8,15 @@ import { resolveActiveCampaigns } from '../services/campaign-engine.js';
 import { parseCookies } from '../services/auth.js';
 import { buildJsonLdBreadcrumbs, renderPublicLayout } from '../views/layout.js';
 import * as Pages from '../views/public-pages.js';
+import { renderSearchPage } from '../views/search-views.js';
+import { searchServices } from '../services/smart-search.js';
 import {
   equivalentServiceSlugs,
   legacyEntryBySlug,
   legacyRedirectDestination,
   resolveServiceId,
   serviceIdsMatch,
-  serviceLabel,
+  publicServiceLabel,
 } from '../content/service-catalog.js';
 import { getCatalogState } from '../services/catalog-state.js';
 import { createObjectStore } from '../services/object-store.js';
@@ -495,6 +497,23 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
     }
   }
 
+  // 5b. Smart Search results page (PRD v1.0 §4.2). Works without JavaScript; never indexed.
+  if (pathname === '/search/') {
+    const result = searchServices(urlObj.searchParams.get('q') || '');
+    sendHtml(
+      res,
+      200,
+      renderPageShell({
+        title: result.query ? `Search: ${result.query} | ${settings.trading_name}` : `Search our services | ${settings.trading_name}`,
+        metaDescription: 'Search the commercial property services we offer across Greater Phoenix.',
+        canonicalPath: '/search/',
+        noindex: true,
+        bodyHtml: renderSearchPage({ result, settings, hrefFor: (id, slug) => (catalogLaunched ? slug : Pages.serviceHref(id, false)) }),
+      })
+    );
+    return true;
+  }
+
   // 6. Forms & Confirmation Pages
   if (pathname === '/request-proposal/') {
     const requestedService = urlObj.searchParams.get('service') || '';
@@ -556,7 +575,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
     );
     const availableServices = Array.from(
       new Set(rawServiceIds.map((id) => (catalogLaunched ? resolveServiceId(id) : id)))
-    ).map((id) => ({ value: id, label: serviceLabel(id) }));
+    ).map((id) => ({ value: id, label: publicServiceLabel(id) }));
     const availableProperties = Array.from(new Set(allLive.map((p) => p.property_type).filter(Boolean)));
     const filtered = await getApprovedProjectsList(db, {
       service: filterService,

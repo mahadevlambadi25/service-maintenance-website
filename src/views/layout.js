@@ -84,9 +84,9 @@ export function renderPublicLayout({
         collapsible: true,
         submenuId: 'submenu-services',
         children: [
-          { href: '/services/', label: 'All Services' },
+          { href: '/services/', label: 'View All Services' },
           { href: RECURRING_PROGRAMS_ANCHOR, label: 'Recurring Service Programs' },
-          ...SERVICE_CATEGORIES.map((c) => ({ href: c.slug, label: `${c.num} ${c.shortTitle}` })),
+          ...SERVICE_CATEGORIES.map((c) => ({ href: c.slug, label: c.shortTitle })),
         ],
       }
     : { href: '/services/', label: 'Services' };
@@ -94,7 +94,7 @@ export function renderPublicLayout({
   const navItems = [
     servicesNavItem,
     { href: '/properties/', label: 'Properties' },
-    { href: '/projects/', label: 'Projects' },
+    { href: '/projects/', label: 'Completed Projects' },
     { href: '/about/', label: 'About' },
     { href: '/credentials/', label: 'Credentials' },
     {
@@ -342,7 +342,7 @@ export function renderPublicLayout({
         <div>
           <h2 class="footer-heading">Company &amp; Resources</h2>
           <ul class="footer-links">
-            <li><a href="/about/">About Us (Roots to 1989)</a></li>
+            <li><a href="/about/">About Us</a></li>
             <li><a href="/projects/">Completed Projects</a></li>
             <li><a href="/credentials/">Credentials &amp; ROC Licenses</a></li>
             <li><a href="/credentials/capabilities.pdf" download="Service-Maintenance-Capabilities.pdf" data-track="download_capabilities">Capabilities Statement (PDF)</a></li>

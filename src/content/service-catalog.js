@@ -711,6 +711,28 @@ export function serviceLabel(id) {
   return raw;
 }
 
+/**
+ * Public-facing label for a service id: the same as serviceLabel() but without the catalog number
+ * ("Day Porter, Janitorial & Commercial Cleaning", not "01 Day Porter..."). PRD v1.0 §4.1: public
+ * service listings carry no numerical prefixes. Admin screens keep serviceLabel() for reference.
+ */
+export function publicServiceLabel(id) {
+  const category = getCategoryById(resolveServiceId(id));
+  if (category && category.id === String(id || '')) return category.title;
+  return serviceLabel(id).replace(/^\d{2}\s+/, '');
+}
+
+/** Featured services on the home page (PRD v1.0 §4.1). These cover the PRD's example needs:
+ * cleaning, HVAC/AC, plumbing, roof cleaning and carports, plus pressure washing. */
+export const FEATURED_SERVICE_IDS = [
+  'cleaning-day-porter',
+  'hvac-mechanical',
+  'plumbing-sewer-drainage',
+  'roofing-waterproofing',
+  'welding-fencing-structures',
+  'pressure-washing',
+];
+
 export function legacyRedirectDestination(legacyId) {
   const entry = LEGACY_SERVICE_MAP[legacyId];
   if (!entry) return null;

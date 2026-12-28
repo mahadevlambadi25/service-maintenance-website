@@ -11,15 +11,18 @@ import {
   LEGACY_SERVICE_FAMILIES,
   LEGACY_SERVICE_MAP,
   PROPERTY_TYPE_OPTIONS,
+  FEATURED_SERVICE_IDS,
   getCategoryById,
   resolveServiceId,
   serviceLabel,
 } from '../content/service-catalog.js';
+import { renderSmartSearchBox } from './search-views.js';
 
 /** Service options shown in public quote selectors: catalog after launch, pre-catalog before. */
 export function publicServiceOptions(catalogLaunched) {
+  // Public listings never show catalog numbers (PRD v1.0 §4.1); admin keeps the numbered labels.
   return catalogLaunched
-    ? [...CATALOG_SERVICE_FAMILIES, ...GENERAL_SERVICE_FAMILIES]
+    ? [...CATALOG_SERVICE_FAMILIES.map((f) => ({ ...f, label: f.label.replace(/^\d{2}\s+/, '') })), ...GENERAL_SERVICE_FAMILIES]
     : [...LEGACY_SERVICE_FAMILIES.filter((f) => !f.conditional), ...GENERAL_SERVICE_FAMILIES];
 }
 
@@ -110,7 +113,94 @@ function renderLegacyHomeServices({ buildingEngineerLive }) {
 `;
 }
 
+// PRD v1.0 §4.1 home page: Smart Search hero, a concise About Us and featured services. Everything
+// else that used to sit on the home page lives on its own page (Services, Properties, Projects,
+// Credentials, FAQ on Services) and is reached from the navigation.
+function renderSearchHomePage({ settings, seasonalFeature }) {
+  const featured = FEATURED_SERVICE_IDS.map(getCategoryById).filter(Boolean);
+  const tel = escapeHtml(settings.phone_e164);
+  const phone = escapeHtml(settings.phone_display);
+  return `
+  <section class="hero hero--photo hero--search" aria-labelledby="hero-title">
+    <div class="container hero--photo__grid">
+      <div class="hero--photo__content">
+        <span class="eyebrow">Commercial Property Services &mdash; Greater Phoenix</span>
+        <h1 id="hero-title">What can we help you with?</h1>
+        <p class="hero__lead">Search our services to check that we handle it, then request a quote or call our team.</p>
+        ${renderSmartSearchBox({ id: 'home-search' })}
+        <div class="hero__trust-pills" aria-label="Company summary">
+          <span class="hero__trust-pill">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+            In-House &amp; Coordinated Trades
+          </span>
+          <span class="hero__trust-pill">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="7"/><polyline points="8.21 13.89 7 23 12 20 17 23 15.79 13.88"/></svg>
+            Arizona ROC Licensed
+          </span>
+          <span class="hero__trust-pill">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            Based in Tempe, AZ
+          </span>
+        </div>
+      </div>
+
+      <aside class="hero-scope-card hero-urgent-card" aria-labelledby="urgent-title">
+        <h2 id="urgent-title">Urgent property issue?</h2>
+        <p>No forms needed. Call our team now and tell us what is happening at your property.</p>
+        <a href="tel:${tel}" class="btn btn--primary hero-urgent-card__call" data-track="phone_click">Call ${phone}</a>
+        <p class="hero-urgent-card__more"><a href="/request-proposal/">Request a quote</a> &middot; <a href="/request-service/">Existing client service request</a></p>
+      </aside>
+    </div>
+  </section>
+
+  <section class="section" aria-labelledby="about-title">
+    <div class="container ref-split">
+      <div>
+        <span class="eyebrow">About Us</span>
+        <h2 id="about-title">${escapeHtml(CLOSING_STATEMENT.heading)}</h2>
+      </div>
+      <div>
+        <p class="section-header__lead" style="margin-top:0;">${escapeHtml(COMPANY_INTRO)}</p>
+        <p style="margin:1rem 0 0;font-weight:600;">Properties we serve</p>
+        <ul class="recurring-list recurring-list--plain home-served-list" role="list">${PROPERTIES_SERVED.map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>
+        <p style="margin:1rem 0 0;"><a href="/about/" style="font-weight:600;">More about our company &rarr;</a></p>
+      </div>
+    </div>
+  </section>
+
+  ${renderSeasonalFeatureSlot(seasonalFeature)}
+
+  <section class="section section--bone" aria-labelledby="featured-title">
+    <div class="container">
+      <div class="section-head-row">
+        <div>
+          <span class="eyebrow">Featured Services</span>
+          <h2 id="featured-title">Services for commercial properties</h2>
+          <p class="section-header__lead">A few of the services we provide. Every service we offer is listed on our services page.</p>
+        </div>
+        <a href="/services/" class="btn btn--secondary">View All Services &rarr;</a>
+      </div>
+      <div class="grid-3 featured-services">
+        ${featured
+          .map(
+            (c) => `<article class="service-card">
+          <h3><a href="${escapeHtml(c.slug)}">${escapeHtml(c.title)}</a></h3>
+          <p>${escapeHtml(c.summary)}</p>
+          <div class="featured-services__actions">
+            <a href="${escapeHtml(c.slug)}" class="service-card__link">View service &rarr;</a>
+            <a href="/request-proposal/?service=${escapeHtml(c.id)}" class="btn btn--secondary btn--compact">Request a Quote</a>
+          </div>
+        </article>`
+          )
+          .join('')}
+      </div>
+    </div>
+  </section>
+  `;
+}
+
 export function renderHomePage({ rev, settings, approvedProjects, seasonalFeature, buildingEngineerLive = false, catalogLaunched = false }) {
+  if (catalogLaunched) return renderSearchHomePage({ settings, seasonalFeature });
   const serviceOptions = publicServiceOptions(catalogLaunched);
   const homeFaqs = [
     {
@@ -154,7 +244,7 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
           </span>
           <span class="hero__trust-pill">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
-            Based in Tempe, AZ (Roots to 1989)
+            Based in Tempe, AZ
           </span>
         </div>
       </div>
@@ -335,12 +425,12 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
           <span class="eyebrow">Why Choose Us</span>
           <h2 id="diff-title">A reliable partner for your commercial property</h2>
         </div>
-        <a href="/about/" style="font-weight:600;white-space:nowrap;">Our Company Story (Since 1989) &rarr;</a>
+        <a href="/about/" style="font-weight:600;white-space:nowrap;">Our Company Story &rarr;</a>
       </div>
       <div class="why-strip">
         <div class="why-item">
           <span class="why-item__icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg></span>
-          <strong>Our roots date to 1989</strong>
+          <strong>Serving Greater Phoenix since 1992</strong>
         </div>
         <div class="why-item">
           <span class="why-item__icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg></span>
@@ -380,7 +470,7 @@ export function renderHomePage({ rev, settings, approvedProjects, seasonalFeatur
           <span aria-hidden="true">&rarr;</span>
         </a>
         <a href="/about/" class="doc-tile">
-          <div><strong>Company Continuity</strong><span>Founded 1989 &middot; Promptitude Inc.</span></div>
+          <div><strong>Company Continuity</strong><span>Company history &middot; Promptitude Inc.</span></div>
           <span aria-hidden="true">&rarr;</span>
         </a>
         <a href="/service-area/" class="doc-tile">
@@ -444,7 +534,6 @@ export function renderCategoryLinkGrid({ excludeId = '' } = {}) {
       .map(
         (c) => `<li>
           <a href="${escapeHtml(c.slug)}" class="catalog-link">
-            <span class="catalog-link__num" aria-hidden="true">${escapeHtml(c.num)}</span>
             <span class="catalog-link__title">${escapeHtml(c.title)}</span>
           </a>
         </li>`
@@ -639,7 +728,6 @@ export function renderServiceOverviewPage({ buildingEngineerLive = false, catalo
       <div class="catalog-grid">
         ${SERVICE_CATEGORIES.map(
           (c) => `<article class="catalog-card" id="cat-${escapeHtml(c.num)}">
-            <span class="catalog-card__num">${escapeHtml(c.num)}</span>
             <h2 class="catalog-card__title"><a href="${escapeHtml(c.slug)}">${escapeHtml(c.title)}</a></h2>
             <p>${escapeHtml(c.summary)}</p>
             <ul class="catalog-card__subs" role="list">
@@ -696,7 +784,7 @@ export function renderServiceDetailPage({ page, rev, contextualCampaign, related
       ])}
       <div class="hero__grid">
         <div>
-          <span class="eyebrow">${category ? `Service Category ${escapeHtml(category.num)}` : 'Greater Phoenix Commercial Service'}</span>
+          <span class="eyebrow">${category ? 'Commercial Property Service' : 'Greater Phoenix Commercial Service'}</span>
           <h1>${escapeHtml(rev.hero_headline)}</h1>
           <p style="font-size:1.12rem;color:var(--color-muted-stone);">${escapeHtml(rev.hero_summary)}</p>
           <div class="hero__actions">
@@ -1303,7 +1391,7 @@ export function renderAboutPage({ settings }) {
     <div class="container">
       ${renderBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'About', href: '/about/' }])}
       <span class="eyebrow">Company Story &amp; Values</span>
-      <h1>Our roots date to 1989 across Greater Phoenix</h1>
+      <h1>Commercial property care across Greater Phoenix since 1992</h1>
       <p style="font-size:1.12rem;color:var(--color-muted-stone);">Service Maintenance is the trading name of <strong>${escapeHtml(settings.legal_entity)}</strong>, delivering recurring property care, commercial repairs, and tenant improvements.</p>
 
       <h2 style="margin-top:2rem;">Company Milestones</h2>
@@ -1313,7 +1401,6 @@ export function renderAboutPage({ settings }) {
           <tr><th scope="col">Year</th><th scope="col">Milestone</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">1989</th><td>Patrick Voita founded Service Maintenance, initially providing commercial day porter services.</td></tr>
           <tr><th scope="row">1992</th><td>The original Service Maintenance Inc. was incorporated.</td></tr>
           <tr><th scope="row">2006</th><td>Greg Vandenberg joined as co-owner and general manager and helped expand commercial tenant improvement work.</td></tr>
           <tr><th scope="row">2020</th><td>Promptitude Inc. acquired the business on June 29 and expanded larger tenant improvement capabilities while maintaining recurring care and repairs.</td></tr>
@@ -2009,7 +2096,7 @@ export function renderCareersOverviewPage({ openJobs, settings }) {
           <span class="eyebrow">Build Your Career in Commercial Care</span>
           <h1>Commercial property maintenance careers in Greater Phoenix</h1>
           <p class="section-header__lead">
-            Join a dependable Arizona commercial services company with roots tracing back to 1989. We maintain long-term commercial office, industrial, and retail accounts with consistent schedules, supportive field supervision, and clear operational standards.
+            Join a dependable Arizona commercial services company serving Greater Phoenix since 1992. We maintain long-term commercial office, industrial, and retail accounts with consistent schedules, supportive field supervision, and clear operational standards.
           </p>
           <div class="careers-hero-card__actions">
             <a href="#openings" class="btn btn--primary">View Open Positions (${openJobs.length})</a>
@@ -2018,8 +2105,8 @@ export function renderCareersOverviewPage({ openJobs, settings }) {
         </div>
         <div class="careers-hero-card__stats">
           <div class="careers-stat-pill">
-            <strong>1989</strong>
-            <span>Company Roots</span>
+            <strong>1992</strong>
+            <span>Serving Since</span>
           </div>
           <div class="careers-stat-pill">
             <strong>W2</strong>

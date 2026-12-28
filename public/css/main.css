@@ -1523,10 +1523,9 @@ dialog::backdrop {
 
 .footer-heading {
   font-family: var(--font-sans);
-  font-size: 0.78rem;
+  font-size: 0.86rem;
   font-weight: 700;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
+  letter-spacing: 0.02em;
   color: #D4CEC2;
   margin-bottom: 0.9rem;
   padding-bottom: 0.45rem;
@@ -3739,3 +3738,136 @@ picture.static-photo {
 /* Home: confirmed property types list (catalog launched) */
 .home-served-list { columns: 1; margin-top: 0.75rem; }
 .home-served-list li { color: var(--color-muted-stone); }
+
+/* ------------------------------------------------------------------ PRD v1.0 (public site) */
+
+/* Desktop dropdowns: an invisible bridge over the 6px gap between a nav link and its menu, so the
+   menu stays open while the cursor moves down to an item (PRD v1.0 §4.1 critical bug). */
+@media (min-width: 960px) {
+  .nav-dropdown-menu::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -12px;
+    height: 12px;
+  }
+}
+
+/* Narrow desktops (960–1099px): tighter nav so "Completed Projects" keeps the header on one row */
+@media (min-width: 960px) and (max-width: 1099.98px) {
+  .primary-nav__list { gap: 0.8rem; }
+  .primary-nav__link { font-size: 0.88rem; }
+}
+
+/* Smart Search */
+.smart-search { margin-top: 1.5rem; max-width: 40rem; }
+.smart-search__row {
+  display: flex;
+  gap: 0.5rem;
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+  padding: 0.4rem;
+  box-shadow: var(--shadow-sm);
+}
+.smart-search__row:focus-within { border-color: var(--color-oxide); box-shadow: 0 0 0 3px rgba(107, 48, 38, 0.15), var(--shadow-sm); }
+.smart-search__row input[type="search"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 1.05rem;
+  padding: 0.6rem 0.65rem;
+  color: var(--color-carbon);
+}
+.smart-search__row input[type="search"]:focus { outline: none; }
+.smart-search__submit { flex: none; }
+.smart-search__hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0.75rem 0 0;
+  font-size: 0.84rem;
+  color: var(--color-muted-stone);
+}
+.smart-search__chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--border-medium);
+  border-radius: 999px;
+  background: rgba(250, 248, 243, 0.85);
+  color: var(--color-carbon);
+  text-decoration: none;
+}
+.smart-search__chip:hover, .smart-search__chip:focus-visible { border-color: var(--color-oxide); color: var(--color-oxide); }
+.smart-search__results:empty { display: none; }
+.smart-search__results { margin-top: 1rem; }
+.search-results__status { font-size: 0.9rem; color: var(--color-muted-stone); }
+.search-results {
+  background: var(--color-surface-elevated);
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-lg);
+  padding: 1rem 1.1rem;
+  box-shadow: var(--shadow-md);
+}
+.search-results__answer { margin: 0 0 0.75rem; font-size: 0.95rem; }
+.search-results__answer strong { color: var(--color-carbon); }
+.search-results__actions, .search-result__actions, .featured-services__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+.search-results__actions .btn, .search-result__actions .btn, .featured-services__actions .btn,
+.hero-urgent-card .btn { min-height: 40px; padding: 0.45rem 0.9rem; font-size: 0.88rem; }
+.search-results__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; }
+.search-result { border-top: 1px solid var(--border-subtle); padding-top: 0.75rem; }
+.search-result:first-child { border-top: 0; padding-top: 0; }
+.search-result__title { font-size: 1.05rem; margin: 0 0 0.35rem; }
+.search-result__title a { color: var(--color-carbon); text-decoration: none; }
+.search-result__title a:hover { color: var(--color-oxide); text-decoration: underline; }
+.search-result__items { margin: 0 0 0.6rem; padding-left: 1.1rem; font-size: 0.88rem; color: var(--color-muted-stone); }
+.search-result__items li { margin-bottom: 0.2rem; }
+.search-result__summary { font-size: 0.88rem; color: var(--color-muted-stone); margin: 0 0 0.6rem; }
+.search-urgent {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin-bottom: 0.9rem;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid var(--color-oxide);
+  border-left-width: 4px;
+  border-radius: var(--radius);
+  background: var(--color-limestone);
+}
+.search-urgent strong { display: block; color: var(--color-oxide); }
+.search-urgent span { font-size: 0.88rem; }
+.search-page .smart-search { max-width: 48rem; }
+
+/* Home: urgent-call card in the hero (emergency persona: call, no forms) */
+@media (min-width: 960px) {
+  .hero--search .hero--photo__grid { align-items: start; }
+  .hero--search .hero-urgent-card { margin-top: 5.5rem; }
+}
+.hero-urgent-card__call { width: 100%; justify-content: center; }
+.hero-urgent-card__more { margin: 0.85rem 0 0 !important; font-size: 0.86rem; }
+
+/* Home: featured services */
+.featured-services .service-card { display: flex; flex-direction: column; }
+.featured-services .service-card h3 a { color: var(--color-carbon); text-decoration: none; }
+.featured-services .service-card h3 a:hover { color: var(--color-oxide); text-decoration: underline; }
+.featured-services .service-card p { flex: 1 1 auto; }
+.featured-services__actions { margin-top: 0.75rem; }
+
+@media (max-width: 520px) {
+  .smart-search__row { flex-direction: column; }
+  .smart-search__submit { width: 100%; justify-content: center; }
+  .search-result__actions .service-card__link { flex-basis: 100%; }
+}

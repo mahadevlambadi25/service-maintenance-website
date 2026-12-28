@@ -1,0 +1,186 @@
+# PRD v1.0: Audit and Implementation Status
+
+Source: *Commercial Service Maintenance Website PRD (v1.0)*
+Branch: `feature/prd-v1-public-site` (not merged, not deployed)
+Date: 2026-12-28
+
+## 1. Audit of the live site before this work
+
+Production (https://service-maintenance-website.vercel.app) was audited read-only. The check covered:
+
+- 35 pages at desktop (1440 px) and mobile (390 px) widths
+- 60 internal links
+- a real mouse-movement test on the dropdown menus
+
+Analytics and consent requests were blocked during the audit, so no visits were recorded.
+
+| PRD item | Status before | Finding |
+| --- | --- | --- |
+| 4.1 Smart Search in the hero | Missing | No search existed. The hero held a large headline, a service dropdown form and a quick-action strip. |
+| 4.1 Decluttered home page | Missing | 10 sections and about 940 words: hero, quick strip, 15 numbered categories, recurring programs, process, properties, projects, why-us, documents, FAQ, closing banner. |
+| 4.1 Top-level navigation | Partial | Services, Properties and Projects existed. The Services menu's first item said "All Services". |
+| 4.1 View All Services | Partial | A "View All Services" link sat on the home page only. |
+| 4.1 Numerical prefixes | Present | "01 Day Porter & Janitorial" and so on in the menu, the home grid, the services cards, the service-page eyebrow ("Service Category 04"), quote dropdowns, the project filter and the capabilities PDF. |
+| 4.1 Duplicate listings | Present | The home page listed the services twice: the 15-category grid and the recurring-programs list. |
+| 4.1 Dropdown hover bug | **Confirmed** | Services and Careers menus closed as soon as the cursor moved down. Cause: the menu opens 6 px below the link, and that gap belongs to neither element. |
+| 4.2 Smart Search behaviour | Missing | — |
+| 4.3 AI chatbot | Missing | Conditional item (see section 5). |
+| 4.4 Full service catalog | Done earlier | 15 categories copied from management's Master Service Catalog. All 15 pages are live and return 200. Carports, roof cleaning and emergency HVAC are all in the catalog. |
+| 4.4 Completed projects | Needs client | 2 live projects. Their photos are licensed stock images ("Representative image"), not real before-and-after photos. Provenance is unconfirmed (see section 6). |
+| 4.5 "1989" claim | Present | Shown on every page: footer link, home pill, why-us strip, documents tile, About heading and milestones, Careers hero and stat, capabilities PDF. |
+| 4.5 Tagline "Commercial maintenance. Carefully managed." | Present | Home hero headline (stored in the CMS). |
+| 4.5 All-caps titles | Present | Footer column headings are displayed in capitals. Small eyebrow labels are a deliberate design style and were kept. |
+| 4.5 Official logo | Needs client | The placeholder brand mark is still in use. |
+| Broken links, console errors, mobile overflow | None found | 0 broken links, 0 console errors, no mobile overflow. |
+
+## 2. What this branch changes
+
+### Home page (PRD 4.1)
+
+The home page now has three parts, as the PRD asks.
+
+1. **Smart Search hero**
+   - Heading: "What can we help you with?"
+   - A search box with example searches: AC not working, roof cleaning, carport repair, cleaning services, parking lot sweeping, plumbing leak.
+   - An **"Urgent property issue?"** card with a large Call button, for the emergency caller persona.
+2. **About Us (concise)**
+   - The catalog's company introduction and closing heading ("One Company. Comprehensive Property Solutions.").
+   - The five confirmed property types. Management's catalog requires these on the home page.
+3. **Featured services**
+   - Six cards: cleaning, HVAC, plumbing, roofing, carports/structures, pressure washing.
+   - Each card has View service and Request a Quote, plus a **View All Services** button.
+   - The six cover the PRD's example needs. The list is one constant (`FEATURED_SERVICE_IDS`) that the client can change.
+
+Process, properties, projects, documents and FAQ content was removed from the home page only. It is still on the Services, Properties, Completed Projects, Credentials and About pages, which are all in the navigation.
+
+The seasonal campaign slot is kept, so campaigns still work.
+
+The old home page remains for the "catalog not launched" mode, which is used for staged rollbacks.
+
+### Navigation (PRD 4.1)
+
+- The first Services menu item is now **View All Services**.
+- "Projects" is now **Completed Projects**.
+- Menu items have no numbers.
+- **Hover bug fixed.** An invisible bridge now covers the gap between the link and the menu. Tested by moving the mouse down 2 px at a time: both menus stay open, and clicking the first item works.
+- Spacing is tightened only between 960 and 1099 px, so the longer label keeps the header on one row.
+
+### No numbers in public listings (PRD 4.1)
+
+Numbers were removed from:
+
+- the menu, home grid and services cards
+- the service-page eyebrow
+- the public quote-form dropdowns
+- the public project filter
+- the capabilities PDF
+
+Admin screens (CRM, analytics) keep the numbered labels as internal references.
+
+### Smart Search (PRD 4.2)
+
+| Requirement | How it is met |
+| --- | --- |
+| Context-aware matching, site content only | Searches only the Master Service Catalog: 15 categories and every listed service line. Everyday wording is mapped to catalog terms ("AC", "a/c", "swamp cooler" → HVAC; "carport", "covered parking" → exterior structures; "clogged toilet" → plumbing). No web results and no job postings. |
+| Broad query ("cleaning") | Returns every category with cleaning work: day porter first, then pressure washing, parking, roof cleaning, drains, duct cleaning, carpet cleaning. |
+| Specific queries ("roof cleaning", "carport", "my AC isn't working") | Returns only the matching service, with the exact catalog line, for example "Recurring and one-time roof cleaning". |
+| Conversion routing | Each result says "Yes, we offer …" and has **Request a Quote** (the form opens with that service selected), **Call**, and **View service**. |
+| Emergency | Urgent wording ("not working", "leak", "flood", "no power", "emergency") shows "This sounds urgent. Please call our team now" with a Call button, before any form. No response time is promised. |
+| Unavailable services | Landscaping and irrigation get "not services we offer" (a catalog rule). Anything unknown gets "We could not find … contact our team", with quote, call and all-services links. |
+| Works without JavaScript | The search box submits to `/search/` (not indexed). With JavaScript, results appear instantly via `GET /api/search` (rate-limited, input capped at 120 characters, output escaped). |
+
+**Implementation note:** the search runs on the website's own server. It uses no external AI service, so there is no running cost and no pricing approval is needed. It meets every behaviour the PRD describes.
+
+A model-based search (embeddings or an LLM) would cost money, so it would need the pricing approval in PRD section 6. The current design keeps the same interface, so a model could be added behind it later.
+
+### Content (PRD 4.5)
+
+- **"1989" removed** from the footer, home, About, Careers and the capabilities PDF.
+  - The About heading now reads "Commercial property care across Greater Phoenix since 1992". The year comes from management's Master Service Catalog ("…services since 1992").
+  - The "1989 Patrick Voita founded…" milestone row was removed.
+- **"Carefully managed" tagline:** no longer shown. The home hero now uses the PRD's search prompt.
+- **Footer headings:** shown as written ("Services", not "SERVICES").
+- **Seed data:** updated so new environments match.
+
+### Files
+
+| File | Change |
+| --- | --- |
+| `src/services/smart-search.js` | New: search engine. |
+| `src/views/search-views.js` | New: search box, results, `/search/` page. |
+| `src/routes/public.js` | `/search/` route; project filter labels without numbers. |
+| `src/routes/api-public.js` | `GET /api/search`. |
+| `src/views/public-pages.js` | New home page; numbers removed; "1989" text fixed. |
+| `src/views/layout.js` | Navigation labels; footer link. |
+| `src/content/service-catalog.js` | `publicServiceLabel()` and `FEATURED_SERVICE_IDS`. |
+| `src/lib/pdf-generator.js` | History text; no numbers. |
+| `src/db/seed.js` | "1989" removed from seed content. |
+| `public/js/app.js` | Instant search results (falls back to `/search/`). |
+| `public/css/main.css` | Dropdown fix, search styles, footer headings, nav spacing at 960–1099 px. Existing colour tokens only. |
+| `tests/smart-search.test.js` | New: 12 tests. |
+| `tests/*.test.js` | Updated where the old home page or "1989" was asserted. |
+| `package.json` | Test script includes the new file. |
+
+## 3. Test results
+
+- **`npm test`:** 130 tests, 129 pass, 0 fail, 1 skipped.
+  - The new Smart Search suite covers the PRD examples, broad and specific queries, urgent detection, not-offered and unknown queries, catalog-only results, the home page, navigation, `/search/` without JavaScript, `/api/search`, and HTML escaping.
+- **`npm run build`:** passes (44 source files, 6 public assets).
+- **Browser check:** 39/39 on a local server with the catalog launched.
+  - **Searching:** typing shows instant results; suggestion chips run a search; urgent, broad, not-offered and no-match answers all display correctly; clearing the box clears the results.
+  - **Fallbacks and links:** `/search/` works with JavaScript disabled, and a result's quote link preselects that service in the form.
+  - **Navigation:** the dropdown mouse test passes for both menus, and the nav stays on one row at 960, 1024, 1180, 1280 and 1440 px.
+  - **Pages:** 8 pages at 1440 and 390 px with no overflow, no "1989" and no numbered services.
+  - **Errors:** no JavaScript errors.
+- **No TypeScript:** the project is plain JavaScript and has no TypeScript step.
+
+## 4. Production content still to change in the CMS
+
+Code cannot change these. They are stored CMS revisions in the production database. A Content Editor edits them and an Approver publishes, as usual.
+
+| Page | Field | Contains | Visible? |
+| --- | --- | --- | --- |
+| `/` | Meta description | "Roots dating to 1989." | Yes: search-engine snippet and link previews. |
+| `/` | Hero headline | "Commercial maintenance. Carefully managed." | No longer shown on the new home page. Still worth updating. |
+| `/about/` | Meta description, hero headline | "roots dating to 1989" | Meta description yes; the headline is not displayed. |
+| `/services/day-porter/` | Body | "Since 1989" | No: this retired page redirects to the catalog page. |
+
+The internal claims register entry `clm-roots-1989` should also be reviewed. It is not shown publicly.
+
+## 5. AI chatbot (PRD 4.3): Phase 2
+
+No pricing confirmation or client cost approval for the chatbot appears in the project. PRD section 6 says no out-of-scope feature may be built until Dr. Ajay confirms pricing and the client approves any extra cost. The PRD also asks to decouple the chatbot if it puts the launch at risk.
+
+**Decision:** the chatbot is not built in v1.0 and is documented as Phase 2.
+
+**What v1.0 already covers:**
+
+- Answers grounded only in company data: Smart Search uses only the service catalog.
+- Emergency detection that sends users to the phone.
+- Quote intake through the existing form, preselected from search results.
+
+**Phase 2 would add:**
+
+- a conversational interface
+- guided intake questions
+- model hosting, at a cost to be approved
+
+## 6. Client information still required
+
+1. **Official logo:** replaces the placeholder mark (PRD 4.5).
+2. **Real completed projects:** before-and-after photos, scope and client permission for each (PRD 4.4).
+   - Both projects live today use licensed stock photos labelled "Representative image".
+   - "Tempe Industrial Park Dock Apron & Overhead Door Restoration" is owned by a demo staff account.
+   - "Mesa Retail Plaza Exterior & Signage Upgrade" went through the normal contributor and approver workflow on 2026-11-27.
+   - Neither can be confirmed as a real job from the records. The client should confirm each one, or an Approver should unpublish it in the CMS. No project data was changed.
+3. **Company history:** confirm the founding year and founder details. The site now says "since 1992" (from management's catalog) and keeps the 1992, 2006 and 2020 milestones.
+4. **Master services check:** confirm the 15-category catalog against Michael's master services overview and any intake-form additions (PRD 4.4).
+5. **Featured services:** confirm or change the six home-page services.
+6. **Copy rewrite for conversion:** PRD 4.5 says this happens once real business data is supplied.
+7. **Chatbot pricing decision:** Dr. Ajay and the client (section 5).
+
+## 7. Deployment
+
+- **Not deployed:** this branch is not merged and not deployed.
+- **Production changes:** none. The audit and the database checks were read-only.
+- **Before UAT:** deploy a staging preview, run the same browser checks against it, then request approval to release.

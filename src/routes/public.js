@@ -21,6 +21,10 @@ import {
 import { getCatalogState } from '../services/catalog-state.js';
 import { createObjectStore } from '../services/object-store.js';
 
+// A clean page path without its final slash: one or more segments of letters, digits, "-" or "_".
+// Paths with dots (files), "//", encoded or other characters never match.
+const TRAILING_SLASH_CANDIDATE = /^(?:\/[A-Za-z0-9][A-Za-z0-9_-]*)+$/;
+
 export async function getCanonicalSettings(db) {
   return db.prepare('SELECT * FROM business_settings WHERE id = 1').get();
 }
@@ -844,6 +848,21 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
       );
       return true;
     }
+  }
+
+  // 10b. Missing trailing slash: public pages live at "/path/". A clean path typed or shared without
+  //      the final slash ("/contact", "/services/hvac-mechanical") gets one 301 to the slashed URL,
+  //      query string kept. Only reached when nothing above matched, so existing routes, files and
+  //      stored redirects are unchanged. The target always ends in "/", so it can never loop; the
+  //      strict pattern (no "//", dots or odd characters) also rules out open redirects.
+  if (
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    !/^\/(admin|api)(\/|$)/.test(pathname) &&
+    TRAILING_SLASH_CANDIDATE.test(pathname)
+  ) {
+    res.writeHead(301, { Location: `${pathname}/${urlObj.search || ''}` });
+    res.end();
+    return true;
   }
 
   // 11. Real HTTP 404

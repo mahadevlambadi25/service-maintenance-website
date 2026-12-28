@@ -56,6 +56,35 @@ test('SMART SEARCH engine: PRD examples, broad vs specific, urgent, not offered'
     for (const q of ['roof cleaning', 'carport', 'cleaning services', 'pressure washing']) assert.equal(searchServices(q).urgent, false, q);
   });
 
+  await t.test('"emergency" returns the Emergency Services category first (review item D2)', () => {
+    const catalogIds = new Set(SERVICE_CATEGORIES.map((c) => c.id));
+    for (const q of ['emergency', 'Emergency', 'EMERGENCY!', 'emergencies', 'emergency services', 'emergency repair', 'I need emergency help']) {
+      const r = searchServices(q);
+      assert.equal(r.kind, 'match', q);
+      assert.equal(r.urgent, true, `${q}: still tells the visitor to call`);
+      assert.equal(r.results[0].id, 'bulk-trash-restoration-emergency', `${q} -> ${ids(r).join(',')}`);
+      assert.equal(r.results[0].label, 'emergency property repairs and response', q);
+      assert.ok(r.results.length <= 8, q);
+      for (const res of r.results) {
+        assert.ok(catalogIds.has(res.id), `${q}: ${res.id} is a catalog category`);
+        assert.equal(res.quoteUrl, `/request-proposal/?service=${res.id}`);
+      }
+      // every other result is there because its own catalog lines list emergency work
+      for (const res of r.results.slice(1)) assert.ok(res.matchedItems.some((i) => /emergenc/i.test(i)), `${q}: ${res.id}`);
+    }
+    const all = ids(searchServices('emergency'));
+    for (const id of ['hvac-mechanical', 'plumbing-sewer-drainage', 'electrical-lighting', 'roofing-waterproofing']) assert.ok(all.includes(id), `emergency includes ${id}`);
+    assert.equal(all.includes('cleaning-day-porter'), false, 'no unrelated categories');
+    // a specific emergency still narrows to its own service, exactly as before
+    assert.deepEqual(ids(searchServices('emergency plumbing')), ['plumbing-sewer-drainage']);
+    assert.deepEqual(ids(searchServices('emergency roof leak')), ['roofing-waterproofing']);
+    assert.deepEqual(ids(searchServices('emergency AC repair')), ['hvac-mechanical']);
+    assert.equal(searchServices('emergency xyzzy').kind, 'none', 'unknown words still give the honest no-match answer');
+    // other urgent-only wording is unchanged
+    assert.equal(searchServices('urgent').kind, 'none');
+    assert.equal(searchServices('urgent').urgent, true);
+  });
+
   await t.test('services that are not offered, or not services, are answered honestly', () => {
     const land = searchServices('landscaping');
     assert.equal(land.kind, 'not_offered');
@@ -147,6 +176,11 @@ test('SMART SEARCH routes, home page and navigation (PRD v1.0 §4.1–4.2)', asy
     assert.ok(urgent.includes('This sounds urgent.') && urgent.includes('HVAC &amp; Mechanical'));
     const none = await text('/search/?q=dog%20grooming');
     assert.ok(none.includes('We could not find'));
+    const emergency = await text('/search/?q=emergency');
+    assert.ok(emergency.includes('This sounds urgent.'), 'emergency: call-now notice');
+    assert.ok(emergency.includes('Yes, we offer emergency property repairs and response.'));
+    assert.ok(emergency.includes('Bulk Trash, Restoration, Monsoon &amp; Emergency Services'));
+    assert.equal(emergency.includes('We could not find'), false, 'emergency is no longer "not found"');
     const empty = await text('/search/');
     assert.ok(empty.includes('What can we help you with?') && !empty.includes('class="search-results"'));
   });

@@ -26,7 +26,7 @@ const INTENT_WORDS = new Set([
   'repair', 'repairs', 'fix', 'fixing', 'fixed', 'service', 'services', 'servicing', 'maintenance', 'maintain', 'install', 'installation',
   'replace', 'replacement', 'company', 'contractor', 'commercial', 'property', 'building', 'work', 'job', 'new', 'quote', 'estimate',
   'broken', 'broke', 'working', 'work', 'issue', 'issues', 'problem', 'problems', 'help', 'need', 'not', 'isnt', 'doesnt', 'wont', 'cant',
-  'stopped', 'stop', 'down', 'out', 'bad', 'damaged', 'damage', 'urgent', 'emergency', 'asap', 'today', 'now', 'right', 'away',
+  'stopped', 'stop', 'down', 'out', 'bad', 'damaged', 'damage', 'urgent', 'emergency', 'emergencies', 'asap', 'today', 'now', 'right', 'away',
   'near', 'me', 'phoenix', 'tempe', 'mesa', 'arizona', 'az', 'local', 'best', 'cheap', 'affordable',
 ]);
 
@@ -60,6 +60,9 @@ const NOT_OFFERED = [
     related: 'cleaning-day-porter',
   },
 ];
+
+// Catalog category returned first for a plain "emergency" search.
+const EMERGENCY_CATEGORY_ID = 'bulk-trash-restoration-emergency';
 
 // Wording that suggests an urgent problem: the visitor is told to call rather than fill in a form.
 const URGENT_PATTERNS = [
@@ -231,6 +234,18 @@ export function searchServices(rawQuery, { limit = 8 } = {}) {
       const rarest = [...specificStems].sort((a, b) => DOC_FREQ.get(a) - DOC_FREQ.get(b))[0];
       for (const doc of INDEX) {
         if (doc.allStems.has(rarest)) scored.push({ doc, matches: itemMatches(doc, [rarest], w), score: 20, label: null });
+      }
+    }
+  } else if (!unknownWords.length && /\bemergenc/.test(norm)) {
+    // "emergency" on its own or with general words ("emergency repair", "emergency services"):
+    // the Emergency Services category first, then every category whose catalog lines include
+    // emergency work (emergency HVAC, plumbing, electrical, roofing, board-up...). Catalog only.
+    const emergencyStem = stem('emergency');
+    for (const doc of INDEX) {
+      const isEmergencyCategory = doc.category.id === EMERGENCY_CATEGORY_ID;
+      const matches = itemMatches(doc, [emergencyStem]);
+      if (isEmergencyCategory || matches.length) {
+        scored.push({ doc, matches, score: isEmergencyCategory ? 60 : 30, label: isEmergencyCategory ? 'emergency property repairs and response' : null });
       }
     }
   } else if (intentStems.length && !unknownWords.length && /\b(maintenance|repair|repairs|service|services|handyman)\b/.test(norm)) {

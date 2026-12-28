@@ -183,6 +183,17 @@ The version to send to the client is in [PRD_V1_CLIENT_CONTENT.md](PRD_V1_CLIENT
 6. **Copy rewrite for conversion:** PRD 4.5 says this happens once real business data is supplied.
 7. **Chatbot pricing decision:** Dr. Ajay and the client (section 5).
 
+## Local development: if the new home page does not appear
+
+The new home page, menus and service pages appear only when the Master Service Catalog is launched, meaning all 15 catalog pages are Approved and Live in the database the site is using. A local database created before the catalog launch (2026-12-16) has no catalog pages, so the site correctly falls back to the old pre-catalog pages, even with the new code. A quick sign: `/search/` works but the home page headline is still "Commercial maintenance. Carefully managed."
+
+Fix for a local or dev database only (never production):
+
+1. Check that `.env.local` points to a non-production database (`NEON_BRANCH=dev-local`).
+2. Run `npm run db:migrate`. It adds any missing catalog pages as drafts and refuses production targets.
+3. Publish the 15 catalog pages: through the CMS as an Approver, or by setting them to Approved and Live on the dev database.
+4. Reload http://127.0.0.1:3000/. A running `npm run dev` server does not need a restart.
+
 ## 7. Deployment
 
 - **Not deployed:** this branch is not merged and not deployed.

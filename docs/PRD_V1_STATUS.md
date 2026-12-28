@@ -281,3 +281,29 @@ is approved; no new design system).
 - Checks: 130 tests pass (1 skipped), build OK, 92/92 browser checks, 27/27 form
   checks on a throwaway SQLite database. 17 public pages at 1440/768/375px: no broken
   images, no horizontal scrolling, no console errors.
+
+### 9.1 UX and responsive refinements (2026-12-28)
+
+Styling only, still in `public/css/theme.css` (public pages only). No content, routes,
+APIs, data or form logic changed.
+
+- Header: the logo, menu and phone button stay on one row at every width from 960 to
+  1440px (tighter spacing between 960 and 1259px). Mobile menu items are at least 44px tall.
+- Smart Search: taller search bar (60px) with larger text and button; popular-search chips
+  are 44px tall on touch screens.
+- Urgent card: larger Call button; the "Request a quote" and "Existing client service
+  request" links are separate tap targets and no longer run together.
+- About: the three facts are clean bordered cards; the milestones table caption is left-aligned.
+- Featured services: 2 columns between 760 and 1199px so "View Details" and "Request a
+  Quote" stay on one row; card title links have a larger tap area.
+- Careers: page heading uses the same size as every other page.
+- Footer: 2 columns on mobile, 2 on small tablets, 4 on tablet/laptop (brand row on top),
+  5 on desktop; link and text rows share one vertical rhythm with larger tap areas.
+- Mobile: page-level action buttons stack full width; the existing sticky Call/Quote bar
+  is white with a soft shadow.
+- Audit of 37 public pages at 1440, 1024, 768 and 375px (148 page loads): no horizontal
+  scrolling, nothing past the screen edge, no clipped text, no distorted or broken
+  images, no console errors, header aligned on every page. The only remaining flag is an
+  inline phone link wrapping inside a sentence on Careers, which is normal text flow.
+- Checks: 130 tests pass (1 skipped), build OK, 92/92 browser checks, 27/27 form checks on a
+  throwaway SQLite database.

@@ -312,3 +312,114 @@ a:hover { color: var(--pc-green-hover); text-decoration-color: currentColor; }
 /* (inline colours now use var(--color-limestone), which this theme sets to white) */
 .consent-bar p,
 .consent-bar a { color: #FFFFFF; }
+
+/* =====================================================================
+   UX & responsive refinements (public pages only)
+   Breakpoints: desktop >= 1200, laptop 960-1199, tablet 600-959, mobile < 600.
+   ===================================================================== */
+
+/* ---------- Header & navigation ---------- */
+/* Narrow desktop (960-1259px): tighter spacing so logo, menu and phone button always fit on one row */
+@media (min-width: 960px) and (max-width: 1259.98px) {
+  .site-header__inner { column-gap: 0.75rem; }
+  .primary-nav__list { gap: 0.8rem; }
+  .primary-nav__link { font-size: 0.9rem; }
+  .header-phone { padding-inline: 0.6rem; }
+}
+.nav-toggle { min-height: 44px; min-width: 64px; border-radius: 8px; }
+
+/* ---------- Hero heading & Smart Search ---------- */
+.hero--search .hero--photo__content > h1 { text-wrap: balance; margin-bottom: 0.85rem; }
+.hero--search .smart-search { max-width: 44rem; }
+.smart-search__row { min-height: 60px; padding: 6px 6px 6px 16px; }
+.smart-search__row input[type="search"] { font-size: 1.05rem; min-height: 48px; }
+.smart-search__submit { min-height: 48px; padding-inline: 1.75rem; font-size: 1rem; }
+.smart-search__chip { min-height: 36px; padding: 0.3rem 0.85rem; }
+@media (max-width: 959.98px) {
+  /* touch screens: every chip and tag is at least 44px tall */
+  .smart-search__chip,
+  .catalog-jump a,
+  .project-facts__services a { min-height: 44px; padding-inline: 0.95rem; }
+}
+
+/* Urgent assistance card: the two secondary links sit side by side as separate tap targets */
+.hero-urgent-card__more { line-height: 1.4; }
+.hero-urgent-card__more a { display: inline-block; white-space: nowrap; padding-block: 0.66rem; }
+.hero-urgent-card__call { min-height: 52px; font-size: 1rem; }
+
+/* ---------- Buttons ---------- */
+.btn { min-height: 46px; }
+.btn--compact,
+.featured-services__actions .btn { min-height: 42px; }
+@media (max-width: 959.98px) {
+  .btn--compact,
+  .featured-services__actions .btn,
+  .search-result__actions .btn { min-height: 46px; }
+}
+
+/* ---------- About section ---------- */
+.about-facts > div {
+  background: #FFFFFF;
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--pc-sage);
+  border-radius: 10px;
+  box-shadow: var(--shadow-xs);
+  padding: 0.9rem 1.1rem;
+}
+#main-content table caption { text-align: left; caption-side: top; color: var(--color-muted-stone); padding-bottom: 0.6rem; }
+
+/* ---------- Service cards ---------- */
+/* Featured services: 2 columns on laptop/tablet so the card actions stay on one row */
+@media (min-width: 760px) and (max-width: 1199.98px) {
+  .grid-3.featured-services { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.featured-services__actions { flex-wrap: wrap; row-gap: 0.6rem; }
+/* Card title links: larger tap area without changing the layout */
+.service-card h3 a,
+.catalog-card__title a { display: inline-block; padding-block: 0.6rem; margin-block: -0.6rem; }
+.service-card h3,
+.catalog-card h3,
+.prop-card-pro__title,
+.project-card h3 { overflow-wrap: break-word; }
+
+/* ---------- Properties ---------- */
+.prop-card-pro__link { min-height: 44px; }
+.prop-card-pro { border-radius: 14px; }
+
+/* ---------- Careers: page heading matches every other page ---------- */
+.careers-hero-card__content h1 { font-size: clamp(2.15rem, 1.45rem + 2.65vw, 3.75rem); line-height: 1.1; }
+
+/* ---------- Footer ---------- */
+@media (max-width: 599.98px) {
+  .footer-grid--ref { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 1.25rem; }
+  .footer-grid--ref > :first-child { grid-column: 1 / -1; }
+}
+@media (min-width: 600px) and (max-width: 1199.98px) {
+  .footer-grid--ref { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2.25rem 1.75rem; }
+  .footer-grid--ref > :first-child { grid-column: 1 / -1; max-width: 40rem; }
+}
+@media (min-width: 600px) and (max-width: 899.98px) {
+  .footer-grid--ref { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.footer-links { line-height: 1.45; }
+@media (max-width: 959.98px) {
+  .site-footer .footer-links { gap: 0.1rem; }
+  .site-footer .footer-links a { display: inline-block; padding-block: 0.62rem; }
+  /* plain-text rows (address, hours) get the same vertical rhythm as the link rows */
+  .site-footer .footer-links li:not(:has(> a, > button)) { padding-block: 0.62rem; }
+}
+.footer-bottom { line-height: 1.6; }
+
+/* ---------- Mobile sticky Call / Quote bar ---------- */
+.mobile-sticky-cta { background: rgba(255, 255, 255, 0.97); box-shadow: 0 -6px 20px rgba(24, 42, 39, 0.08); }
+.mobile-sticky-cta .btn { min-height: 46px; }
+
+/* ---------- Mobile: page-level action buttons stack full width ---------- */
+@media (max-width: 599.98px) {
+  #main-content .hero__actions > .btn { flex: 1 1 100%; justify-content: center; }
+}
+/* Mobile menu: every item and sub-menu toggle is at least 44px tall */
+@media (max-width: 959.98px) {
+  .primary-nav a,
+  .primary-nav button { min-height: 44px; }
+}

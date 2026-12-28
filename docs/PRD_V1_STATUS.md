@@ -321,3 +321,21 @@ APIs, data or form logic changed.
   old stylesheet. `src/views/layout.js` now recomputes that version on each page outside
   production (production still computes it once at startup), so CSS edits show up after a
   normal refresh.
+
+### 9.3 Coffee colour theme restored (2026-12-28)
+
+At the client's request the original coffee palette is back on every public page. The colours were
+taken from Git (tokens.css, unchanged since main `18715c1`), not re-picked:
+Limestone #F4F0E8, Bone #E4DCCE, Carbon #24251F, Oxide #6B3026 (hover #53231B), Bronze #9B815D,
+Muted Stone #625F55, Elevated surface #FAF8F3.
+
+- `public/css/theme.css` no longer overrides any brand colour, so tokens.css and main.css colour the
+  site exactly as before the green themes. The file keeps only the shape, spacing and responsive
+  refinements (9.1) and the header-to-content spacing (9.2).
+- The About fact cards keep their 9.1 card layout, using the coffee card surface and Oxide left
+  border (the same colours the original design used for them).
+- The CTA paragraph inline colour in `src/views/public-pages.js` is back to rgba(244,240,232,0.88),
+  identical to main. Other inline colours already use the tokens.
+- Layout check: header height, first-section padding and first-text position are identical to the
+  previous commit at 1440/768/375 (measured in the browser before and after).
+- Admin pages do not load theme.css and are unchanged.

@@ -254,7 +254,7 @@ export function renderPublicLayout({
       <div class="site-header__actions">
         <!-- Direct Location & Operating Hours Indicator -->
         <details class="header-info-dropdown" id="header-info-menu">
-          <summary class="header-info-trigger" aria-label="Location, hours, and direct support links">
+          <summary class="header-info-trigger" aria-label="Phoenix, AZ: location, hours, and direct support links">
             <span class="header-info-pill">Phoenix, AZ</span>
             <svg class="dropdown-icon" width="12" height="12" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
               <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd"/>

@@ -4011,7 +4011,7 @@ picture.static-photo {
 .search-result:first-child { border-top: 1px solid var(--border-subtle); padding-top: 1rem; }
 .search-result__head { display: flex; align-items: center; gap: 0.7rem; margin-bottom: 0.55rem; }
 .search-result__head .service-icon { width: 36px; height: 36px; margin: 0; border-radius: 8px; }
-.search-result__title { margin: 0; font-size: 1.1rem; }
+.search-result__title { margin: 0; font-size: 1.1rem; line-height: 1.24; letter-spacing: -0.012em; }
 .search-result__label { margin: 0 0 0.3rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-muted-stone); }
 .search-result__items { padding-left: 1.1rem; margin-bottom: 0.85rem; }
 .search-result mark, .search-result__summary mark {
@@ -4433,6 +4433,13 @@ picture.static-photo {
 .cred-services { display: grid; gap: 1.25rem; }
 .cred-services ul { margin: 0; padding-left: 1.15rem; }
 .cred-services li { margin-bottom: 0.3rem; }
+.cred-services h3 a { color: var(--color-carbon); text-decoration: none; }
+.cred-services h3 a:hover { color: var(--color-oxide); text-decoration: underline; }
+.cred-services__note { margin: 1.1rem 0 0; color: var(--color-muted-stone); }
+@media (min-width: 600px) and (max-width: 959.98px) {
+  .cred-services--catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cred-services--catalog > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
 @media (min-width: 600px) {
   .cred-facts > div { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); column-gap: 1rem; align-items: baseline; }
   .cred-facts dd { margin: 0; }
@@ -4440,8 +4447,9 @@ picture.static-photo {
   .cred-licenses__list li { padding-inline: 0.4rem; white-space: nowrap; }
 }
 @media (min-width: 768px) {
-  .cred-services { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .cred-services:not(.cred-services--catalog) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (min-width: 960px) {
   .cred-columns { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+  .cred-services--catalog { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

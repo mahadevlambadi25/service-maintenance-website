@@ -107,7 +107,7 @@ export function renderSearchResults(result, { settings, hrefFor = (_id, slug) =>
           return `<li class="search-result" data-service-id="${escapeHtml(r.id)}">
           <div class="search-result__head">
             ${serviceIcon(r.id, 20)}
-            <h3 class="search-result__title"><a href="${href}">${escapeHtml(r.title)}</a></h3>
+            <h2 class="search-result__title"><a href="${href}">${escapeHtml(r.title)}</a></h2>
           </div>
           ${
             r.matchedItems.length

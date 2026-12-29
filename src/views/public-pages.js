@@ -1141,11 +1141,11 @@ export function renderPropertiesOverviewPage({ page, rev, settings }) {
 
       <!-- Five confirmed property types (Master Service Catalog "Properties We Serve") -->
       <h2 id="property-types-title" class="visually-hidden">Properties we serve</h2>
-      <div class="properties-grid properties-grid--five" role="list" aria-labelledby="property-types-title">
+      <div class="properties-grid properties-grid--five">
         ${propertyTypes
           .map(
             (t) => `
-          <article class="prop-card-pro" role="listitem" id="property-${escapeHtml(t.id)}">
+          <article class="prop-card-pro" id="property-${escapeHtml(t.id)}">
             <div class="prop-card-pro__media${t.photo ? '' : ' prop-card-pro__media--pending'}">
               ${t.photo
                 ? renderStaticPhoto({ name: t.photo, alt: t.alt, className: 'prop-card-pro__img', width: 600, height: 338, sizes: '(max-width: 767px) 100vw, (max-width: 1099px) 50vw, 33vw' })
@@ -1567,7 +1567,54 @@ export function renderAboutPage({ settings }) {
   ${settings ? renderQuoteCallBand(settings) : ''}`;
 }
 
-export function renderCredentialsPage({ settings }) {
+/** The same categories and wording as section 2 of the Capabilities PDF (src/lib/pdf-generator.js). */
+function renderCredentialServiceCategories() {
+  return `<div class="cred-services cred-services--catalog">
+          ${SERVICE_CATEGORIES.map(
+            (c) => `<article class="cred-card">
+            <h3><a href="${escapeHtml(c.slug)}">${escapeHtml(c.title)}</a></h3>
+            <ul>${c.sections.map((sec) => `<li>${escapeHtml(sec.heading)}</li>`).join('')}</ul>
+          </article>`
+          ).join('')}
+        </div>
+        <p class="cred-services__note">Recurring service programs are available with customized schedules based on property needs, client requirements and applicable regulations.</p>`;
+}
+
+/** Shown until the Master Service Catalog is launched (the PDF also lists three pillars until then). */
+function renderCredentialServicePillars() {
+  return `<div class="cred-services">
+          <article class="cred-card">
+            <h3>Recurring Property Care</h3>
+            <ul>
+              <li>Day porter</li>
+              <li>Pressure washing</li>
+              <li>Sweeping</li>
+              <li>Roof cleaning and observations</li>
+            </ul>
+          </article>
+          <article class="cred-card">
+            <h3>Commercial Maintenance &amp; Repairs</h3>
+            <ul>
+              <li>Interior finishes</li>
+              <li>Doors and hardware</li>
+              <li>Electrical and plumbing coordination</li>
+              <li>Concrete</li>
+              <li>Warehouse scrim and insulation</li>
+              <li>Welding</li>
+            </ul>
+          </article>
+          <article class="cred-card">
+            <h3>Tenant Improvements &amp; Make-Ready</h3>
+            <ul>
+              <li>Interior build-outs</li>
+              <li>White-shell turnovers</li>
+              <li>Final cleaning</li>
+            </ul>
+          </article>
+        </div>`;
+}
+
+export function renderCredentialsPage({ settings, catalogLaunched = false }) {
   const rocNumbers = String(settings.roc_numbers || '').split(',').map((n) => n.trim()).filter(Boolean);
   // "Statement (Type A, Type B)" is shown as a sentence plus one tag per type; any other wording is shown as written.
   const insurance = String(settings.insurance_statement || '').match(/^([^()]+)\(([^()]+)\)\.?$/);
@@ -1627,36 +1674,7 @@ export function renderCredentialsPage({ settings }) {
 
       <section class="cred-section" aria-labelledby="html-cap-title">
         <h2 id="html-cap-title">What we do</h2>
-        <div class="cred-services">
-          <article class="cred-card">
-            <h3>Recurring Property Care</h3>
-            <ul>
-              <li>Day porter</li>
-              <li>Pressure washing</li>
-              <li>Sweeping</li>
-              <li>Roof cleaning and observations</li>
-            </ul>
-          </article>
-          <article class="cred-card">
-            <h3>Commercial Maintenance &amp; Repairs</h3>
-            <ul>
-              <li>Interior finishes</li>
-              <li>Doors and hardware</li>
-              <li>Electrical and plumbing coordination</li>
-              <li>Concrete</li>
-              <li>Warehouse scrim and insulation</li>
-              <li>Welding</li>
-            </ul>
-          </article>
-          <article class="cred-card">
-            <h3>Tenant Improvements &amp; Make-Ready</h3>
-            <ul>
-              <li>Interior build-outs</li>
-              <li>White-shell turnovers</li>
-              <li>Final cleaning</li>
-            </ul>
-          </article>
-        </div>
+        ${catalogLaunched ? renderCredentialServiceCategories() : renderCredentialServicePillars()}
         <h3 class="cred-section__sub">Properties we work on</h3>
         <ul class="cred-tags cred-tags--large" role="list">
           <li>Industrial, warehouse and distribution facilities</li>
@@ -2397,7 +2415,7 @@ export function renderCareersOverviewPage({ openJobs, settings }) {
                   <p>Interested in future opportunities across Greater Phoenix? Contact our recruiting team directly:</p>
                   <div class="hero__actions" style="justify-content:center;margin-top:0.75rem;">
                     <a href="mailto:${escapeHtml(settings.recruiting_contact)}" class="btn btn--secondary">Email ${escapeHtml(settings.recruiting_contact)}</a>
-                    <a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--ghost-light">Call ${escapeHtml(settings.phone_display)}</a>
+                    <a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary">Call ${escapeHtml(settings.phone_display)}</a>
                   </div>
                 </div>
               </div>`

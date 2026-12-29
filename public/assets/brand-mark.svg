@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 44 44" width="44" height="44" role="img" aria-label="Service Maintenance Architectural Monogram">
-  <rect x="1" y="1" width="42" height="42" fill="#24251F" stroke="#9B815D" stroke-width="2"/>
-  <path d="M10 32V12h12v4H14v4h7v4h-7v8h-4zm15 0V12h9v4h-5v12h5v4h-9z" fill="#F4F0E8"/>
-  <rect x="25" y="20" width="9" height="4" fill="#6B3026"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 1240" role="img" aria-label="Service Maintenance"><rect width="1240" height="1240" rx="160" fill="#fff"/><g transform="translate(-82 245)"><path fill="#071E3F" fill-rule="evenodd" d="M288 281L640 113L1140 273V592L1255 614L640 637L149 616L288 589ZM320 310V586H347V298ZM378 284L379 586H408V270ZM442 256L443 586H475V240ZM510 225L511 586H546V208ZM585 190L586 586H627V170ZM697 336V574H802V351ZM850 357V574H946V371ZM991 377V574H1084V390Z"/></g></svg>

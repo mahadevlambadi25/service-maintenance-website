@@ -290,7 +290,7 @@ function renderAuthPage({ title, nonce, body }) {
 <body class="auth-page">
   <main id="main-content" class="auth-main">
     <div class="auth-box">
-      <a href="/" class="auth-brand"><img src="/assets/brand-mark.svg" alt="" width="40" height="40"><span>Service Maintenance</span></a>
+      <a href="/" class="auth-brand"><img src="/assets/logo-full.svg" alt="Service Maintenance: Commercial Property Maintenance Services" width="1246" height="875"></a>
       ${body}
     </div>
   </main>
@@ -424,8 +424,7 @@ export function renderAdminShell({ title, subtitle = '', user, csrfToken, curren
       <div class="admin-sidebar__header">
         <div style="min-width:0;flex:1;">
           <div class="admin-sidebar__brand-row">
-            <img src="/assets/brand-mark.svg" alt="" width="28" height="28" class="admin-sidebar__logo">
-            <div class="admin-sidebar__brand">Service Maintenance</div>
+            <img src="/assets/logo-horizontal-light.svg" alt="Service Maintenance" width="1780" height="246" class="admin-sidebar__logo">
           </div>
           <div class="admin-sidebar__user">
             <span class="admin-sidebar__avatar" aria-hidden="true">${escapeHtml(userInitials)}</span>

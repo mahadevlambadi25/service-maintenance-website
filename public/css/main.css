@@ -371,34 +371,21 @@ a:hover {
   flex-shrink: 0;
 }
 
-.brand-lockup img {
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-xs);
-  flex-shrink: 0;
+/* Official logo (mark + wordmark, 1780x246). Width drives the size; height follows the ratio. */
+.brand-lockup__logo {
+  display: block;
+  width: 250px;
+  max-width: 100%;
+  height: auto;
 }
 
-.brand-lockup__text {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.15;
+@media (min-width: 600px) and (max-width: 959.98px) {
+  .brand-lockup__logo { width: 290px; }
 }
 
-.brand-lockup__name {
-  font-family: var(--font-display);
-  font-size: 1.12rem;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  color: var(--color-carbon);
-  white-space: nowrap;
-}
-
-.brand-lockup__sub {
-  font-size: 0.66rem;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  font-weight: 600;
-  color: var(--color-muted-stone);
-  white-space: nowrap;
+/* Narrowest desktop row: logo, full menu and phone button share ~870px */
+@media (min-width: 960px) and (max-width: 1019.98px) {
+  .brand-lockup__logo { width: 204px; }
 }
 
 @media (max-width: 420px) {
@@ -408,14 +395,6 @@ a:hover {
   .brand-lockup {
     min-width: 0;
     flex-shrink: 1;
-    gap: 0.45rem;
-  }
-  .brand-lockup__name {
-    font-size: 0.98rem;
-  }
-  .brand-lockup__sub {
-    font-size: 0.6rem;
-    letter-spacing: 0.04em;
   }
 }
 
@@ -438,7 +417,8 @@ a:hover {
   display: none;
 }
 
-@media (min-width: 1040px) {
+/* From 1180px: below that the logo, menu and phone button need the full row */
+@media (min-width: 1180px) {
   .header-info-dropdown {
     display: block;
   }
@@ -1027,8 +1007,8 @@ a:hover {
 
 .project-cover--placeholder img,
 .panel .project-cover--placeholder img {
-  width: 56px;
-  height: 56px;
+  width: 96px;
+  height: 45px;
   object-fit: contain;
   opacity: 0.35;
 }
@@ -2213,18 +2193,14 @@ body[data-consent="undecided"] .site-footer {
 }
 
 .footer-brand-row {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  margin-bottom: 0.85rem;
+  margin: 0 0 1rem;
+  line-height: 0;
 }
 
-.footer-sub {
-  display: block;
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #D4CEC2;
+.footer-logo {
+  width: 280px;
+  max-width: 100%;
+  height: auto;
 }
 
 .hero__lead {

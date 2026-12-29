@@ -59,12 +59,15 @@ h1 { font-weight: 500; }
    ===================================================================== */
 
 /* ---------- Header & navigation ---------- */
-/* Narrow desktop (960-1259px): tighter spacing so logo, menu and phone button always fit on one row */
-@media (min-width: 960px) and (max-width: 1259.98px) {
+/* Desktop: spacing that keeps logo, menu and phone button on one row, inside the page margins */
+@media (min-width: 960px) {
   .site-header__inner { column-gap: 0.75rem; }
   .primary-nav__list { gap: 0.8rem; }
   .primary-nav__link { font-size: 0.9rem; }
   .header-phone { padding-inline: 0.6rem; }
+}
+@media (min-width: 1260px) {
+  .primary-nav__list { gap: 1.1rem; }
 }
 .nav-toggle { min-height: 44px; min-width: 64px; border-radius: 8px; }
 

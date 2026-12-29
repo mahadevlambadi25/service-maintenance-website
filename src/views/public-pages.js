@@ -1568,47 +1568,106 @@ export function renderAboutPage({ settings }) {
 }
 
 export function renderCredentialsPage({ settings }) {
+  const rocNumbers = String(settings.roc_numbers || '').split(',').map((n) => n.trim()).filter(Boolean);
+  // "Statement (Type A, Type B)" is shown as a sentence plus one tag per type; any other wording is shown as written.
+  const insurance = String(settings.insurance_statement || '').match(/^([^()]+)\(([^()]+)\)\.?$/);
+  const insuranceHtml = insurance
+    ? `${escapeHtml(insurance[1].trim())}
+              <ul class="cred-tags" role="list">${insurance[2].split(',').map((t) => `<li>${escapeHtml(t.trim())}</li>`).join('')}</ul>`
+    : escapeHtml(settings.insurance_statement);
   return `
   <section class="section">
-    <div class="container">
+    <div class="container cred-page">
       ${renderBreadcrumbs([{ label: 'Home', href: '/' }, { label: 'Credentials', href: '/credentials/' }])}
       <span class="eyebrow">Procurement &amp; Vendor Onboarding</span>
-      <h1>Credentials, licensing &amp; Capabilities Statement</h1>
-      <p style="font-size:1.1rem;color:var(--color-muted-stone);">Verify legal entity details, Arizona Registrar of Contractors numbers, insurance confirmation process, and download our ungated Capabilities Statement.</p>
+      <h1>Credentials &amp; licensing</h1>
+      <p class="section-header__lead">Our license numbers, company details and insurance information in one place, with a Capabilities Statement you can download.</p>
 
-      <div class="grid-2" style="margin-top:1.75rem;">
-        <div class="panel">
-          <h2>Legal Identity &amp; Licensing</h2>
-          <dl>
-            <dt><strong>Trading Name</strong></dt><dd style="margin-bottom:0.6rem;">${escapeHtml(settings.trading_name)}</dd>
-            <dt><strong>Legal Entity</strong></dt><dd style="margin-bottom:0.6rem;">${escapeHtml(settings.legal_entity)}</dd>
-            <dt><strong>Arizona ROC Numbers</strong></dt>
-            <dd style="margin-bottom:0.6rem;">${escapeHtml(settings.roc_numbers)}<br><small class="muted">Verify current active status and classifications via <a href="https://roc.az.gov/" target="_blank" rel="noopener noreferrer">roc.az.gov</a>. License numbers do not imply all trades are self-performed in-house.</small></dd>
-            <dt><strong>Insurance Documentation</strong></dt><dd style="margin-bottom:0.6rem;">${escapeHtml(settings.insurance_statement)}</dd>
-            <dt><strong>Office Telephone &amp; Hours</strong></dt><dd>${escapeHtml(settings.phone_display)} &middot; ${escapeHtml(settings.hours_display)}</dd>
-          </dl>
-        </div>
-
-        <div class="panel panel--light">
-          <h2>Capabilities Statement (PDF &amp; HTML)</h2>
-          <p>Download our concise procurement overview without filling out a contact form. Certificates of Insurance (COIs) and vendor onboarding packages are provided via our monitored operations workflow.</p>
-          <div class="hero__actions">
-            <a href="/credentials/capabilities.pdf" class="btn btn--primary" download="Service-Maintenance-Capabilities.pdf" data-track="download_capabilities">Download Capabilities PDF</a>
-            <a href="/request-proposal/?service=procurement" class="btn btn--secondary">Request Insurance / Onboarding Docs</a>
+      <section class="cred-licenses" aria-labelledby="cred-license-title">
+        <div class="cred-licenses__head">
+          <div>
+            <h2 id="cred-license-title">Arizona ROC license numbers</h2>
+            <p>Issued by the Arizona Registrar of Contractors. Check current status and classifications on the official website.</p>
           </div>
-          <p class="muted" style="font-size:0.86rem;margin-top:1rem;margin-bottom:0;">Note: Downloading the Capabilities PDF is ungated and is not treated as a qualified sales lead.</p>
+          <a href="https://roc.az.gov/" class="btn btn--secondary" target="_blank" rel="noopener noreferrer">Verify on roc.az.gov<span class="visually-hidden"> (opens in a new tab)</span></a>
         </div>
-      </div>
-
-      <section style="margin-top:2.5rem;" aria-labelledby="html-cap-title">
-        <h2 id="html-cap-title">Accessible HTML Capabilities Summary</h2>
-        <p><strong>Service Pillars:</strong> (1) Recurring Property Care (day porter, pressure washing, sweeping, roof cleaning/observations); (2) Commercial Maintenance &amp; Repairs (interior finishes, doors/hardware, electrical/plumbing coordination, concrete, warehouse scrim/insulation, welding); (3) Tenant Improvements &amp; Make-Ready (interior build-outs, white-shell turnovers, final cleaning).</p>
-        <p><strong>Primary Property Types:</strong> Industrial, warehouse, and distribution facilities; retail centers; commercial office and multi-tenant buildings; commercial property management portfolios.</p>
-        <p><strong>Geographic Coverage:</strong> Greater Phoenix, Arizona.</p>
+        <ul class="cred-licenses__list" role="list">
+          ${rocNumbers.map((n) => `<li>${escapeHtml(n)}</li>`).join('')}
+        </ul>
+        <p class="cred-licenses__note">License numbers do not imply all trades are self-performed in-house.</p>
       </section>
 
-      <section style="margin-top:2.5rem;" aria-labelledby="cred-faq-heading">
-        <h2 id="cred-faq-heading">Procurement &amp; vendor onboarding FAQ</h2>
+      <div class="cred-columns">
+        <section class="cred-card" aria-labelledby="cred-company-title">
+          <h2 id="cred-company-title">Company details</h2>
+          <dl class="cred-facts">
+            <div><dt>Trading name</dt><dd>${escapeHtml(settings.trading_name)}</dd></div>
+            <div><dt>Legal entity</dt><dd>${escapeHtml(settings.legal_entity)}</dd></div>
+            <div><dt>Insurance</dt><dd>${insuranceHtml}</dd></div>
+            <div><dt>Phone</dt><dd><a href="tel:${escapeHtml(settings.phone_e164)}" data-track="phone_click">${escapeHtml(settings.phone_display)}</a></dd></div>
+            <div><dt>Office hours</dt><dd>${escapeHtml(settings.hours_display)}</dd></div>
+            <div><dt>Area served</dt><dd>Greater Phoenix, Arizona</dd></div>
+          </dl>
+        </section>
+
+        <section class="cred-card cred-docs" aria-labelledby="cred-docs-title">
+          <h2 id="cred-docs-title">Get our documents</h2>
+          <div class="cred-docs__item">
+            <h3>Capabilities Statement</h3>
+            <p>A short company overview for procurement teams. No form needed.</p>
+            <a href="/credentials/capabilities.pdf" class="btn btn--primary" download="Service-Maintenance-Capabilities.pdf" data-track="download_capabilities">Download Capabilities PDF</a>
+          </div>
+          <div class="cred-docs__item">
+            <h3>Insurance &amp; vendor onboarding</h3>
+            <p>Ask our team for a Certificate of Insurance (COI) or a vendor onboarding package.</p>
+            <a href="/request-proposal/?service=procurement" class="btn btn--secondary">Request Insurance / Onboarding Docs</a>
+          </div>
+        </section>
+      </div>
+
+      <section class="cred-section" aria-labelledby="html-cap-title">
+        <h2 id="html-cap-title">What we do</h2>
+        <div class="cred-services">
+          <article class="cred-card">
+            <h3>Recurring Property Care</h3>
+            <ul>
+              <li>Day porter</li>
+              <li>Pressure washing</li>
+              <li>Sweeping</li>
+              <li>Roof cleaning and observations</li>
+            </ul>
+          </article>
+          <article class="cred-card">
+            <h3>Commercial Maintenance &amp; Repairs</h3>
+            <ul>
+              <li>Interior finishes</li>
+              <li>Doors and hardware</li>
+              <li>Electrical and plumbing coordination</li>
+              <li>Concrete</li>
+              <li>Warehouse scrim and insulation</li>
+              <li>Welding</li>
+            </ul>
+          </article>
+          <article class="cred-card">
+            <h3>Tenant Improvements &amp; Make-Ready</h3>
+            <ul>
+              <li>Interior build-outs</li>
+              <li>White-shell turnovers</li>
+              <li>Final cleaning</li>
+            </ul>
+          </article>
+        </div>
+        <h3 class="cred-section__sub">Properties we work on</h3>
+        <ul class="cred-tags cred-tags--large" role="list">
+          <li>Industrial, warehouse and distribution facilities</li>
+          <li>Retail centers</li>
+          <li>Commercial office and multi-tenant buildings</li>
+          <li>Commercial property management portfolios</li>
+        </ul>
+      </section>
+
+      <section class="cred-section" aria-labelledby="cred-faq-heading">
+        <h2 id="cred-faq-heading">Common questions</h2>
         ${renderFaqAccordion([
           {
             q: 'Can we verify Arizona ROC license status independently?',

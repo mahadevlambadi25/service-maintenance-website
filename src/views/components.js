@@ -133,7 +133,7 @@ export function renderProjectCoverMedia(project, { loading = 'lazy', variant = '
   }
   if (!project.cover_derivative_key) {
     return `<div class="${cls} project-cover--placeholder" role="img" aria-label="Project photo not yet available">
-      <img src="/assets/brand-mark.svg" alt="" width="56" height="56" aria-hidden="true">
+      <img src="/assets/logo-mark.svg" alt="" width="96" height="45" aria-hidden="true">
     </div>`;
   }
   return `<figure class="${cls}">${renderResponsivePicture({

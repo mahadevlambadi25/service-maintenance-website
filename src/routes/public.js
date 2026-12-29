@@ -455,7 +455,7 @@ export async function handlePublicRoute(req, res, db, urlObj, nonce, storagePath
             title: rev.meta_title,
             metaDescription: rev.meta_description,
             canonicalPath: page.slug,
-            bodyHtml: Pages.renderCredentialsPage({ settings }),
+            bodyHtml: Pages.renderCredentialsPage({ settings, catalogLaunched }),
           })
         );
         return true;

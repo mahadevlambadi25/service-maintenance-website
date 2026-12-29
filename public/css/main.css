@@ -371,34 +371,21 @@ a:hover {
   flex-shrink: 0;
 }
 
-.brand-lockup img {
-  border-radius: var(--radius);
-  box-shadow: var(--shadow-xs);
-  flex-shrink: 0;
+/* Official logo (mark + wordmark, 1780x246). Width drives the size; height follows the ratio. */
+.brand-lockup__logo {
+  display: block;
+  width: 250px;
+  max-width: 100%;
+  height: auto;
 }
 
-.brand-lockup__text {
-  display: flex;
-  flex-direction: column;
-  line-height: 1.15;
+@media (min-width: 600px) and (max-width: 959.98px) {
+  .brand-lockup__logo { width: 290px; }
 }
 
-.brand-lockup__name {
-  font-family: var(--font-display);
-  font-size: 1.12rem;
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  color: var(--color-carbon);
-  white-space: nowrap;
-}
-
-.brand-lockup__sub {
-  font-size: 0.66rem;
-  letter-spacing: 0.07em;
-  text-transform: uppercase;
-  font-weight: 600;
-  color: var(--color-muted-stone);
-  white-space: nowrap;
+/* Narrowest desktop row: logo, full menu and phone button share ~870px */
+@media (min-width: 960px) and (max-width: 1019.98px) {
+  .brand-lockup__logo { width: 204px; }
 }
 
 @media (max-width: 420px) {
@@ -408,14 +395,6 @@ a:hover {
   .brand-lockup {
     min-width: 0;
     flex-shrink: 1;
-    gap: 0.45rem;
-  }
-  .brand-lockup__name {
-    font-size: 0.98rem;
-  }
-  .brand-lockup__sub {
-    font-size: 0.6rem;
-    letter-spacing: 0.04em;
   }
 }
 
@@ -438,7 +417,8 @@ a:hover {
   display: none;
 }
 
-@media (min-width: 1040px) {
+/* From 1180px: below that the logo, menu and phone button need the full row */
+@media (min-width: 1180px) {
   .header-info-dropdown {
     display: block;
   }
@@ -1027,8 +1007,8 @@ a:hover {
 
 .project-cover--placeholder img,
 .panel .project-cover--placeholder img {
-  width: 56px;
-  height: 56px;
+  width: 96px;
+  height: 45px;
   object-fit: contain;
   opacity: 0.35;
 }
@@ -2213,18 +2193,14 @@ body[data-consent="undecided"] .site-footer {
 }
 
 .footer-brand-row {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  margin-bottom: 0.85rem;
+  margin: 0 0 1rem;
+  line-height: 0;
 }
 
-.footer-sub {
-  display: block;
-  font-size: 0.7rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #D4CEC2;
+.footer-logo {
+  width: 280px;
+  max-width: 100%;
+  height: auto;
 }
 
 .hero__lead {
@@ -4035,7 +4011,7 @@ picture.static-photo {
 .search-result:first-child { border-top: 1px solid var(--border-subtle); padding-top: 1rem; }
 .search-result__head { display: flex; align-items: center; gap: 0.7rem; margin-bottom: 0.55rem; }
 .search-result__head .service-icon { width: 36px; height: 36px; margin: 0; border-radius: 8px; }
-.search-result__title { margin: 0; font-size: 1.1rem; }
+.search-result__title { margin: 0; font-size: 1.1rem; line-height: 1.24; letter-spacing: -0.012em; }
 .search-result__label { margin: 0 0 0.3rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--color-muted-stone); }
 .search-result__items { padding-left: 1.1rem; margin-bottom: 0.85rem; }
 .search-result mark, .search-result__summary mark {
@@ -4047,6 +4023,100 @@ picture.static-photo {
 }
 .search-result__actions { padding-top: 0.75rem; border-top: 1px solid var(--border-subtle); }
 .search-result__actions .service-card__link { margin-left: auto; min-height: 40px; }
+/* Home page results: horizontal card, details left and actions right. Sized by the results column
+   (container query), not the screen, because the urgent-call card shares the row on desktop.
+   Narrower than 29rem (phones) the card keeps the stacked layout above. */
+.hero--search .search-results__list { container-type: inline-size; }
+@container (min-width: 29rem) {
+  .hero--search .search-result {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto 1fr;
+    column-gap: 1.25rem;
+  }
+  .hero--search .search-result > * { grid-column: 1; }
+  .hero--search .search-result__label,
+  .hero--search .search-result__items,
+  .hero--search .search-result__summary { margin-left: calc(36px + 0.7rem); }
+  .hero--search .search-result__items,
+  .hero--search .search-result__summary { margin-bottom: 0; }
+  .hero--search .search-result > .search-result__actions {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    align-self: center;
+    flex-direction: column;
+    flex-wrap: nowrap;
+    align-items: stretch;
+    gap: 0.5rem;
+    padding: 0 0 0 1.25rem;
+    border-top: 0;
+    border-left: 1px solid var(--border-subtle);
+  }
+  .hero--search .search-result__actions .btn { flex: none; justify-content: center; }
+  .hero--search .search-result__actions .service-card__link { flex: none; align-self: center; margin: 0; }
+}
+/* Home page, desktop: the whole results card is two columns (urgent notice + answer | services)
+   and spans the full container below the search box and the urgent-call card. display:contents
+   lets the results join the hero grid, so the card can never overlap the urgent-call card.
+   Applies only while matching services are shown; below 960px everything stacks. */
+@media (min-width: 960px) {
+  .hero--search .hero--photo__grid:has([data-search-kind="match"]) {
+    grid-template-rows: auto auto auto 1fr;
+    row-gap: 0;
+  }
+  .hero--photo__grid:has([data-search-kind="match"]) > .hero--photo__content,
+  .hero--photo__grid:has([data-search-kind="match"]) .smart-search { display: contents; }
+  .hero--photo__grid:has([data-search-kind="match"]) > .hero--photo__content > :not(.hero__lead),
+  .hero--photo__grid:has([data-search-kind="match"]) .smart-search__form { grid-column: 1; min-width: 0; max-width: 40rem; }
+  .hero--photo__grid:has([data-search-kind="match"]) .smart-search__form { width: 100%; margin-top: 0.6rem; } /* + the lead's 1rem = usual 1.6rem gap */
+  .hero--photo__grid:has([data-search-kind="match"]) > .hero-urgent-card { grid-column: 2; grid-row: 1 / span 4; }
+  .hero--photo__grid:has([data-search-kind="match"]) .smart-search__results { grid-column: 1 / -1; min-width: 0; margin-top: 1.5rem; }
+  .hero--photo__grid:has([data-search-kind="match"]) .hero__trust-pills { grid-column: 1 / -1; max-width: none; }
+
+  .hero--search .search-results[data-search-kind="match"] {
+    display: grid;
+    grid-template-columns: minmax(15rem, 19rem) minmax(0, 1fr);
+    column-gap: 1.5rem;
+    align-items: start;
+  }
+  /* Long result lists: the notice and call button stay in view beside them */
+  .hero--search .search-results__intro { position: sticky; top: 5.5rem; }
+  .hero--search.hero--photo:has([data-search-kind="match"]) { overflow: clip; } /* "hidden" would block sticky */
+  .hero--search .search-results__intro .search-results__answer { margin-bottom: 0; }
+  .hero--search .search-results__intro .search-urgent > div { flex: 1 1 8rem; }
+  .hero--search .search-results__intro .search-urgent .btn { flex: 1 1 100%; justify-content: center; }
+  /* Left column content is centred; with one service it also sits level with the middle of the card */
+  .hero--search .search-results__intro { text-align: center; }
+  .hero--search .search-results:has(.search-result:only-child) { align-items: center; }
+  .hero--search .search-results:has(.search-result:only-child) .search-results__intro { position: static; }
+  .hero--search .search-results__intro .search-urgent { flex-direction: column; justify-content: center; gap: 0.7rem; padding: 1.1rem 1rem; }
+  .hero--search .search-results__intro .search-urgent > div { flex: none; line-height: 1.45; }
+  .hero--search .search-results__intro .search-urgent > div span { display: block; margin-top: 0.2rem; }
+  .hero--search .search-results__intro .search-urgent .btn { flex: none; width: 100%; }
+  .hero--search .search-results__intro .search-results__answer { flex-direction: column; align-items: center; gap: 0.25rem; }
+  /* Not urgent: the tick becomes the focal point of the column */
+  .hero--search .search-results__intro:not(:has(.search-urgent)) .search-results__answer strong { font-size: 1.08rem; }
+  .hero--search .search-results__intro:not(:has(.search-urgent)) .search-results__answer strong::before {
+    display: flex;
+    width: 2.75rem;
+    height: 2.75rem;
+    margin: 0 auto 0.7rem;
+    font-size: 1.25rem;
+  }
+  /* Several services, not urgent: a side column would be mostly empty, so the message becomes a
+     centred heading line and the service cards use the full width */
+  .hero--search .search-results:has(.search-result + .search-result):not(:has(.search-urgent)) { grid-template-columns: minmax(0, 1fr); row-gap: 1.1rem; }
+  .hero--search .search-results:has(.search-result + .search-result):not(:has(.search-urgent)) .search-results__intro { position: static; }
+  .hero--search .search-results:has(.search-result + .search-result):not(:has(.search-urgent)) .search-results__answer { max-width: none; flex-direction: row; justify-content: center; align-items: center; gap: 0.35rem 0.6rem; }
+  .hero--search .search-results:has(.search-result + .search-result):not(:has(.search-urgent)) .search-results__answer strong::before {
+    display: inline-flex;
+    width: 1.75rem;
+    height: 1.75rem;
+    margin: 0 0.55rem 0 0;
+    font-size: 0.95rem;
+    vertical-align: middle;
+  }
+}
 .search-results__try { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; margin: 0 0 1rem; font-size: 0.84rem; color: var(--color-muted-stone); }
 .search-results__try > span { font-weight: 600; }
 .search-urgent {
@@ -4313,4 +4383,73 @@ picture.static-photo {
 }
 @media (min-width: 600px) and (max-width: 959.98px) {
   .about-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: none; }
+}
+
+/* Credentials page: license numbers first, then company details and documents, services, FAQ */
+.cred-page h2 { font-size: clamp(1.4rem, 1.2rem + 0.8vw, 1.8rem); }
+.cred-page h3 { font-size: 1.15rem; margin: 0 0 0.5rem; }
+.cred-card,
+.cred-licenses {
+  border: 1px solid var(--border-subtle);
+  border-radius: 14px;
+  background: var(--color-surface-elevated);
+  box-shadow: var(--shadow-xs);
+  padding: clamp(1.25rem, 2.6vw, 1.9rem);
+}
+.cred-licenses { margin-top: 1.75rem; background: var(--color-bone); border-top: 4px solid var(--color-oxide); }
+.cred-licenses__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem 2rem; }
+.cred-licenses__head > div { flex: 1 1 20rem; }
+.cred-licenses__head h2 { margin: 0 0 0.35rem; }
+.cred-licenses__head p { margin: 0; }
+.cred-licenses__list { list-style: none; margin: 1.35rem 0 0; padding: 0; display: grid; gap: 0.85rem; }
+.cred-licenses__list li {
+  padding: 1rem;
+  border: 1px solid var(--border-bronze);
+  border-radius: 10px;
+  background: var(--color-surface-elevated);
+  text-align: center;
+  font-size: clamp(1.35rem, 1.1rem + 0.8vw, 1.7rem);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.cred-licenses__note { margin: 1rem 0 0; font-size: 0.92rem; color: var(--color-muted-stone); }
+.cred-columns { display: grid; gap: 1.25rem; margin-top: 1.25rem; }
+.cred-card h2 { margin: 0 0 0.75rem; }
+.cred-facts { margin: 0; }
+.cred-facts > div { padding: 0.8rem 0; border-top: 1px solid var(--border-subtle); }
+.cred-facts > div:last-child { padding-bottom: 0; }
+.cred-facts dt { font-size: 0.92rem; font-weight: 600; color: var(--color-muted-stone); }
+.cred-facts dd { margin: 0.1rem 0 0; font-weight: 600; color: var(--color-carbon); }
+.cred-tags { list-style: none; margin: 0.55rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.45rem; }
+.cred-tags li { padding: 0.25rem 0.7rem; border: 1px solid var(--border-medium); border-radius: 8px; background: var(--color-limestone); font-size: 0.9rem; font-weight: 500; }
+.cred-tags--large { margin-top: 0; gap: 0.6rem; }
+.cred-tags--large li { padding: 0.5rem 0.95rem; font-size: 0.98rem; background: var(--color-surface-elevated); }
+.cred-docs__item { padding: 1.1rem 0; border-top: 1px solid var(--border-subtle); }
+.cred-docs__item:last-child { padding-bottom: 0; }
+.cred-docs__item .btn { width: 100%; justify-content: center; text-align: center; }
+.cred-section { margin-top: clamp(2.25rem, 4vw, 3.25rem); }
+.cred-section__sub { margin-top: 1.75rem !important; }
+.cred-services { display: grid; gap: 1.25rem; }
+.cred-services ul { margin: 0; padding-left: 1.15rem; }
+.cred-services li { margin-bottom: 0.3rem; }
+.cred-services h3 a { color: var(--color-carbon); text-decoration: none; }
+.cred-services h3 a:hover { color: var(--color-oxide); text-decoration: underline; }
+.cred-services__note { margin: 1.1rem 0 0; color: var(--color-muted-stone); }
+@media (min-width: 600px) and (max-width: 959.98px) {
+  .cred-services--catalog { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cred-services--catalog > :last-child:nth-child(odd) { grid-column: 1 / -1; }
+}
+@media (min-width: 600px) {
+  .cred-facts > div { display: grid; grid-template-columns: 8.5rem minmax(0, 1fr); column-gap: 1rem; align-items: baseline; }
+  .cred-facts dd { margin: 0; }
+  .cred-licenses__list { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .cred-licenses__list li { padding-inline: 0.4rem; white-space: nowrap; }
+}
+@media (min-width: 768px) {
+  .cred-services:not(.cred-services--catalog) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (min-width: 960px) {
+  .cred-columns { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+  .cred-services--catalog { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }

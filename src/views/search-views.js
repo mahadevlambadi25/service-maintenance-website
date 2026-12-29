@@ -95,9 +95,11 @@ export function renderSearchResults(result, { settings, hrefFor = (_id, slug) =>
       : `Yes, we offer &ldquo;${q}&rdquo;.`;
   const marks = highlightStems(result.query);
   return `<div class="search-results" data-search-kind="match">
-    ${urgent}
-    <p class="search-results__answer search-results__answer--yes"><strong>${answer}</strong>
-      ${result.results.length > 1 ? `${result.results.length} matching services.` : 'Here is the matching service.'}</p>
+    <div class="search-results__intro">
+      ${urgent}
+      <p class="search-results__answer search-results__answer--yes"><strong>${answer}</strong>
+        ${result.results.length > 1 ? `${result.results.length} matching services.` : 'Here is the matching service.'}</p>
+    </div>
     <ul class="search-results__list" role="list">
       ${result.results
         .map((r) => {
@@ -105,7 +107,7 @@ export function renderSearchResults(result, { settings, hrefFor = (_id, slug) =>
           return `<li class="search-result" data-service-id="${escapeHtml(r.id)}">
           <div class="search-result__head">
             ${serviceIcon(r.id, 20)}
-            <h3 class="search-result__title"><a href="${href}">${escapeHtml(r.title)}</a></h3>
+            <h2 class="search-result__title"><a href="${href}">${escapeHtml(r.title)}</a></h2>
           </div>
           ${
             r.matchedItems.length
@@ -114,7 +116,7 @@ export function renderSearchResults(result, { settings, hrefFor = (_id, slug) =>
           }
           <div class="search-result__actions">
             <a href="${escapeHtml(r.quoteUrl)}" class="btn btn--primary btn--compact">Request a Quote</a>
-            ${callButton(settings)}
+            <a href="tel:${escapeHtml(settings.phone_e164)}" class="btn btn--secondary btn--compact" data-track="phone_click" aria-label="Call Now: ${escapeHtml(settings.phone_display)}">${PHONE_ICON} Call Now</a>
             <a href="${href}" class="service-card__link">View Details &rarr;</a>
           </div>
         </li>`;

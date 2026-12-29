@@ -497,3 +497,28 @@ test('audit display never shows session IDs or tokens; ordinary identifiers stay
     }
   }
 });
+
+test('Credentials page lists every service category from the Capabilities PDF once the catalog is launched', async () => {
+  const { renderCredentialsPage } = await import('../src/views/public-pages.js');
+  const { SERVICE_CATEGORIES } = await import('../src/content/service-catalog.js');
+  const { escapeHtml } = await import('../src/lib/sanitize.js');
+  const settings = { trading_name: 'Service Maintenance', legal_entity: 'Promptitude Inc.', roc_numbers: 'ROC 1, ROC 2', insurance_statement: 'On request (Auto, Umbrella)', phone_e164: '+14804239196', phone_display: '(480) 423-9196', hours_display: 'Weekdays' };
+  const html = renderCredentialsPage({ settings, catalogLaunched: true });
+  assert.equal(SERVICE_CATEGORIES.length, 15);
+  for (const c of SERVICE_CATEGORIES) {
+    assert.ok(html.includes(`<a href="${c.slug}">${escapeHtml(c.title)}</a>`), c.title);
+    for (const s of c.sections) assert.ok(html.includes(`<li>${escapeHtml(s.heading)}</li>`), `${c.title}: ${s.heading}`);
+  }
+  assert.ok(renderCredentialsPage({ settings }).includes('Recurring Property Care'), 'before launch: three pillars, as in the PDF');
+});
+
+test('Accessibility: search result headings follow the page h1; header info button name includes its visible text', async () => {
+  const { renderSearchResults } = await import('../src/views/search-views.js');
+  const { searchServices } = await import('../src/services/smart-search.js');
+  const settings = { phone_e164: '+14804239196', phone_display: '(480) 423-9196' };
+  const html = renderSearchResults(searchServices('roof cleaning'), { settings });
+  assert.match(html, /<h2 class="search-result__title">/);
+  assert.doesNotMatch(html, /<h3/);
+  const layout = fs.readFileSync(new URL('../src/views/layout.js', import.meta.url), 'utf8');
+  assert.match(layout, /header-info-trigger" aria-label="Phoenix, AZ: /);
+});

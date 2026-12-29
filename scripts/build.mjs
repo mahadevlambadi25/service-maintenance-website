@@ -38,6 +38,11 @@ const requiredPublicAssets = [
   'public/js/app.js',
   'public/js/admin.js',
   'public/assets/brand-mark.svg',
+  'public/assets/logo-mark.svg',
+  'public/assets/logo-full.svg',
+  'public/assets/logo-horizontal.svg',
+  'public/assets/logo-horizontal-light.svg',
+  'public/assets/og-logo.png',
 ];
 for (const rel of requiredPublicAssets) {
   const full = path.join(ROOT_DIR, rel);

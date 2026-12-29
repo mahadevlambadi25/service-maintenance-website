@@ -131,6 +131,11 @@ export function renderPublicLayout({
   <meta property="og:description" content="${escapeHtml(metaDescription)}">
   <meta property="og:type" content="website">
   <meta property="og:url" content="${escapeHtml(canonicalUrl)}">
+  <meta property="og:image" content="${escapeHtml(ENV.BASE_URL)}/assets/og-logo.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="${escapeHtml(settings.trading_name)} logo">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="/assets/brand-mark.svg">
   <link rel="stylesheet" href="/css/tokens.css?v=${ASSET_VERSION}">
   <link rel="stylesheet" href="/css/main.css?v=${ASSET_VERSION}">
@@ -181,11 +186,7 @@ export function renderPublicLayout({
   <header class="site-header">
     <div class="container site-header__inner">
       <a href="/" class="brand-lockup">
-        <img src="/assets/brand-mark.svg" alt="" width="38" height="38" aria-hidden="true">
-        <span class="brand-lockup__text">
-          <span class="brand-lockup__name">${escapeHtml(settings.trading_name)}</span>
-          <span class="brand-lockup__sub">Commercial Property Care</span>
-        </span>
+        <img src="/assets/logo-horizontal.svg" alt="${escapeHtml(settings.trading_name)}: Commercial Property Maintenance Services" width="1780" height="246" class="brand-lockup__logo">
       </a>
 
       <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="primary-navigation">
@@ -253,7 +254,7 @@ export function renderPublicLayout({
       <div class="site-header__actions">
         <!-- Direct Location & Operating Hours Indicator -->
         <details class="header-info-dropdown" id="header-info-menu">
-          <summary class="header-info-trigger" aria-label="Location, hours, and direct support links">
+          <summary class="header-info-trigger" aria-label="Phoenix, AZ: location, hours, and direct support links">
             <span class="header-info-pill">Phoenix, AZ</span>
             <svg class="dropdown-icon" width="12" height="12" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
               <path fill-rule="evenodd" d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" clip-rule="evenodd"/>
@@ -301,13 +302,9 @@ export function renderPublicLayout({
     <div class="container">
       <div class="footer-grid footer-grid--ref">
         <div>
-          <div class="footer-brand-row">
-            <img src="/assets/brand-mark.svg" alt="" width="34" height="34" aria-hidden="true">
-            <div>
-              <h2 class="footer-heading" style="margin-bottom:0.1rem;">${escapeHtml(settings.trading_name)}</h2>
-              <span class="footer-sub">Commercial Property Care</span>
-            </div>
-          </div>
+          <h2 class="footer-brand-row">
+            <img src="/assets/logo-horizontal-light.svg" alt="${escapeHtml(settings.trading_name)}: Commercial Property Maintenance Services" width="1780" height="246" class="footer-logo">
+          </h2>
           <p class="footer-about">${escapeHtml(settings.trading_name)} is the trading name of <strong>${escapeHtml(settings.legal_entity)}</strong>. ${
             catalogLaunched
               ? 'Commercial property maintenance, repair and improvement services: recurring maintenance, one-time repairs, preventative maintenance and commercial improvement projects.'

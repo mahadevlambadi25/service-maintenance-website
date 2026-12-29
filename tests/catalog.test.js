@@ -145,6 +145,7 @@ test('Master Service Catalog rollout (isolated database)', async (t) => {
     // Five separate property-type cards, each with the document's exact coverage line and a CTA
     const grid = props.slice(props.indexOf('properties-grid--five'), props.indexOf('<!-- Property Management Portfolios'));
     assert.equal((grid.match(/<article class="prop-card-pro"/g) || []).length, 5);
+    assert.ok(!grid.includes('role="listitem"'), 'property cards keep their native article role');
     for (const t of ['Retail Properties &amp; Shopping Centers', 'Commercial Offices &amp; Business Parks', 'Warehouses &amp; Distribution Centers', 'Industrial &amp; Manufacturing Facilities', 'HOAs &amp; Housing Community Common Areas']) {
       assert.ok(grid.includes(t), `missing card ${t}`);
     }
